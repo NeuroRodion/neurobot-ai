@@ -1,0 +1,4 @@
+﻿maxapi
+httpx
+aiohttp
+python-dotenv
