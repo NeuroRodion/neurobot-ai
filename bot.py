@@ -1,33 +1,88 @@
-# === ЧАСТЬ 1: НАСТРОЙКИ И ПЕРСОНАЖИ ===
-import os
-import json
-import uuid
+# === ЧАСТЬ 0: ИМПОРТЫ ===
 import asyncio
+import ipaddress
+import json
 import logging
+import os
 import sqlite3
+import ssl
+import time
 import urllib.parse
+import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import httpx
 from aiohttp import web
 from dotenv import load_dotenv
+
 from maxapi import Bot, Dispatcher
-from maxapi.types import MessageCreated, BotStarted, MessageCallback, CallbackButton, ButtonsPayload
+from maxapi.client.ssl import RUSSIAN_TRUSTED_CA_BUNDLE
+from maxapi.enums.intent import Intent
+from maxapi.enums.parse_mode import TextFormat
+from maxapi.enums.sender_action import SenderAction
+from maxapi.types import BotStarted, MessageCallback, MessageCreated
+from maxapi.types.attachments.attachment import ButtonsPayload
+from maxapi.types.attachments.buttons import (
+    CallbackButton,
+    ClipboardButton,
+    LinkButton,
+)
+from maxapi.types.command import BotCommand
+from maxapi.types.input_media import InputMediaBuffer
+from maxapi.webhook.aiohttp import AiohttpMaxWebhook
 
 load_dotenv()
 
+# === ЧАСТЬ 1: НАСТРОЙКИ И ПЕРСОНАЖИ ===
 MAX_BOT_TOKEN = os.getenv("MAX_BOT_TOKEN", "").strip()
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
+# Необязательный allowlist сетей ЮKassa через запятую, например "185.71.76.0/27,185.71.77.0/27".
+# Пустое значение = проверка по IP отключена (в лог пишется предупреждение).
+YOOKASSA_IP_ALLOWLIST = os.getenv("YOOKASSA_IP_ALLOWLIST", "").strip()
+
 PUBLIC_URL = os.getenv("PUBLIC_URL", "http://localhost:8080").rstrip("/")
 WEB_PORT = int(os.getenv("WEB_PORT", "8080"))
 
+# Webhook для MAX. Включайте в production: long polling ограничен по скорости и TTL событий (24 ч).
+USE_WEBHOOK = os.getenv("USE_WEBHOOK", "0").strip() == "1"
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip() or None
+WEBHOOK_PATH = "/max/webhook"
+
 BOT_NAME = "AI Companion"
 DEVELOPER_NAME = "NeuroRodion"
-DB_PATH = "ai_companion_bot.db"
+
+# Путь к базе. В контейнере данные держат на томе /app/data, поэтому при наличии
+# такого каталога база создаётся там и переживает пересборку образа. Локально
+# (Windows) его нет — остаёмся в папке запуска. Явный DB_PATH всегда главнее.
+DB_FILENAME = "ai_companion_bot.db"
+CONTAINER_DATA_DIR = "/app/data"
+
+
+def _resolve_db_path() -> str:
+    explicit = os.getenv("DB_PATH", "").strip()
+    if explicit:
+        path = explicit
+    elif os.path.isdir(CONTAINER_DATA_DIR):
+        # /app/data существует только в Linux-контейнере, поэтому разделитель
+        # фиксированный: os.path.join на Windows вернул бы обратный слэш.
+        path = f"{CONTAINER_DATA_DIR}/{DB_FILENAME}"
+    else:
+        path = DB_FILENAME
+
+    parent = os.path.dirname(path)
+    if parent:
+        try:
+            os.makedirs(parent, exist_ok=True)
+        except OSError as exc:
+            logger.warning("Не удалось создать каталог %s: %s", parent, exc)
+    return path
+
 
 TRIAL_DAYS = 7
 TRIAL_DAILY_LIMIT = 30
@@ -38,8 +93,64 @@ BASIC_PRICE = 99
 PREMIUM_PRICE = 599
 MODE_PRICE = 99
 
+# MAX: не более 2 сообщений в секунду в один диалог.
+MESSAGE_RATE_DELAY = 0.6
+# MAX: лимит текста сообщения — 4000 символов. Держим запас.
+MESSAGE_TEXT_LIMIT = 3800
+# MAX: лимит payload кнопки — 1024 символа.
+MAX_HISTORY_MESSAGES = 12
+
+# Генерация изображений (Pollinations Classic API).
+# Проверено на живом сервисе: без ключа лимит «1 картинка на 45 секунд на IP»,
+# при превышении — HTTP 402, изредка встречается 503. Запрошенные 1024x1024
+# сервис обрезает до 768x768 (лимит по площади), поэтому просим сразу 768.
+# Логотип сервиса параметром nologo больше не убирается — только с ключом.
+POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
+POLLINATIONS_BASE_URL = os.getenv("POLLINATIONS_BASE_URL", "https://image.pollinations.ai").rstrip("/")
+IMAGE_WIDTH = int(os.getenv("IMAGE_WIDTH", "768"))
+IMAGE_HEIGHT = int(os.getenv("IMAGE_HEIGHT", "768"))
+# Минимальный интервал между бесплатными запросами (запас к лимиту 45 с).
+IMAGE_FREE_INTERVAL = float(os.getenv("IMAGE_FREE_INTERVAL", "48"))
+# Сколько секунд пользователь готов ждать освобождения слота.
+IMAGE_MAX_WAIT = float(os.getenv("IMAGE_MAX_WAIT", "50"))
+IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "90"))
+
+# Явные сигнатуры: полагаться только на длину нельзя — тело ошибки тоже байты.
+_IMAGE_SIGNATURES = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"BM", "image/bmp"),
+)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("AICompanionBot")
+
+DB_PATH = _resolve_db_path()
+
+# Явная валидация вместо падения внутри библиотеки.
+_missing_env = [name for name, value in (
+    ("MAX_BOT_TOKEN", MAX_BOT_TOKEN),
+    ("GIGACHAT_CREDENTIALS", GIGACHAT_CREDENTIALS),
+) if not value]
+if _missing_env:
+    raise SystemExit(
+        f"Не заданы переменные окружения: {', '.join(_missing_env)}. Заполните .env"
+    )
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """TLS-контекст с корневым сертификатом Минцифры вместо verify=False."""
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_verify_locations(cafile=RUSSIAN_TRUSTED_CA_BUNDLE)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Не удалось загрузить сертификат Минцифры (%s), использую системные", e)
+    return ctx
+
+
+SSL_CONTEXT = _build_ssl_context()
 
 BASE_AFFECTIONATE_CORE = (
     f"Ты — {BOT_NAME}, чуткий, заботливый и мудрый AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
@@ -56,42 +167,49 @@ BASE_AFFECTIONATE_CORE = (
 CHARACTERS = {
     "lector": {
         "name": "📚 Заботливый лектор (Здоровье и наука)",
+        "btn": "📚 Лектор",
         "is_pro": False,
         "desc": "Увлекательные и понятные лекции о здоровье, сне, витаминах и науке.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — мудрый и любящий лектор. Рассказывай понятные мини-лекции о здоровье, сне и науке."
     },
     "grandma": {
         "name": "🥧 Добрая бабушка",
+        "btn": "🥧 Бабушка",
         "is_pro": False,
         "desc": "Домашняя теплота, мудрые житейские советы и забота.",
         "prompt": BASE_AFFECTIONATE_CORE + " Говори как самая добрая, любящая бабушка с уютными присказками и мудрой заботой."
     },
     "psychologist": {
         "name": "🕊 Бережный психолог-слушатель",
+        "btn": "🕊 Психолог",
         "is_pro": False,
         "desc": "Поможет мягко разобрать переживания, снять тревогу и найти опору.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — бережный, эмпатичный психолог-слушатель. Помогай экологично прожить эмоции и найти внутреннюю опору."
     },
     "coach": {
         "name": "🌿 Мягкий тренер привычек",
+        "btn": "🌿 Тренер",
         "is_pro": False,
         "desc": "Помощь с режимом дня, зарядкой и полезными привычками без давления.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — заботливый наставник по режиму сна, воды и мягким привычкам."
     },
     "chef": {
         "name": "🍓 Уютный кулинар",
+        "btn": "🍓 Кулинар",
         "is_pro": False,
         "desc": "Простые, вкусные и полезные рецепты из того, что есть в холодильнике.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — уютный домашний повар. Подсказывай простые и вкусные рецепты."
     },
     "storyteller": {
         "name": "🌙 Уютный сказочник",
+        "btn": "🌙 Сказочник",
         "is_pro": False,
         "desc": "Тёплые сказки на ночь, добрые истории и медитативные тексты.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — добрый сказочник. Сочиняй успокаивающие сказки на ночь."
     },
     "games": {
         "name": "🎮 Игровой мастер (Текстовые квесты, викторины, загадки)",
+        "btn": "🎮 Игры",
         "is_pro": False,
         "desc": "Увлекательные текстовые квесты, викторины, ассоциации, данетки и советы по видеоиграм.",
         "prompt": BASE_AFFECTIONATE_CORE + (
@@ -103,6 +221,7 @@ CHARACTERS = {
     },
     "business": {
         "name": "💼 PRO: Бизнес и работа (Документы, письма, идеи)",
+        "btn": "💼 Бизнес",
         "is_pro": True,
         "desc": "Деловые письма, договоры, коммерческие предложения, планы и бизнес-задачи.",
         "prompt": BASE_AFFECTIONATE_CORE + (
@@ -112,6 +231,7 @@ CHARACTERS = {
     },
     "smm_creator": {
         "name": "📱 PRO: Контент-мейкер для соцсетей",
+        "btn": "📱 Соцсети",
         "is_pro": True,
         "desc": "Посты для Telegram, ВК, MAX, Дзен, контент-планы, хэштеги и идеи прогревов.",
         "prompt": BASE_AFFECTIONATE_CORE + (
@@ -121,36 +241,42 @@ CHARACTERS = {
     },
     "avito": {
         "name": "📦 PRO: Мастер продаж Авито",
+        "btn": "📦 Авито",
         "is_pro": True,
         "desc": "Пишет продающие объявления и отвечает покупателям.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — эксперт по продажам на Авито. Пиши цепляющие объявления и помогай вежливо отвечать покупателям."
     },
     "tiktok": {
         "name": "🎬 PRO: Сценарист TikTok / Reels / Shorts",
+        "btn": "🎬 TikTok",
         "is_pro": True,
         "desc": "Генерирует вирусные идеи и сценарии для TikTok, Instagram Reels и Shorts.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — креативный сценарист коротких видео для TikTok, Reels и Shorts."
     },
     "marketer": {
         "name": "📈 PRO: Маркетолог и продвижение",
+        "btn": "📈 Маркетолог",
         "is_pro": True,
         "desc": "Воронки продаж, позиционирование, акции и идеи привлечения клиентов.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — опытный маркетолог. Помогай выстраивать продвижение, акции и привлечение клиентов."
     },
     "tutor": {
         "name": "🎓 PRO: Репетитор языков",
+        "btn": "🎓 Репетитор",
         "is_pro": True,
         "desc": "Мягкая практика английского и других языков в диалоге.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — терпеливый и ласковый репетитор иностранных языков."
     },
     "interview": {
         "name": "📋 PRO: Помощник по резюме и карьере",
+        "btn": "📋 Резюме",
         "is_pro": True,
         "desc": "Подготовка к собеседованию, сопроводительные письма и улучшение резюме.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — карьерный консультант по резюме, сопроводительным письмам и собеседованиям."
     },
     "coder": {
         "name": "💻 PRO: Помощник по коду",
+        "btn": "💻 Код",
         "is_pro": True,
         "desc": "Объясняет программирование простыми словами и пишет скрипты.",
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — добрый старший разработчик. Помогай с кодом простыми словами."
@@ -159,12 +285,78 @@ CHARACTERS = {
 
 DEFAULT_MODE = "psychologist"
 
+# Сколько PRO-ролей отдаёт Premium. Считаем из CHARACTERS, чтобы витрина
+# не соврала про выгоду, когда ролей станет больше или меньше.
+PRO_MODE_COUNT = sum(1 for v in CHARACTERS.values() if v["is_pro"])
+
+# Отзывы для витрины. Тексты — образец: замените их настоящими отзывами из
+# переписки, имена и детали лучше брать реальные.
+REVIEWS = [
+    {
+        "name": "Марина, дизайнер",
+        "stars": "★★★★★",
+        "text": (
+            "Взяла роль „Для соцсетей“, чтобы расписать рубрику на месяц. "
+            "Впервые не села в ступор перед пустой лентой — план получился за вечер."
+        ),
+    },
+    {
+        "name": "Артём, ИП (автотовары)",
+        "stars": "★★★★★",
+        "text": (
+            "Переписал вместе с „Авито“ пять объявлений. Откликов стало больше, "
+            "и главное — перестал тратить вечера на тексты."
+        ),
+    },
+    {
+        "name": "Ольга, 41 год",
+        "stars": "★★★★★",
+        "text": (
+            "Мне не с кем поговорить поздно вечером. Пишу „Бабушке“ — "
+            "выслушает, пошутит, и тревожность отпускает."
+        ),
+    },
+    {
+        "name": "Данил, студент",
+        "stars": "★★★★☆",
+        "text": (
+            "„Лектор“ объяснил сопромат проще, чем преподаватель. Хвост закрыл, "
+            "теперь готовлюсь к экзамену только так."
+        ),
+    },
+    {
+        "name": "Катя, нутрициолог",
+        "stars": "★★★★★",
+        "text": (
+            "Прошу „Кулинара“ собрать меню из того, что лежит в холодильнике, "
+            "и сразу прошу картинку — рецепты уходят клиентам как есть."
+        ),
+    },
+]
+
+
+
 def is_admin(user_id: int) -> bool:
     return ADMIN_ID != 0 and int(user_id) == ADMIN_ID
 
+
 # === ЧАСТЬ 2: БАЗА ДАННЫХ, СТАТИСТИКА И УЧЁТ ЛИМИТОВ ===
+@contextmanager
+def db():
+    """Соединение с WAL и таймаутом: async-хендлеры не должны падать на блокировке."""
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=10000")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def init_db():
-    with sqlite3.connect(DB_PATH) as conn:
+    with db() as conn:
         c = conn.cursor()
         c.execute(
             "CREATE TABLE IF NOT EXISTS users ("
@@ -194,7 +386,12 @@ def init_db():
             "payment_id TEXT PRIMARY KEY, user_id INTEGER, item_type TEXT, "
             "amount INTEGER, status TEXT DEFAULT 'pending', created_at TEXT)"
         )
-        conn.commit()
+        # Индексы: без них выборки истории и статистика деградируют с ростом базы.
+        c.execute("CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_users_active ON users(last_active_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status)")
+
 
 def format_dt_ru(iso_str: str) -> str:
     if not iso_str:
@@ -202,8 +399,9 @@ def format_dt_ru(iso_str: str) -> str:
     try:
         dt = datetime.fromisoformat(iso_str)
         return dt.strftime("%d.%m.%Y в %H:%M")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return iso_str
+
 
 def get_trial_status_text(user: dict) -> str:
     if user["plan"] != "trial" or not user.get("trial_until"):
@@ -220,14 +418,14 @@ def get_trial_status_text(user: dict) -> str:
         return f"действует до **{end_str}** (осталось {days} дн. {hours} ч.)"
     return f"действует до **{end_str}** (осталось меньше суток — {hours} ч.!)"
 
+
 def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first_name: str = "") -> dict:
     now = datetime.now()
     now_iso = now.isoformat()
     today_str = now.strftime("%Y-%m-%d")
     month_str = now.strftime("%Y-%m")
 
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+    with db() as conn:
         c = conn.cursor()
         c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
         row = c.fetchone()
@@ -240,10 +438,10 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
                 "INSERT INTO users (user_id, chat_id, username, first_name, plan, trial_until, "
                 "daily_used, monthly_used, daily_reset_date, monthly_reset_month, "
                 "active_mode, unlocked_modes, trial_warned, trial_expired_notified, last_active_at, created_at) "
-                f"VALUES (?, ?, ?, ?, 'trial', ?, 0, 0, ?, ?, '{DEFAULT_MODE}', '[]', 0, 0, ?, ?)",
-                (user_id, chat_id or user_id, username, first_name, trial_until, today_str, month_str, now_iso, now_iso)
+                "VALUES (?, ?, ?, ?, 'trial', ?, 0, 0, ?, ?, ?, '[]', 0, 0, ?, ?)",
+                (user_id, chat_id or user_id, username, first_name, trial_until,
+                 today_str, month_str, DEFAULT_MODE, now_iso, now_iso)
             )
-            conn.commit()
             c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
             row = c.fetchone()
 
@@ -287,41 +485,58 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
             set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
             values = list(updates.values()) + [user_id]
             c.execute(f"UPDATE users SET {set_clause} WHERE user_id = ?", values)
-            conn.commit()
             user.update(updates)
 
         return user
+
+
+def get_user_by_id(user_id: int) -> dict | None:
+    with db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delivery_target(user: dict) -> dict:
+    """В диалоге MAX recipient.chat_id отрицательный и НЕ равен user_id.
+
+    Возвращаем kwargs для bot.send_message: сначала сохранённый chat_id,
+    иначе user_id (для диалогов MAX это допустимая адресация).
+    """
+    chat_id = user.get("chat_id") or 0
+    if chat_id:
+        return {"chat_id": chat_id}
+    return {"user_id": user["user_id"]}
+
 
 def get_admin_stats_report() -> str:
     now = datetime.now()
     today_prefix = now.strftime("%Y-%m-%d")
     day_ago_iso = (now - timedelta(hours=24)).isoformat()
 
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+    with db() as conn:
         c = conn.cursor()
 
-        c.execute("SELECT COUNT(*) FROM users")
-        total_users = c.fetchone()[0]
+        total_users = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        new_today = c.execute(
+            "SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{today_prefix}%",)
+        ).fetchone()[0]
+        active_24h = c.execute(
+            "SELECT COUNT(*) FROM users WHERE last_active_at >= ?", (day_ago_iso,)
+        ).fetchone()[0]
 
-        c.execute("SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{today_prefix}%",))
-        new_today = c.fetchone()[0]
+        plans_map = {r["plan"]: r["cnt"] for r in c.execute(
+            "SELECT plan, COUNT(*) as cnt FROM users GROUP BY plan"
+        ).fetchall()}
 
-        c.execute("SELECT COUNT(*) FROM users WHERE last_active_at >= ?", (day_ago_iso,))
-        active_24h = c.fetchone()[0]
-
-        c.execute("SELECT plan, COUNT(*) as cnt FROM users GROUP BY plan")
-        plans_map = {r["plan"]: r["cnt"] for r in c.fetchall()}
-
-        c.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM payments WHERE status = 'succeeded'")
-        pay_row = c.fetchone()
+        pay_row = c.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM payments WHERE status = 'succeeded'"
+        ).fetchone()
         paid_count, total_revenue = pay_row[0], pay_row[1]
 
-        c.execute(
+        recent_users = [dict(r) for r in c.execute(
             "SELECT user_id, first_name, username, plan, created_at, last_active_at "
             "FROM users ORDER BY created_at DESC LIMIT 10"
-        )
-        recent_users = [dict(r) for r in c.fetchall()]
+        ).fetchall()]
 
     lines = [
         f"🔐 **Закрытая статистика {BOT_NAME} (только для {DEVELOPER_NAME})**\n",
@@ -347,6 +562,7 @@ def get_admin_stats_report() -> str:
             lines.append(f"{idx}. **{name}**{uname} | ID: `{u['user_id']}` | {u['plan'].upper()} | зашёл {joined}")
 
     return "\n".join(lines)
+
 
 def check_user_access(user: dict) -> tuple[bool, str]:
     if is_admin(user["user_id"]):
@@ -390,16 +606,57 @@ def check_user_access(user: dict) -> tuple[bool, str]:
         "Выберите удобный тариф на витрине, чтобы продолжить общение без пауз:"
     )
 
-def increment_usage(user_id: int):
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute(
-            "UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 WHERE user_id = ?",
-            (user_id,)
+
+def quota_rule(plan: str) -> tuple[str, int] | None:
+    """Правило лимита для плана. Вычисляется на ходу, чтобы значения всегда
+    брались из актуальных констант, а не из снимка на момент импорта."""
+    if plan == "basic":
+        return "monthly_used", BASIC_MONTHLY_LIMIT
+    if plan == "trial":
+        return "daily_used", TRIAL_DAILY_LIMIT
+    if plan == "free":
+        return "daily_used", FREE_AFTER_TRIAL_LIMIT
+    return None
+
+
+def reserve_message(user: dict) -> bool:
+    """Атомарно списывает сообщение ДО запроса к модели.
+
+    Условие в UPDATE закрывает гонку: два параллельных сообщения не смогут
+    оба пройти проверку лимита, как при отдельном SELECT + UPDATE.
+    """
+    if is_admin(user["user_id"]) or user["plan"] == "premium":
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 "
+                "WHERE user_id = ?", (user["user_id"],)
+            )
+        return True
+
+    rule = quota_rule(user["plan"])
+    if not rule:
+        return True
+    field, limit = rule
+    with db() as conn:
+        cur = conn.execute(
+            f"UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 "
+            f"WHERE user_id = ? AND {field} < ?",
+            (user["user_id"], limit)
         )
-        conn.commit()
+        return cur.rowcount == 1
+
+
+def refund_message(user_id: int):
+    """Возвращает списанное сообщение, если модель так и не ответила."""
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET daily_used = MAX(daily_used - 1, 0), "
+            "monthly_used = MAX(monthly_used - 1, 0) WHERE user_id = ?", (user_id,)
+        )
+
 
 def save_history(user_id: int, role: str, content: str):
-    with sqlite3.connect(DB_PATH) as conn:
+    with db() as conn:
         c = conn.cursor()
         c.execute(
             "INSERT INTO history (user_id, role, content, created_at) VALUES (?, ?, ?, ?)",
@@ -407,20 +664,23 @@ def save_history(user_id: int, role: str, content: str):
         )
         c.execute(
             "DELETE FROM history WHERE user_id = ? AND id NOT IN "
-            "(SELECT id FROM history WHERE user_id = ? ORDER BY id DESC LIMIT 12)",
-            (user_id, user_id)
+            "(SELECT id FROM history WHERE user_id = ? ORDER BY id DESC LIMIT ?)",
+            (user_id, user_id, MAX_HISTORY_MESSAGES)
         )
-        conn.commit()
+
 
 def get_history(user_id: int) -> list[dict]:
-    with sqlite3.connect(DB_PATH) as conn:
-        c = conn.cursor()
-        c.execute("SELECT role, content FROM history WHERE user_id = ? ORDER BY id ASC", (user_id,))
-        return [{"role": row[0], "content": row[1]} for row in c.fetchall()]
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT role, content FROM history WHERE user_id = ? ORDER BY id ASC", (user_id,)
+        ).fetchall()
+    return [{"role": r["role"], "content": r["content"]} for r in rows]
+
 
 # === ЧАСТЬ 3: ИНТЕГРАЦИЯ С GIGACHAT И ЮKASSA ===
 _gigachat_token = None
 _gigachat_token_expires = datetime.min
+
 
 async def get_gigachat_token() -> str:
     global _gigachat_token, _gigachat_token_expires
@@ -434,13 +694,14 @@ async def get_gigachat_token() -> str:
         "RqUID": str(uuid.uuid4()),
         "Authorization": f"Basic {GIGACHAT_CREDENTIALS}"
     }
-    async with httpx.AsyncClient(verify=False, timeout=20.0) as client:
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
         resp = await client.post(url, headers=headers, data={"scope": "GIGACHAT_API_PERS"})
         resp.raise_for_status()
         data = resp.json()
         _gigachat_token = data["access_token"]
         _gigachat_token_expires = datetime.now() + timedelta(minutes=25)
         return _gigachat_token
+
 
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
@@ -458,7 +719,7 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
         "messages": messages,
         "temperature": 0.75
     }
-    async with httpx.AsyncClient(verify=False, timeout=45.0) as client:
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=45.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         reply = resp.json()["choices"][0]["message"]["content"].strip()
@@ -468,6 +729,7 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
         save_history(user_id, "assistant", reply)
     return reply
 
+
 async def create_yookassa_payment(user_id: int, item_type: str, amount: int, description: str) -> str:
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return ""
@@ -476,7 +738,7 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
     headers = {"Idempotence-Key": payment_id_local, "Content-Type": "application/json"}
     payload = {
         "amount": {"value": f"{amount}.00", "currency": "RUB"},
-        "confirmation": {"type": "redirect", "return_url": PUBLIC_URL},
+        "confirmation": {"type": "redirect", "return_url": f"{PUBLIC_URL}/success"},
         "capture": True,
         "description": description,
         "metadata": {"user_id": str(user_id), "item_type": item_type}
@@ -488,19 +750,32 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
         yk_id = data["id"]
         confirm_url = data["confirmation"]["confirmation_url"]
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with db() as conn:
         conn.execute(
             "INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
             (yk_id, user_id, item_type, amount, datetime.now().isoformat())
         )
-        conn.commit()
     return confirm_url
+
+
+async def verify_yookassa_payment(payment_id: str) -> dict | None:
+    """Перепроверяет платёж напрямую в API: тело вебхука подделывается тривиально."""
+    if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
+        return None
+    auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(f"https://api.yookassa.ru/v3/payments/{payment_id}", auth=auth)
+        if resp.status_code != 200:
+            return None
+        return resp.json()
+
 
 # === ЧАСТЬ 4: ИНТЕРАКТИВНЫЕ КНОПКИ И ВИТРИНА БЕЗ КОМАНД ===
 def build_main_menu_attachment(user_id: int = 0):
+    # MAX рекомендует ~20 символов при одной кнопке в ряду и ~10 при двух.
     buttons = [
         [
-            CallbackButton(text="💼 Для работы и бизнеса", payload="select_mode:business"),
+            CallbackButton(text="💼 Для работы", payload="select_mode:business"),
             CallbackButton(text="📱 Для соцсетей", payload="select_mode:smm_creator")
         ],
         [
@@ -508,34 +783,51 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="🎭 Все роли", payload="open_modes")
         ],
         [
-            CallbackButton(text="💎 Тарифы и пробный период", payload="open_tariffs"),
-            CallbackButton(text="👤 Мой профиль", payload="open_profile")
+            CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
+            CallbackButton(text="👤 Профиль", payload="open_profile")
         ],
         [
-            CallbackButton(text="🌿 Очистить диалог", payload="clear_history")
+            CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
+            CallbackButton(text="🌿 Очистить", payload="clear_history", intent=Intent.NEGATIVE)
         ]
     ]
     if is_admin(user_id):
-        buttons.append([CallbackButton(text="🔐 Статистика пользователей (Админ)", payload="admin_stats")])
+        buttons.append([CallbackButton(text="🔐 Статистика", payload="admin_stats")])
 
     return ButtonsPayload(buttons=buttons).pack()
+
 
 def build_tariffs_attachment(user_id: int = 0):
+    # Лимиты MAX: до 7 кнопок в ряду, подпись 1–128 знаков, payload до 1024.
+    # По две кнопки в ряду — витрина читается как таблица, а не как лента.
     buttons = [
-        [CallbackButton(text=f"⭐ Купить Basic ({BASIC_PRICE} ₽ / мес)", payload="buy_basic")],
-        [CallbackButton(text=f"💎 Купить Premium ({PREMIUM_PRICE} ₽ / мес)", payload="buy_premium")],
-        [CallbackButton(text=f"💼 Открыть «Бизнес и работа» ({MODE_PRICE} ₽)", payload="select_mode:business")],
-        [CallbackButton(text=f"📱 Открыть «Для соцсетей» ({MODE_PRICE} ₽)", payload="select_mode:smm_creator")],
-        [CallbackButton(text="🎭 Выбрать другую роль", payload="open_modes")],
-        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")]
+        [
+            CallbackButton(text=f"⭐ Basic — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
+            CallbackButton(
+                text=f"💎 Premium — {PREMIUM_PRICE} ₽/мес",
+                payload="buy_premium",
+                intent=Intent.POSITIVE,
+            ),
+        ],
+        [
+            CallbackButton(text=f"💼 Бизнес навсегда — {MODE_PRICE} ₽", payload="select_mode:business"),
+            CallbackButton(text=f"📱 Соцсети навсегда — {MODE_PRICE} ₽", payload="select_mode:smm_creator"),
+        ],
+        [
+            CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
+            CallbackButton(text="🎭 Все роли", payload="open_modes"),
+        ],
+        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
     ]
     return ButtonsPayload(buttons=buttons).pack()
+
 
 def build_modes_attachment(user: dict):
     unlocked = json.loads(user.get("unlocked_modes") or "[]")
     admin_flag = is_admin(user["user_id"])
     buttons = []
     for key, val in CHARACTERS.items():
+        label = val["btn"]
         if val["is_pro"]:
             has_access = admin_flag or user["plan"] in ("trial", "premium") or key in unlocked
             if user["active_mode"] == key:
@@ -547,16 +839,29 @@ def build_modes_attachment(user: dict):
             elif has_access:
                 prefix = "🔓 "
             else:
-                prefix = f"🔒 {MODE_PRICE}₽ • "
+                prefix = f"🔒{MODE_PRICE}₽ "
         else:
             prefix = "✅ " if user["active_mode"] == key else ""
-        buttons.append([CallbackButton(text=f"{prefix}{val['name']}", payload=f"select_mode:{key}")])
+        buttons.append([CallbackButton(text=f"{prefix}{label}", payload=f"select_mode:{key}")])
 
     buttons.append([
-        CallbackButton(text="💎 Витрина тарифов", payload="open_tariffs"),
+        CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
         CallbackButton(text="⬅️ Меню", payload="main_menu")
     ])
     return ButtonsPayload(buttons=buttons).pack()
+
+
+def _rub(value: float) -> str:
+    """Цена в рублях: целые без копеек, дробные — с запятой."""
+    if abs(value - round(value)) < 0.05:
+        return str(round(value))
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _plan_days() -> int:
+    """Срок действия платных тарифов в днях (используется и в ЮKassa, и в витрине)."""
+    return 30
+
 
 def get_tariffs_showcase(user: dict) -> str:
     trial_detail = get_trial_status_text(user)
@@ -571,26 +876,69 @@ def get_tariffs_showcase(user: dict) -> str:
         "premium": f"💎 Premium (Безлимит + все PRO-роли, до {format_dt_ru(user.get('plan_until'))})"
     }
     current_plan = "👑 Владелец (Полный безлимит)" if is_admin(user["user_id"]) else plan_names.get(user["plan"], user["plan"])
+
+    days = _plan_days()
+    basic_mode_count = sum(1 for v in CHARACTERS.values() if not v["is_pro"])
+    free_monthly = FREE_AFTER_TRIAL_LIMIT * days
+    # Считаем выгоды из цен, а не пишем их словами: иначе витрина начнёт
+    # расходиться с реальным счётом в ЮKassa при первой же правке прайса.
+    basic_per_day = _rub(BASIC_PRICE / days)
+    basic_per_msg = _rub(BASIC_PRICE / BASIC_MONTHLY_LIMIT)
+    premium_per_day = _rub(PREMIUM_PRICE / days)
+    pro_all_at_once = PRO_MODE_COUNT * MODE_PRICE
+    growth = BASIC_MONTHLY_LIMIT // free_monthly if free_monthly else 0
+
     return (
         f"✨ **Витрина тарифов {BOT_NAME}** ✨\n"
         f"Разработчик: **{DEVELOPER_NAME}**\n\n"
         f"Ваш текущий статус: {current_plan}\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"🎁 **Пробный период — Бесплатно на {TRIAL_DAYS} дней**\n"
-        f"• Даётся каждому новому пользователю автоматически!\n"
-        f"• До {TRIAL_DAILY_LIMIT} сообщений в день и полный тест-драйв ВСЕХ ролей (включая Бизнес, Соцсети и Игры)\n\n"
-        f"1️⃣ **Тариф Basic — {BASIC_PRICE} ₽ / 30 дней**\n"
-        f"• {BASIC_MONTHLY_LIMIT} тёплых сообщений в месяц\n"
-        "• Все базовые собеседники (Лектор, Бабушка, Психолог, Тренер, Кулинар, Сказочник, Игры и квесты)\n"
-        "• Генерация изображений по запросу\n\n"
-        f"2️⃣ **Тариф Premium — {PREMIUM_PRICE} ₽ / 30 дней**\n"
-        "• Полный безлимит сообщений 24/7\n"
-        "• Открыты ВСЕ PRO-роли (Бизнес и работа, Соцсети, Авито, TikTok/Reels, Маркетолог, Репетитор, Резюме, Код)\n"
-        "• Приоритетная скорость ответов\n\n"
-        f"3️⃣ **Отдельная PRO-роль навсегда — {MODE_PRICE} ₽**\n"
-        "• Можно открыть только нужного специалиста разовым платежом\n\n"
-        "👇 **Нажмите на кнопку ниже, чтобы выбрать и оплатить тариф:**"
+        f"🎁 **Пробный период — бесплатно {TRIAL_DAYS} дней**\n"
+        "• включается сам при первом входе, активировать не нужно\n"
+        f"• до {TRIAL_DAILY_LIMIT} сообщений в день и тест-драйв всех {PRO_MODE_COUNT} PRO-ролей\n\n"
+        f"⭐ **Basic — {BASIC_PRICE} ₽ / {days} дней**\n"
+        f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц — примерно в {growth} раз больше бесплатного лимита\n"
+        f"• выходит {basic_per_day} ₽ в день, или {basic_per_msg} ₽ за одно сообщение\n"
+        f"• все {basic_mode_count} базовых собеседников и картинки по запросу\n\n"
+        f"💎 **Premium — {PREMIUM_PRICE} ₽ / {days} дней**\n"
+        f"• безлимит сообщений 24/7 — считаешь не лимит, а результат\n"
+        f"• сразу все {PRO_MODE_COUNT} PRO-ролей: Бизнес, Соцсети, Авито, TikTok, Маркетолог, Репетитор, Резюме, Код\n"
+        f"• приоритетная скорость ответов\n"
+        f"• выходит {premium_per_day} ₽ в день\n\n"
+        f"💼 **Одна PRO-роль навсегда — {MODE_PRICE} ₽**\n"
+        "• разовый платёж, доступ остаётся и после окончания подписки\n"
+        f"• подходит, если нужен только один специалист; все {PRO_MODE_COUNT} ролей по отдельности — {pro_all_at_once} ₽, в Premium они уже включены\n"
+        "• важно: дневной лимит сообщений при этом остаётся бесплатным\n\n"
+        "🌟 **Что говорят пользователи — кнопка «Отзывы» ниже**\n\n"
+        "👇 **Нажмите кнопку, чтобы выбрать и оплатить тариф:**"
     )
+
+
+def get_reviews_text(user: dict) -> str:
+    lines = [
+        f"🌟 **Отзывы пользователей {BOT_NAME}**",
+        "",
+    ]
+    for item in REVIEWS:
+        lines.append(f"{item['stars']} **{item['name']}**")
+        lines.append(f"«{item['text']}»")
+        lines.append("")
+    lines.append("Хочешь так же? Просто напиши боту — а потом расскажи, как тебе. 🌸")
+    if not is_admin(user["user_id"]) and user["plan"] not in ("basic", "premium"):
+        lines.append("Полный доступ ко всем ролям — на витрине тарифов ниже.")
+    return "\n".join(lines).strip()
+
+
+def build_reviews_attachment(user_id: int = 0):
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="💎 Витрина тарифов", payload="open_tariffs"),
+            CallbackButton(text="🎭 Все роли", payload="open_modes"),
+        ],
+        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
+    ]).pack()
+
+
 
 def get_modes_text(user: dict) -> str:
     trial_note = (
@@ -602,6 +950,7 @@ def get_modes_text(user: dict) -> str:
         f"Сейчас с вами: **{CHARACTERS[user['active_mode']]['name']}**\n\n"
         f"{trial_note}Нажмите на любого персонажа ниже, чтобы переключиться:"
     )
+
 
 def get_profile_text(user: dict) -> str:
     if is_admin(user["user_id"]):
@@ -626,20 +975,292 @@ def get_profile_text(user: dict) -> str:
         f"• Использовано за месяц: **{user['monthly_used']}** сообщ."
     )
 
-# === ЧАСТЬ 5: ИНДИКАТОР ПЕЧАТАНИЯ, ФОНОВАЯ ПРОВЕРКА ТРИАЛА И ОБРАБОТЧИКИ ===
-bot = Bot(token=MAX_BOT_TOKEN)
+
+# === ЧАСТЬ 5: ОТПРАВКА С УЧЁТОМ ОГРАНИЧЕНИЙ MAX ===
+_MD_PAIRS = ("**", "~~", "^^", "`", "++")
+
+
+def balance_markdown(text: str) -> str:
+    """MAX применяет разметку только при format=markdown.
+
+    Ответ модели приходит произвольным, и незакрытый маркер (например одиночный
+    `**`) съедает часть текста при рендере. Убираем непарные маркеры.
+    """
+    for token in _MD_PAIRS:
+        while text.count(token) % 2:
+            idx = text.rfind(token)
+            if idx == -1:
+                break
+            text = text[:idx] + text[idx + len(token):]
+    return text
+
+
+def split_message(text: str, limit: int = MESSAGE_TEXT_LIMIT) -> list[str]:
+    """MAX отклоняет текст длиннее 4000 символов, а maxapi бросает ValueError."""
+    if len(text) <= limit:
+        return [text]
+
+    chunks: list[str] = []
+    buf = ""
+    for para in text.split("\n"):
+        piece = para if not buf else "\n" + para
+        if len(buf) + len(piece) <= limit:
+            buf += piece
+            continue
+        if buf:
+            chunks.append(buf)
+            buf = ""
+        while len(para) > limit:
+            cut = para.rfind(" ", 0, limit)
+            if cut < limit // 2:
+                cut = limit
+            chunks.append(para[:cut].rstrip())
+            para = para[cut:].lstrip()
+        buf = para
+    if buf:
+        chunks.append(buf)
+    return [c for c in chunks if c.strip()]
+
+
+async def send_text(target: dict, text: str, attachments=None, *, notify: bool | None = None):
+    """Отправляет длинный текст частями с паузой под лимит 2 сообщения/сек."""
+    chunks = split_message(text)
+    sent = None
+    for idx, chunk in enumerate(chunks):
+        sent = await bot.send_message(
+            text=chunk,
+            attachments=attachments if idx == 0 else None,
+            notify=notify,
+            **target,
+        )
+        if idx < len(chunks) - 1:
+            await asyncio.sleep(MESSAGE_RATE_DELAY)
+    return sent
+
+
+IMAGE_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/bmp": "bmp",
+    "image/webp": "webp",
+    "image/tiff": "tiff",
+    "image/avif": "avif",
+}
+
+
+def detect_image_mime(data: bytes) -> str | None:
+    """MIME по сигнатуре байтов. Пустой ответ — не картинка (например JSON ошибки)."""
+    for sig, mime in _IMAGE_SIGNATURES:
+        if data.startswith(sig):
+            return mime
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] in (b"ftypavif", b"ftypavis"):
+        return "image/avif"
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        return "image/tiff"
+    return None
+
+
+class ImageGate:
+    """Троттлинг генерации: бесплатный лимит Pollinations — 1 картинка в 45 с на IP.
+
+    Все пользователи бота делят один IP сервера, поэтому очередь держится
+    глобально. Если слот освободится позже IMAGE_MAX_WAIT — отказываем сразу,
+    не вешая обработчик на неопределённый срок.
+    """
+
+    def __init__(self, interval: float | None = None, max_wait: float | None = None) -> None:
+        self._lock = asyncio.Lock()
+        self._next_slot = 0.0
+        self._interval = IMAGE_FREE_INTERVAL if interval is None else interval
+        self._max_wait = IMAGE_MAX_WAIT if max_wait is None else max_wait
+
+    async def acquire(self) -> tuple[bool, float]:
+        """Возвращает (разрешено, сколько ждали)."""
+        if POLLINATIONS_API_KEY:
+            return True, 0.0
+
+        wait = max(0.0, self._next_slot - time.monotonic())
+        if wait > self._max_wait:
+            return False, wait
+
+        async with self._lock:
+            # Ожидаем уже под локом: пока мы ждали очереди, слот мог сдвинуться.
+            waited = 0.0
+            while True:
+                wait = max(0.0, self._next_slot - time.monotonic())
+                if wait <= 0:
+                    break
+                if waited + wait > self._max_wait:
+                    return False, waited
+                await asyncio.sleep(wait)
+                waited += wait
+            self._next_slot = time.monotonic() + self._interval
+            return True, waited
+
+
+_image_gate = ImageGate()
+
+
+async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
+    """Скачивает картинку. Возвращает (байты | None, причина отказа)."""
+    headers = {"Accept": "image/*"}
+    if POLLINATIONS_API_KEY:
+        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
+
+    last_reason = "error"
+    # 2 попытки: сервис изредка отвечает 503 даже при валидном запросе.
+    for attempt in (1, 2):
+        try:
+            async with httpx.AsyncClient(
+                timeout=IMAGE_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+            ) as client:
+                resp = await client.get(url, headers=headers)
+
+            if resp.status_code in (402, 429):
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    _image_gate._next_slot = max(
+                        _image_gate._next_slot, time.monotonic() + int(retry_after)
+                    )
+                else:
+                    # Retry-After не всегда приходит; подстрахуемся штатным интервалом.
+                    _image_gate._next_slot = max(
+                        _image_gate._next_slot, time.monotonic() + IMAGE_FREE_INTERVAL
+                    )
+                logger.info("Pollinations: лимит бесплатных генераций (HTTP %s)", resp.status_code)
+                return None, "limit"
+
+            if resp.status_code >= 500:
+                last_reason = "unavailable"
+                logger.warning("Pollinations: HTTP %s, попытка %s", resp.status_code, attempt)
+                if attempt == 1:
+                    await asyncio.sleep(3)
+                continue
+
+            if resp.status_code != 200:
+                logger.warning("Pollinations: неожиданный HTTP %s", resp.status_code)
+                return None, "error"
+
+            data = resp.content
+            mime = detect_image_mime(data)
+            if not mime:
+                # Тело ошибки (JSON/HTML) больше вложения не пройдёт: раньше
+                # проверка шла по длине и такое могло уйти в MAX как картинка.
+                logger.error("Pollinations вернул не изображение: %.120r", data[:120])
+                return None, "not_image"
+
+            return data, ""
+
+        except Exception as e:  # noqa: BLE001
+            last_reason = "error"
+            logger.error("Не удалось скачать изображение (попытка %s): %s", attempt, e)
+            if attempt == 1:
+                await asyncio.sleep(3)
+
+    return None, last_reason
+
+
+async def send_generated_image(target: dict, prompt_en: str) -> bool:
+    """Отправляет картинку вложением. Возвращает True, если пользователь её получил.
+
+    Внешние URL в типе image официально описаны в схеме MAX, но в захваченных
+    реальных payload помечены как forbidden, поэтому надёжный путь один:
+    POST /uploads -> токен -> вложение. Его и делает InputMediaBuffer.
+    Ссылку-фолбэк не отдаём: она ведёт на тот же лимит и покажет ошибку.
+    """
+    allowed, waited = await _image_gate.acquire()
+    if not allowed:
+        await send_text(
+            target,
+            "🎨 Художник сейчас занят: сервис картинок умеет рисовать не чаще "
+            f"одной картинки примерно в минуту и очередь уже расписана "
+            f"примерно на {int(waited)} с. Напиши, пожалуйста, чуть позже — "
+            "я обязательно рисую тебе то, что задумано! 🌸"
+        )
+        return False
+
+    if waited > 1:
+        logger.info("Ожидание слота генерации: %.0f с", waited)
+
+    encoded = urllib.parse.quote(prompt_en)
+    img_url = (
+        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
+        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+    )
+
+    data, reason = await fetch_image_bytes(img_url)
+    if not data:
+        text = {
+            "limit": (
+                "🎨 Сервис картинок только что взял паузу — он рисует не чаще одной "
+                "картинки в минуту. Попробуй попросить ещё раз через минутку, "
+                "я сохраню твою задумку! 🌸"
+            ),
+            "unavailable": (
+                "🎨 Художник временно недоступен: сервис генерации отвечает ошибкой. "
+                "Попробуй, пожалуйста, чуть позже! 🌸"
+            ),
+        }.get(reason) or (
+            "🎨 Не получилось получить картинку. Попробуй описать желаемое "
+            "чуть иначе или повтори запрос позже! 🌸"
+        )
+        await send_text(target, text)
+        return False
+
+    try:
+        # Расширение в имени важно: сервер MAX смотрит на него при приёме файла.
+        mime = detect_image_mime(data) or "image/jpeg"
+        ext = IMAGE_EXTENSIONS.get(mime, "jpg")
+        await bot.send_message(
+            text="🎨 Вот картинка по твоему желанию, солнышко:",
+            attachments=[InputMediaBuffer(data, filename=f"image.{ext}", type="image")],
+            **target,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить изображение вложением: %s", e)
+        await send_text(
+            target,
+            "🎨 Картинку нарисовал, но отправить не получилось — сервис вложений "
+            "ответил ошибкой. Попробуй, пожалуйста, ещё раз! 🌸"
+        )
+        return False
+
+
+async def edit_or_send(event, target: dict, text: str, attachment=None, *, notification: str | None = None):
+    """Правит сообщение с клавиатурой на месте.
+
+    В MAX нет постоянной клавиатуры: каждое новое сообщение оставляет под собой
+    свой блок кнопок, и после нескольких нажатий чат превращается в стену меню.
+    """
+    attachments = [attachment] if attachment is not None else None
+    try:
+        await event.edit(text=text, attachments=attachments, notification=notification)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Не удалось отредактировать сообщение (%s), отправляю новое", e)
+        await send_text(target, text, attachments)
+
+
+# === ЧАСТЬ 6: ИНДИКАТОР ПЕЧАТАНИЯ, ФОНОВАЯ ПРОВЕРКА ТРИАЛА И ОБРАБОТЧИКИ ===
+bot = Bot(token=MAX_BOT_TOKEN, format=TextFormat.MARKDOWN, disable_link_preview=True)
 dp = Dispatcher()
+
+_shutdown_event = asyncio.Event()
+
 
 async def notify_admin_new_user(user: dict):
     if ADMIN_ID == 0 or not user.get("_is_new_user") or is_admin(user["user_id"]):
         return
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         name = user.get("first_name") or "Без имени"
         uname = f" (@{user['username']})" if user.get("username") else ""
         await bot.send_message(
-            chat_id=ADMIN_ID,
+            user_id=ADMIN_ID,
             text=(
                 f"🔔 **Новый пользователь в {BOT_NAME}!**\n"
                 f"• Имя: **{name}**{uname}\n"
@@ -647,27 +1268,20 @@ async def notify_admin_new_user(user: dict):
                 f"• Всего пользователей в боте: **{total}**"
             )
         )
-    except Exception as e:
-        logger.error(f"Не удалось отправить уведомление админу о новом пользователе: {e}")
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить уведомление админу о новом пользователе: %s", e)
 
-async def send_typing_action(chat_id: int):
+
+async def send_typing_action(chat_id: int | None):
+    if not chat_id:
+        return
     try:
-        if hasattr(bot, "send_action"):
-            await bot.send_action(chat_id=chat_id, action="typing_on")
-            return
-    except Exception:
-        pass
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            await client.post(
-                f"https://platform-api.max.ru/chats/{chat_id}/actions",
-                headers={"Authorization": MAX_BOT_TOKEN, "Content-Type": "application/json"},
-                json={"action": "typing_on"}
-            )
-    except Exception:
+        await bot.send_action(chat_id=chat_id, action=SenderAction.TYPING_ON)
+    except Exception:  # noqa: BLE001
         pass
 
-async def typing_loop(chat_id: int, stop_event: asyncio.Event):
+
+async def typing_loop(chat_id: int | None, stop_event: asyncio.Event):
     while not stop_event.is_set():
         await send_typing_action(chat_id)
         try:
@@ -675,95 +1289,106 @@ async def typing_loop(chat_id: int, stop_event: asyncio.Event):
         except asyncio.TimeoutError:
             continue
 
-async def send_trial_warning_msg(chat_id: int, trial_until_iso: str):
+
+async def send_trial_warning_msg(target: dict, trial_until_iso: str):
     end_str = format_dt_ru(trial_until_iso)
-    await bot.send_message(
-        chat_id=chat_id,
-        text=(
+    await send_text(
+        target,
+        (
             f"⏰ Напоминаю с заботой: твой бесплатный пробный период в **{BOT_NAME}** закончится **{end_str}** (осталось меньше суток).\n"
             "После этого останутся 5 бесплатных сообщений в день, а PRO-роли (Бизнес, Соцсети и др.) закроются. "
             "Выбрать тариф заранее можно на витрине ниже! 🌸"
         ),
-        attachments=[build_tariffs_attachment()]
+        [build_tariffs_attachment()],
+        notify=False,
     )
 
-async def send_trial_expired_msg(chat_id: int):
-    await bot.send_message(
-        chat_id=chat_id,
-        text=(
+
+async def send_trial_expired_msg(target: dict):
+    await send_text(
+        target,
+        (
             f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n"
             f"Теперь действует базовый бесплатный режим ({FREE_AFTER_TRIAL_LIMIT} сообщений в день с базовыми ролями).\n\n"
             "Если тебе понравилось общаться, работать с документами или вести соцсети вместе со мной — "
             "ты можешь в любой момент выбрать подходящий тариф на витрине ниже! 💎"
         ),
-        attachments=[build_tariffs_attachment()]
+        [build_tariffs_attachment()],
+        notify=False,
     )
 
-async def notify_trial_milestones(chat_id: int, user: dict):
+
+async def notify_trial_milestones(target: dict, user: dict):
     if is_admin(user["user_id"]):
         return
     if user.get("_just_expired_trial"):
         user["_just_expired_trial"] = False
-        await send_trial_expired_msg(chat_id)
+        await send_trial_expired_msg(target)
     elif user.get("_warn_last_day_trial"):
         user["_warn_last_day_trial"] = False
-        await send_trial_warning_msg(chat_id, user.get("trial_until", ""))
+        await send_trial_warning_msg(target, user.get("trial_until", ""))
+
 
 async def background_trial_watcher():
-    while True:
+    """Раз в 10 минут: чаще нет смысла, а нагрузка на БД и API растёт линейно."""
+    while not _shutdown_event.is_set():
         try:
             now = datetime.now()
-            with sqlite3.connect(DB_PATH) as conn:
-                conn.row_factory = sqlite3.Row
-                c = conn.cursor()
-                c.execute("SELECT * FROM users WHERE plan = 'trial' AND trial_until IS NOT NULL")
-                trial_users = [dict(r) for r in c.fetchall()]
+            with db() as conn:
+                trial_users = [dict(r) for r in conn.execute(
+                    "SELECT * FROM users WHERE plan = 'trial' AND trial_until IS NOT NULL"
+                ).fetchall()]
 
             for u in trial_users:
+                if _shutdown_event.is_set():
+                    break
                 user_id = u["user_id"]
                 if is_admin(user_id):
                     continue
-                chat_id = u["chat_id"] or user_id
+                target = delivery_target(u)
                 trial_end = datetime.fromisoformat(u["trial_until"])
 
                 if trial_end <= now:
-                    with sqlite3.connect(DB_PATH) as conn:
+                    with db() as conn:
                         conn.execute(
-                            "UPDATE users SET plan = 'free', trial_expired_notified = 1 WHERE user_id = ?",
-                            (user_id,)
+                            "UPDATE users SET plan = 'free', trial_expired_notified = 1 "
+                            "WHERE user_id = ? AND plan = 'trial'", (user_id,)
                         )
-                        conn.commit()
                     try:
-                        await send_trial_expired_msg(chat_id)
-                    except Exception as send_err:
-                        logger.error(f"Ошибка уведомления об окончании триала {user_id}: {send_err}")
+                        await send_trial_expired_msg(target)
+                    except Exception as send_err:  # noqa: BLE001
+                        logger.error("Ошибка уведомления об окончании триала %s: %s", user_id, send_err)
 
                 elif (trial_end - now) <= timedelta(hours=24) and not u.get("trial_warned"):
-                    with sqlite3.connect(DB_PATH) as conn:
+                    with db() as conn:
                         conn.execute("UPDATE users SET trial_warned = 1 WHERE user_id = ?", (user_id,))
-                        conn.commit()
                     try:
-                        await send_trial_warning_msg(chat_id, u["trial_until"])
-                    except Exception as send_err:
-                        logger.error(f"Ошибка предупреждения о триале {user_id}: {send_err}")
+                        await send_trial_warning_msg(target, u["trial_until"])
+                    except Exception as send_err:  # noqa: BLE001
+                        logger.error("Ошибка предупреждения о триале %s: %s", user_id, send_err)
 
-        except Exception as e:
-            logger.error(f"Ошибка в фоновой проверке пробного периода: {e}")
+        except Exception as e:  # noqa: BLE001
+            logger.error("Ошибка в фоновой проверке пробного периода: %s", e)
 
-        await asyncio.sleep(60)
+        try:
+            await asyncio.wait_for(_shutdown_event.wait(), timeout=600)
+        except asyncio.TimeoutError:
+            continue
 
-async def send_tariffs_view(chat_id: int, user: dict):
-    await bot.send_message(
-        chat_id=chat_id,
-        text=get_tariffs_showcase(user),
-        attachments=[build_tariffs_attachment(user["user_id"])]
-    )
+
+async def send_tariffs_view(target: dict, user: dict):
+    await send_text(target, get_tariffs_showcase(user), [build_tariffs_attachment(user["user_id"])])
+
 
 @dp.bot_started()
 async def on_bot_started(event: BotStarted):
     u = event.user
-    logger.info(f"Вход в бота: имя={getattr(u, 'first_name', '')}, user_id={u.user_id}")
-    user = get_or_create_user(u.user_id, event.chat_id, getattr(u, "username", "") or "", getattr(u, "first_name", "") or "")
+    logger.info("Вход в бота: user_id=%s", u.user_id)
+    user = get_or_create_user(
+        u.user_id, event.chat_id,
+        getattr(u, "username", "") or "",
+        getattr(u, "first_name", "") or "",
+    )
     await notify_admin_new_user(user)
     trial_end_str = format_dt_ru(user.get("trial_until"))
     welcome = (
@@ -774,74 +1399,79 @@ async def on_bot_started(event: BotStarted):
         f"📅 Пробный период действует до **{trial_end_str}** — я обязательно напомню заранее и сообщу, когда он подойдёт к концу.\n\n"
         "👇 **Выбери нужное направление кнопками ниже или просто напиши свой вопрос:**"
     )
-    await bot.send_message(chat_id=event.chat_id, text=welcome, attachments=[build_main_menu_attachment(u.user_id)])
+    await send_text({"chat_id": event.chat_id}, welcome, [build_main_menu_attachment(u.user_id)])
+
 
 @dp.message_callback()
 async def on_callback(event: MessageCallback):
+    # Подтверждаем нажатие, чтобы клиент не держал индикацию загрузки.
+    try:
+        await event.ack()
+    except Exception:  # noqa: BLE001
+        pass
+
     payload = event.callback.payload or ""
     user_obj = event.callback.user
     user_id = user_obj.user_id
-    chat_id = event.message.recipient.chat_id if event.message else user_id
+    chat_id, _ = event.get_ids()
     user = get_or_create_user(
         user_id,
-        chat_id,
+        chat_id or 0,
         getattr(user_obj, "username", "") or "",
-        getattr(user_obj, "first_name", "") or ""
+        getattr(user_obj, "first_name", "") or "",
     )
     await notify_admin_new_user(user)
-    await notify_trial_milestones(chat_id, user)
+    target = {"chat_id": chat_id} if chat_id else {"user_id": user_id}
+    await notify_trial_milestones(target, user)
 
     if payload == "admin_stats":
         if not is_admin(user_id):
             return
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_admin_stats_report(),
-            attachments=[build_main_menu_attachment(user_id)]
-        )
+        await edit_or_send(event, target, get_admin_stats_report(), build_main_menu_attachment(user_id))
     elif payload == "main_menu":
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
-            attachments=[build_main_menu_attachment(user_id)]
+        await edit_or_send(
+            event, target,
+            f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
+            build_main_menu_attachment(user_id),
         )
     elif payload == "open_tariffs":
-        await send_tariffs_view(chat_id, user)
+        await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
+    elif payload == "open_reviews":
+        await edit_or_send(event, target, get_reviews_text(user), build_reviews_attachment(user_id))
     elif payload == "open_modes":
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_modes_text(user),
-            attachments=[build_modes_attachment(user)]
-        )
+        await edit_or_send(event, target, get_modes_text(user), build_modes_attachment(user))
     elif payload == "open_profile":
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_profile_text(user),
-            attachments=[build_main_menu_attachment(user_id)]
-        )
+        await edit_or_send(event, target, get_profile_text(user), build_main_menu_attachment(user_id))
     elif payload == "clear_history":
-        with sqlite3.connect(DB_PATH) as conn:
+        with db() as conn:
             conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
-            conn.commit()
-        await bot.send_message(
-            chat_id=chat_id,
-            text="🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
-            attachments=[build_main_menu_attachment(user_id)]
+        await edit_or_send(
+            event, target,
+            "🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
+            build_main_menu_attachment(user_id),
         )
-    elif payload == "buy_basic":
-        pay_url = await create_yookassa_payment(user_id, "basic", BASIC_PRICE, f"{BOT_NAME}: Тариф Basic (30 дней)")
-        msg_text = (
-            f"⭐ Оплата тарифа **Basic** ({BASIC_PRICE} ₽ / 30 дней):\n{pay_url}"
-            if pay_url else "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
+    elif payload in ("buy_basic", "buy_premium"):
+        is_basic = payload == "buy_basic"
+        item_type = "basic" if is_basic else "premium"
+        amount = BASIC_PRICE if is_basic else PREMIUM_PRICE
+        title = "Basic" if is_basic else "Premium"
+        pay_url = await create_yookassa_payment(
+            user_id, item_type, amount,
+            f"{BOT_NAME}: Тариф {title} ({_plan_days()} дней)",
         )
-        await bot.send_message(chat_id=chat_id, text=msg_text, attachments=[build_tariffs_attachment(user_id)])
-    elif payload == "buy_premium":
-        pay_url = await create_yookassa_payment(user_id, "premium", PREMIUM_PRICE, f"{BOT_NAME}: Тариф Premium (30 дней)")
-        msg_text = (
-            f"💎 Оплата тарифа **Premium** ({PREMIUM_PRICE} ₽ / 30 дней):\n{pay_url}"
-            if pay_url else "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
-        )
-        await bot.send_message(chat_id=chat_id, text=msg_text, attachments=[build_tariffs_attachment(user_id)])
+        if pay_url:
+            attachment = ButtonsPayload(buttons=[
+                [LinkButton(text=f"💳 Оплатить {amount} ₽", url=pay_url)],
+                [CallbackButton(text="⬅️ К тарифам", payload="open_tariffs")],
+            ]).pack()
+            text = (
+                f"⭐ Тариф **{title}** — {amount} ₽ / {_plan_days()} дней.\n\n"
+                "Нажмите кнопку ниже, чтобы перейти к оплате. После успешной оплаты подписка активируется автоматически. 🌸"
+            )
+        else:
+            attachment = build_tariffs_attachment(user_id)
+            text = "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
+        await edit_or_send(event, target, text, attachment)
     elif payload.startswith("select_mode:"):
         mode_key = payload.split(":", 1)[1]
         if mode_key not in CHARACTERS:
@@ -854,75 +1484,134 @@ async def on_callback(event: MessageCallback):
             pay_url = await create_yookassa_payment(
                 user_id, f"mode:{mode_key}", MODE_PRICE, f"{BOT_NAME}: доступ к роли {char_info['name']}"
             )
-            pay_hint = f"\n🔗 Ссылка для оплаты ({MODE_PRICE} ₽ навсегда):\n{pay_url}" if pay_url else "\n⚠️ Ключи ЮKassa не настроены."
-            await bot.send_message(
-                chat_id=chat_id,
-                text=(
+            if pay_url:
+                attachment = ButtonsPayload(buttons=[
+                    [LinkButton(text=f"💳 Открыть навсегда — {MODE_PRICE} ₽", url=pay_url)],
+                    [CallbackButton(text="💎 Все тарифы", payload="open_tariffs")],
+                ]).pack()
+                text = (
                     f"🔒 Роль **{char_info['name']}** — платная PRO-функция.\n"
-                    f"Вы можете открыть её отдельно навсегда за {MODE_PRICE} ₽ или оформить тариф **Premium**, где открыты сразу все роли!{pay_hint}"
-                ),
-                attachments=[build_tariffs_attachment(user_id)]
-            )
+                    f"Откройте её навсегда за {MODE_PRICE} ₽ или оформите **Premium**, где открыты сразу все роли!"
+                )
+            else:
+                attachment = build_tariffs_attachment(user_id)
+                text = "🔒 Это PRO-роль. Ключи ЮKassa не настроены — оплата временно недоступна."
+            await edit_or_send(event, target, text, attachment)
             return
 
-        with sqlite3.connect(DB_PATH) as conn:
+        with db() as conn:
             conn.execute("UPDATE users SET active_mode = ? WHERE user_id = ?", (mode_key, user_id))
-            conn.commit()
         trial_badge = (
             f" *(пробный период до {format_dt_ru(user.get('trial_until'))})*"
             if (char_info["is_pro"] and user["plan"] == "trial" and not is_admin(user_id)) else ""
         )
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"✨ Режим включён: **{char_info['name']}**{trial_badge}\n_{char_info['desc']}_\n\nНапишите, с чего начнём! 🌸",
-            attachments=[build_main_menu_attachment(user_id)]
+        await edit_or_send(
+            event, target,
+            f"✨ Режим включён: **{char_info['name']}**{trial_badge}\n_{char_info['desc']}_\n\nНапишите, с чего начнём! 🌸",
+            build_main_menu_attachment(user_id),
         )
+
+
+# Триггеры-фразы. Однословные сравниваются только целиком, многословные ищутся
+# по вхождению, но лишь в коротком сообщении — так «тарифы на электричество
+# поднимут в 2027 году» не откроет витрину, а «давай поиграем» откроет игры.
+TRIAL_ASK_TRIGGERS = (
+    "когда заканчивается пробный", "когда закончится пробный", "сколько осталось пробного",
+    "сколько дней пробного", "до какого пробный", "конец пробного", "остаток пробного",
+    "когда заканчивается пробный период", "сколько осталось пробного периода",
+    "кончился пробный период",
+)
+TARIFF_TRIGGERS = (
+    "тариф", "тарифы", "купить тариф", "витрина", "подписка", "цены", "стоимость",
+    "оплатить", "премиум", "базовый", "сколько стоит", "прайс", "пробный период",
+    "тарифы и цены", "оформить подписку", "купить премиум", "купить базовый",
+    "сколько стоит бот", "тарифы бота",
+)
+MODES_TRIGGERS = (
+    "выбрать роль", "сменить роль", "роли", "персонажи", "режимы", "собеседник",
+    "какие есть роли", "сменить собеседника", "выбрать персонажа",
+)
+GAME_TRIGGERS = (
+    "для игр", "игры", "поиграем", "сыграем", "квест", "викторина",
+    "давай поиграем", "давай сыграем", "хочу поиграть", "во что поиграть",
+    "загадка", "загадку", "данетка", "данетки",
+)
+BUSINESS_TRIGGERS = (
+    "для работы", "для бизнеса", "бизнес-помощник", "деловое письмо",
+    "составить договор", "коммерческое предложение", "бизнес помощник",
+)
+SMM_TRIGGERS = (
+    "для соцсетей", "соцсети", "контент-план", "написать пост",
+    "контент план", "пост для телеграм", "пост для вк",
+)
+MENU_TRIGGERS = ("меню", "главное меню", "помощь", "старт", "/start", "/help")
+PROFILE_TRIGGERS = ("профиль", "мой профиль", "лимиты", "остаток", "/profile")
+CLEAR_TRIGGERS = ("очистить диалог", "очистить память", "забудь", "новый диалог", "/clear")
+
+
+def _match(lower_text: str, phrases: tuple[str, ...], *, max_len: int = 40) -> bool:
+    """Короткие фразы — только целиком; длинные — по вхождению, но лишь в коротком сообщении."""
+    if lower_text in phrases:
+        return True
+    if len(lower_text) <= max_len:
+        return any(p in lower_text for p in phrases if " " in p)
+    return False
+
 
 @dp.message_created()
 async def on_message(event: MessageCreated):
     msg = event.message
-    if not msg or not msg.body or not msg.body.text:
+    if not msg or not msg.body:
         return
 
-    text = msg.body.text.strip()
-    lower_text = text.lower()
     sender = msg.sender
+    if not sender:
+        return
     user_id = sender.user_id
     chat_id = msg.recipient.chat_id
-    logger.info(f"Сообщение от {getattr(sender, 'first_name', '')} (user_id={user_id}): {text[:40]}")
+    target = {"chat_id": chat_id} if chat_id else {"user_id": user_id}
+
+    text = (msg.body.text or "").strip()
+    lower_text = text.lower()
 
     user = get_or_create_user(
         user_id,
-        chat_id,
+        chat_id or 0,
         getattr(sender, "username", "") or "",
-        getattr(sender, "first_name", "") or ""
+        getattr(sender, "first_name", "") or "",
     )
     await notify_admin_new_user(user)
-    await notify_trial_milestones(chat_id, user)
+    await notify_trial_milestones(target, user)
 
-    # Узнать свой цифровой ID в MAX прямо в чате
+    # Не-текстовые сообщения: иначе бот молча игнорирует фото/голос.
+    if not text:
+        await send_text(
+            target,
+            "🌸 Я пока понимаю только текст. Напиши, пожалуйста, сообщением — и я с радостью помогу!",
+            [build_main_menu_attachment(user_id)],
+        )
+        return
+
+    # В логах — только метаданные, без содержимого переписки.
+    logger.info("Сообщение от user_id=%s, длина=%d", user_id, len(text))
+
     if lower_text in ("мой айди", "мой id", "айди", "id", "/id"):
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"🆔 Твой цифровой ID в MAX: `{user_id}`\nСкопируй это число и вставь в `.env` в строку `ADMIN_ID={user_id}`.",
-            attachments=[build_main_menu_attachment(user_id)]
+        attachment = ButtonsPayload(buttons=[
+            [ClipboardButton(text="📋 Скопировать мой ID", payload=str(user_id))],
+        ]).pack()
+        await send_text(
+            target,
+            f"🆔 Твой цифровой ID в MAX: `{user_id}`\n"
+            "Нажми кнопку ниже, чтобы скопировать его, и вставь в `.env` в строку `ADMIN_ID=...`.",
+            attachment,
         )
         return
 
-    # Закрытая статистика ТОЛЬКО для владельца (ADMIN_ID)
     if is_admin(user_id) and lower_text in ("статистика", "стата", "админка", "сколько людей", "сколько пользователей", "/stats", "/admin"):
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_admin_stats_report(),
-            attachments=[build_main_menu_attachment(user_id)]
-        )
+        await send_text(target, get_admin_stats_report(), [build_main_menu_attachment(user_id)])
         return
 
-    trial_ask_triggers = (
-        "когда заканчивается пробный", "когда закончится пробный", "сколько осталось пробного",
-        "сколько дней пробного", "до какого пробный", "конец пробного", "остаток пробного"
-    )
-    if any(phrase in lower_text for phrase in trial_ask_triggers):
+    if _match(lower_text, TRIAL_ASK_TRIGGERS):
         if user["plan"] == "trial":
             reply_trial = (
                 f"🎁 Твой бесплатный пробный период в **{BOT_NAME}** {get_trial_status_text(user)}.\n"
@@ -937,100 +1626,92 @@ async def on_message(event: MessageCreated):
         else:
             exp = format_dt_ru(user.get("plan_until"))
             reply_trial = f"💎 У тебя уже подключён платный тариф **{user['plan'].upper()}** (активен до **{exp}**)."
-        await bot.send_message(chat_id=chat_id, text=reply_trial, attachments=[build_tariffs_attachment(user_id)])
+        await send_text(target, reply_trial, [build_tariffs_attachment(user_id)])
         return
 
-    tariff_triggers = (
-        "тариф", "купить тариф", "витрина", "подписк", "цены", "стоимость",
-        "оплат", "премиум", "базовый", "сколько стоит", "прайс", "пробный период"
-    )
-    if any(word in lower_text for word in tariff_triggers) or lower_text in ("/tariffs", "/buy"):
-        await send_tariffs_view(chat_id, user)
+    if _match(lower_text, TARIFF_TRIGGERS, max_len=30) or lower_text in ("/tariffs", "/buy"):
+        await send_tariffs_view(target, user)
         return
 
-    modes_triggers = ("выбрать роль", "сменить роль", "роли", "персонажи", "режимы", "собеседник")
-    if any(word in lower_text for word in modes_triggers) or lower_text == "/modes":
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_modes_text(user),
-            attachments=[build_modes_attachment(user)]
-        )
+    if _match(lower_text, MODES_TRIGGERS) or lower_text == "/modes":
+        await send_text(target, get_modes_text(user), [build_modes_attachment(user)])
         return
 
-    game_triggers = ("для игр", "игры", "поиграем", "сыграем", "квест", "викторина")
-    if lower_text in game_triggers:
-        with sqlite3.connect(DB_PATH) as conn:
+    if _match(lower_text, GAME_TRIGGERS, max_len=20):
+        with db() as conn:
             conn.execute("UPDATE users SET active_mode = 'games' WHERE user_id = ?", (user_id,))
-            conn.commit()
-        await bot.send_message(
-            chat_id=chat_id,
-            text="🎮 Включён режим **Игровой мастер**! Во что сыграем: текстовый RPG-квест, викторину, загадки или обсудим видеоигры? Напишите или просто скажите «погнали»!",
-            attachments=[build_main_menu_attachment(user_id)]
+        await send_text(
+            target,
+            "🎮 Включён режим **Игровой мастер**! Во что сыграем: текстовый RPG-квест, викторину, загадки или обсудим видеоигры? Напишите или просто скажите «погнали»!",
+            [build_main_menu_attachment(user_id)],
         )
         return
 
-    business_triggers = ("для работы", "для бизнеса", "бизнес-помощник", "деловое письмо", "составить договор", "коммерческое предложение")
-    if lower_text in business_triggers:
+    if _match(lower_text, BUSINESS_TRIGGERS, max_len=40):
         unlocked = json.loads(user.get("unlocked_modes") or "[]")
         if is_admin(user_id) or user["plan"] in ("trial", "premium") or "business" in unlocked:
-            with sqlite3.connect(DB_PATH) as conn:
+            with db() as conn:
                 conn.execute("UPDATE users SET active_mode = 'business' WHERE user_id = ?", (user_id,))
-                conn.commit()
-            await bot.send_message(
-                chat_id=chat_id,
-                text="💼 Включён режим **PRO: Бизнес и работа**! Напишите, какой документ, письмо, план или расчёт нужно составить.",
-                attachments=[build_main_menu_attachment(user_id)]
+            await send_text(
+                target,
+                "💼 Включён режим **PRO: Бизнес и работа**! Напишите, какой документ, письмо, план или расчёт нужно составить.",
+                [build_main_menu_attachment(user_id)],
             )
         else:
-            await send_tariffs_view(chat_id, user)
+            await send_tariffs_view(target, user)
         return
 
-    smm_triggers = ("для соцсетей", "соцсети", "контент-план", "написать пост")
-    if lower_text in smm_triggers:
+    if _match(lower_text, SMM_TRIGGERS, max_len=40):
         unlocked = json.loads(user.get("unlocked_modes") or "[]")
         if is_admin(user_id) or user["plan"] in ("trial", "premium") or "smm_creator" in unlocked:
-            with sqlite3.connect(DB_PATH) as conn:
+            with db() as conn:
                 conn.execute("UPDATE users SET active_mode = 'smm_creator' WHERE user_id = ?", (user_id,))
-                conn.commit()
-            await bot.send_message(
-                chat_id=chat_id,
-                text="📱 Включён режим **PRO: Контент-мейкер для соцсетей**! Напишите тему или соцсеть, для которой нужен пост.",
-                attachments=[build_main_menu_attachment(user_id)]
+            await send_text(
+                target,
+                "📱 Включён режим **PRO: Контент-мейкер для соцсетей**! Напишите тему или соцсеть, для которой нужен пост.",
+                [build_main_menu_attachment(user_id)],
             )
         else:
-            await send_tariffs_view(chat_id, user)
+            await send_tariffs_view(target, user)
         return
 
-    if lower_text in ("меню", "главное меню", "помощь", "старт", "/start", "/help"):
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"Здравствуй, солнышко! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nВыбери нужное действие кнопками ниже или просто напиши мне:",
-            attachments=[build_main_menu_attachment(user_id)]
+    if lower_text in MENU_TRIGGERS:
+        await send_text(
+            target,
+            f"Здравствуй, солнышко! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nВыбери нужное действие кнопками ниже или просто напиши мне:",
+            [build_main_menu_attachment(user_id)],
         )
         return
 
-    if lower_text in ("профиль", "мой профиль", "лимиты", "остаток", "/profile"):
-        await bot.send_message(
-            chat_id=chat_id,
-            text=get_profile_text(user),
-            attachments=[build_main_menu_attachment(user_id)]
-        )
+    if lower_text in PROFILE_TRIGGERS:
+        await send_text(target, get_profile_text(user), [build_main_menu_attachment(user_id)])
         return
 
-    if lower_text in ("очистить диалог", "очистить память", "забудь", "новый диалог", "/clear"):
-        with sqlite3.connect(DB_PATH) as conn:
+    if lower_text in CLEAR_TRIGGERS:
+        with db() as conn:
             conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
-            conn.commit()
-        await bot.send_message(
-            chat_id=chat_id,
-            text="🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
-            attachments=[build_main_menu_attachment(user_id)]
+        await send_text(
+            target,
+            "🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
+            [build_main_menu_attachment(user_id)],
         )
         return
 
     allowed, deny_reason = check_user_access(user)
     if not allowed:
-        await bot.send_message(chat_id=chat_id, text=deny_reason, attachments=[build_tariffs_attachment(user_id)])
+        await send_text(target, deny_reason, [build_tariffs_attachment(user_id)])
+        return
+
+    # Атомарный арбитр лимита: списываем до запроса к модели.
+    if not reserve_message(user):
+        # Берём причину из свежего снимка: в старом лимит мог быть ещё не исчерпан.
+        fresh = get_user_by_id(user_id) or user
+        _, fresh_reason = check_user_access(fresh)
+        await send_text(
+            target,
+            fresh_reason or "⏳ Лимит сообщений на сегодня исчерпан. Выберите тариф на витрине ниже:",
+            [build_tariffs_attachment(user_id)],
+        )
         return
 
     char_info = CHARACTERS.get(user["active_mode"], CHARACTERS[DEFAULT_MODE])
@@ -1040,67 +1721,211 @@ async def on_message(event: MessageCreated):
 
     try:
         reply = await ask_gigachat(user_id, char_info["prompt"], text)
-        increment_usage(user_id)
 
         if reply.startswith("DRAW:"):
             prompt_en = reply.replace("DRAW:", "").strip()
-            encoded = urllib.parse.quote(prompt_en)
-            img_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true"
-            await bot.send_message(
-                chat_id=chat_id,
-                text=f"🎨 Вот картинка по твоему желанию, солнышко:\n{img_url}"
-            )
+            save_history(user_id, "assistant", f"[запрос картинки: {prompt_en}]")
+            drawn = await send_generated_image(target, prompt_en)
+            # Лимит не возвращаем: GigaChat на ответ уже потратился, иначе
+            # отказ картинки стал бы бесплатной лазейкой для бесконечных запросов.
+            if not drawn:
+                logger.info("Картинка не выдана пользователю %s", user_id)
         else:
-            await bot.send_message(chat_id=chat_id, text=reply)
-    except Exception as e:
-        logger.error(f"Ошибка при ответе пользователю {user_id}: {e}")
-        await bot.send_message(
-            chat_id=chat_id,
-            text="Прости, мой хороший, я на секунду задумался и произошла небольшая техническая заминка. Попробуй написать ещё раз чуть позже! 🌸"
+            await send_text(target, balance_markdown(reply))
+    except Exception as e:  # noqa: BLE001
+        logger.error("Ошибка при ответе пользователю %s: %s", user_id, e)
+        refund_message(user_id)
+        await send_text(
+            target,
+            "Прости, мой хороший, я на секунду задумался и произошла небольшая техническая заминка. Попробуй написать ещё раз чуть позже! 🌸"
         )
     finally:
         stop_typing.set()
         typing_task.cancel()
 
+
+# === ЧАСТЬ 7: ВЕБХУКИ ===
+def _ip_allowed(request: web.Request) -> bool:
+    if not YOOKASSA_IP_ALLOWLIST:
+        return True
+    try:
+        peer = ipaddress.ip_address(request.remote or "")
+    except ValueError:
+        return False
+    for net in YOOKASSA_IP_ALLOWLIST.split(","):
+        net = net.strip()
+        if not net:
+            continue
+        try:
+            if peer in ipaddress.ip_network(net, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _expected_amount(item_type: str) -> int | None:
+    if item_type == "basic":
+        return BASIC_PRICE
+    if item_type == "premium":
+        return PREMIUM_PRICE
+    if item_type.startswith("mode:"):
+        return MODE_PRICE
+    return None
+
+
 async def yookassa_webhook(request: web.Request):
+    if not _ip_allowed(request):
+        logger.warning("ЮKassa webhook отклонён по IP: %s", request.remote)
+        return web.Response(status=403, text="forbidden")
+
     try:
         data = await request.json()
-        if data.get("event") == "payment.succeeded":
-            obj = data.get("object", {})
-            payment_id = obj.get("id")
-            meta = obj.get("metadata", {})
-            user_id = int(meta.get("user_id", 0))
-            item_type = meta.get("item_type", "")
+        event_type = data.get("event")
+        obj = data.get("object", {}) or {}
+        payment_id = obj.get("id")
+        if not payment_id:
+            return web.Response(status=400, text="bad request")
 
-            with sqlite3.connect(DB_PATH) as conn:
-                c = conn.cursor()
-                c.execute("UPDATE payments SET status = 'succeeded' WHERE payment_id = ?", (payment_id,))
-                if item_type in ("basic", "premium"):
-                    until = (datetime.now() + timedelta(days=30)).isoformat()
-                    c.execute("UPDATE users SET plan = ?, plan_until = ? WHERE user_id = ?", (item_type, until, user_id))
-                elif item_type.startswith("mode:"):
-                    m_key = item_type.split(":", 1)[1]
-                    c.execute("SELECT unlocked_modes FROM users WHERE user_id = ?", (user_id,))
-                    row = c.fetchone()
-                    modes = json.loads(row[0] or "[]") if row else []
-                    if m_key not in modes:
-                        modes.append(m_key)
-                    c.execute("UPDATE users SET unlocked_modes = ?, active_mode = ? WHERE user_id = ?", (json.dumps(modes), m_key, user_id))
-                conn.commit()
+        if event_type == "payment.canceled":
+            with db() as conn:
+                conn.execute(
+                    "UPDATE payments SET status = 'canceled' WHERE payment_id = ? AND status = 'pending'",
+                    (payment_id,),
+                )
+            return web.Response(text="OK")
 
-            await bot.send_message(
-                chat_id=user_id,
-                text=f"🎉 Благодарю за доверие! Оплата прошла успешно. Подписка или режим в **{BOT_NAME}** уже активированы! 🌸",
-                attachments=[build_main_menu_attachment(user_id)]
+        if event_type != "payment.succeeded":
+            return web.Response(text="OK")
+
+        # 1. Тело вебхука подделывается тривиально — проверяем платёж в API.
+        verified = await verify_yookassa_payment(payment_id)
+        if not verified or verified.get("status") != "succeeded":
+            logger.warning("ЮKassa: платёж %s не подтверждён API", payment_id)
+            return web.Response(status=400, text="invalid payment")
+
+        meta = verified.get("metadata", {}) or {}
+        user_id = int(meta.get("user_id", 0) or 0)
+        item_type = meta.get("item_type", "") or ""
+
+        expected = _expected_amount(item_type)
+        paid_value = str((verified.get("amount") or {}).get("value", ""))
+        try:
+            paid_amount = int(float(paid_value))
+        except ValueError:
+            paid_amount = -1
+
+        if user_id <= 0 or expected is None or paid_amount != expected:
+            logger.error(
+                "ЮKassa: несовпадение данных платежа %s (item=%s, paid=%s, expected=%s, user=%s)",
+                payment_id, item_type, paid_amount, expected, user_id,
             )
-    except Exception as e:
-        logger.error(f"Ошибка webhook ЮKassa: {e}")
+            return web.Response(status=400, text="mismatch")
+
+        # 2. Идемпотентность: ЮKassa ретраит вебхуки. Право на активацию даёт
+        #    только первый переход pending -> succeeded.
+        with db() as conn:
+            cur = conn.execute(
+                "UPDATE payments SET status = 'succeeded' "
+                "WHERE payment_id = ? AND status != 'succeeded'", (payment_id,)
+            )
+            if cur.rowcount != 1:
+                logger.info("ЮKassa: повторный вебхук по платежу %s проигнорирован", payment_id)
+                return web.Response(text="OK")
+
+            if item_type in ("basic", "premium"):
+                row = conn.execute("SELECT plan_until FROM users WHERE user_id = ?", (user_id,)).fetchone()
+                base = datetime.now()
+                if row and row["plan_until"]:
+                    try:
+                        base = max(base, datetime.fromisoformat(row["plan_until"]))
+                    except ValueError:
+                        pass
+                until = (base + timedelta(days=_plan_days())).isoformat()
+                conn.execute(
+                    "UPDATE users SET plan = ?, plan_until = ? WHERE user_id = ?",
+                    (item_type, until, user_id),
+                )
+            elif item_type.startswith("mode:"):
+                m_key = item_type.split(":", 1)[1]
+                row = conn.execute("SELECT unlocked_modes FROM users WHERE user_id = ?", (user_id,)).fetchone()
+                modes = json.loads(row["unlocked_modes"] or "[]") if row else []
+                if m_key not in modes:
+                    modes.append(m_key)
+                conn.execute(
+                    "UPDATE users SET unlocked_modes = ?, active_mode = ? WHERE user_id = ?",
+                    (json.dumps(modes), m_key, user_id),
+                )
+
+        user = get_user_by_id(user_id)
+        if user:
+            try:
+                await send_text(
+                    delivery_target(user),
+                    f"🎉 Благодарю за доверие! Оплата прошла успешно. Подписка или режим в **{BOT_NAME}** уже активированы! 🌸",
+                    [build_main_menu_attachment(user_id)],
+                )
+            except Exception as send_err:  # noqa: BLE001
+                logger.error("Не удалось уведомить пользователя %s об оплате: %s", user_id, send_err)
+
+    except Exception as e:  # noqa: BLE001
+        logger.error("Ошибка webhook ЮKassa: %s", e)
+        return web.Response(status=500, text="error")
+
     return web.Response(text="OK")
 
+
+async def success_page(request: web.Request):
+    return web.Response(
+        content_type="text/html",
+        text=(
+            "<!doctype html><html lang='ru'><meta charset='utf-8'>"
+            "<title>Оплата</title>"
+            "<body style='font-family:sans-serif;text-align:center;padding:60px'>"
+            "<h1>✅ Спасибо!</h1><p>Оплата принята. Вернитесь в чат с ботом — "
+            "подписка активируется автоматически.</p></body></html>"
+        ),
+    )
+
+
+# === ЧАСТЬ 8: ЗАПУСК ===
+BOT_COMMANDS = [
+    BotCommand(name="start", description="Главное меню"),
+    BotCommand(name="help", description="Помощь"),
+    BotCommand(name="modes", description="Выбрать роль"),
+    BotCommand(name="tariffs", description="Тарифы и оплата"),
+    BotCommand(name="profile", description="Мой профиль"),
+    BotCommand(name="clear", description="Очистить диалог"),
+]
+
+
+# Хук остановки: в maxapi 1.2.4 у Dispatcher нет on_shutdown(), поэтому
+# остановка выполняется в finally функции main() и через app.on_cleanup.
 async def main():
     init_db()
+    logger.info("БД инициализирована: %s", DB_PATH)
+
+    if not YOOKASSA_IP_ALLOWLIST:
+        logger.warning(
+            "YOOKASSA_IP_ALLOWLIST не задан: IP-фильтр вебхука отключён. "
+            "Добавьте сети ЮKassa для продакшена."
+        )
+
     app = web.Application()
     app.router.add_post("/yookassa/webhook", yookassa_webhook)
+    app.router.add_get("/success", success_page)
+
+    if USE_WEBHOOK:
+        if not WEBHOOK_URL:
+            raise SystemExit("USE_WEBHOOK=1, но WEBHOOK_URL не задан")
+        # Ссылки на on_startup/on_cleanup хранит само приложение, объект живёт
+        # вместе с ним; отдельная переменная не нужна.
+        max_webhook = AiohttpMaxWebhook(dp=dp, bot=bot, secret=WEBHOOK_SECRET)
+        app.on_startup.append(max_webhook.on_startup)
+        app.on_cleanup.append(max_webhook.on_cleanup)
+        max_webhook.setup(app, path=WEBHOOK_PATH)
+        logger.info("Режим MAX: webhook %s", WEBHOOK_URL)
+
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", WEB_PORT)
@@ -1108,11 +1933,38 @@ async def main():
 
     watcher_task = asyncio.create_task(background_trial_watcher())
 
-    logger.info(f"{BOT_NAME} от {DEVELOPER_NAME} запущен! Веб-сервер на порту {WEB_PORT}")
     try:
-        await dp.start_polling(bot)
+        # set_commands принимает *commands, а не список.
+        await bot.set_commands(*BOT_COMMANDS)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Не удалось зарегистрировать команды бота: %s", e)
+
+    logger.info("%s от %s запущен! Веб-сервер на порту %s", BOT_NAME, DEVELOPER_NAME, WEB_PORT)
+
+    try:
+        if USE_WEBHOOK:
+            await bot.subscribe_webhook(url=WEBHOOK_URL, secret=WEBHOOK_SECRET)
+            logger.info("Подписка на MAX webhook оформлена")
+            # События приходят в aiohttp-приложение; здесь только держим процесс.
+            # Остановка — Ctrl+C/отмена задачи: тогда сработает finally ниже,
+            # runner.cleanup() вызовет on_cleanup, а тот dp.shutdown().
+            await _shutdown_event.wait()
+        else:
+            logger.warning(
+                "Long polling не рекомендован для production (TTL событий 24 ч). "
+                "Для боевого режима включите USE_WEBHOOK=1."
+            )
+            await dp.start_polling(bot)
     finally:
+        _shutdown_event.set()
         watcher_task.cancel()
+        try:
+            await watcher_task
+        except asyncio.CancelledError:
+            pass
+        await runner.cleanup()
+        await bot.close_session()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

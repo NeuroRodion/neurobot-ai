@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Данные бота: база SQLite и том контейнера не должны попадать в репозиторий
+*.db
+*.db-shm
+*.db-wal
+app/data/

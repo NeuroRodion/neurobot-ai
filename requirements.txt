@@ -1,4 +1,5 @@
-﻿maxapi
+maxapi==1.2.4
 httpx
 aiohttp
+yookassa
 python-dotenv
