@@ -196,6 +196,23 @@ RANKS = (
     ("👑 Легенда ИИ", 100),
 )
 
+# --- «Подарок обоим»: реферальный бонус для пригласившего И нового друга ---
+# Пригласивший получает REF_BONUS_MESSAGES сообщений (как и раньше) + REF_GIFT_IMAGE_EXTRA
+# бесплатных генераций. Новый друг сразу получает REF_GIFT_IMAGE_EXTRA бесплатных генераций
+# и +REF_GIFT_SUBSCRIPTION_DAYS дней пробного периода (0 — только генерации).
+REF_GIFT_IMAGE_EXTRA = int(os.getenv("REF_GIFT_IMAGE_EXTRA", "3"))
+REF_GIFT_SUBSCRIPTION_DAYS = int(os.getenv("REF_GIFT_SUBSCRIPTION_DAYS", "2"))
+
+# --- Карточка совместимости «Кто мы в игре» ---
+# Стиль картинки-карточки для совместной карточки друзей.
+COMPAT_STYLE = (
+    "яркая иллюстрация в стиле игрового арта, два персонажа-дуэт в одной сцене, "
+    "дружелюбное настроение, сочные цвета, детализированный"
+)
+
+# --- Топ-10 лидеров ---
+TOP_LEADERS_LIMIT = 10
+
 # --- Google Таблицы (необязательно) ---
 # Без этих переменных бот работает штатно: логирование просто выключено.
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "").strip()
@@ -434,6 +451,12 @@ def init_db():
             "ui_state TEXT",
             # Бесплатные генерации картинок, начисленные за streak (3/7 дней).
             "image_extra INTEGER DEFAULT 0",
+            # Последний текстовый ответ бота: для кнопок «Короче» и «Проще»
+            # (быстрая переработка предыдущего ответа без повторного запроса).
+            "last_reply TEXT",
+            # Флаг: последний текстовый ответ появился у пользователя, и под ним
+            # доступны кнопки быстрой переработки (снимается после первого нажатия).
+            "has_last_reply INTEGER DEFAULT 0",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -1165,6 +1188,58 @@ def get_ui_state(user_id: int) -> dict:
         return {}
 
 
+def remember_last_reply(user_id: int, content: str):
+    """Сохраняет текст последнего ответа для кнопок «Короче»/«Проще»."""
+    content = (content or "").strip()[:3000]
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET last_reply = ?, has_last_reply = ? WHERE user_id = ?",
+            (content if content else None, 1 if content else 0, user_id),
+        )
+
+
+def get_last_reply(user_id: int) -> str:
+    with db() as conn:
+        row = conn.execute("SELECT last_reply FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return (row["last_reply"] or "") if row else ""
+
+
+def clear_last_reply(user_id: int):
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET last_reply = NULL, has_last_reply = 0 WHERE user_id = ?",
+            (user_id,),
+        )
+
+
+async def rewrite_shorter(user_id: int, text: str) -> str:
+    """«Короче»: сжимает ответ в 3 коротких главных пункта."""
+    prompt = (
+        "Ты умеешь кратко резюмировать. Ниже — ответ ассистента. Перепиши его в ТРИ коротких "
+        "главных пункта (список с буллетами), максимально сжато, без воды и сложных терминов. "
+        f"Ответ: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=45.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("«Короче» не сработало: %s", exc)
+        return "Не получилось сжать ответ прямо сейчас — попробуй ещё раз чуть позже. 🌸"
+
+
+async def rewrite_simpler(user_id: int, text: str) -> str:
+    """«Проще»: переписывает ответ максимально простым языком без терминов."""
+    prompt = (
+        "Ты объясняешь просто и по-дружески. Ниже — ответ ассистента. Перепиши его максимально "
+        "простым языком, короткими предложениями, без сложных терминов и «умных» слов. Сохрани суть. "
+        f"Ответ: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=45.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("«Проще» не сработало: %s", exc)
+        return "Не получилось переписать проще прямо сейчас — попробуй ещё раз чуть позже. 🌸"
+
+
 def claim_streak_rewards(user_id: int, streak: int) -> list[str]:
     """Начисляет бесплатные генерации за серию дней (3 и 7 день).
 
@@ -1248,7 +1323,11 @@ def _extract_ref_id(payload: str | None) -> int | None:
 
 
 def register_referral(invitee_id: int, inviter_id: int) -> bool:
-    """Привязывает приглашённого и начисляет награду пригласившему.
+    """Привязывает приглашённого и начисляет награду ОБОИМ — «Подарок обоим».
+
+    Пригласивший получает REF_BONUS_MESSAGES сообщений + REF_GIFT_IMAGE_EXTRA
+    бесплатных генераций. Новый друг сразу получает REF_GIFT_IMAGE_EXTRA
+    бесплатных генераций и +REF_GIFT_SUBSCRIPTION_DAYS дней к пробному периоду.
 
     Возвращает True, если приглашение засчитано впервые.
     """
@@ -1269,12 +1348,39 @@ def register_referral(invitee_id: int, inviter_id: int) -> bool:
         except sqlite3.IntegrityError:
             return False
         conn.execute("UPDATE users SET ref_by = ? WHERE user_id = ? AND ref_by IS NULL", (inviter_id, invitee_id))
+        # Пригласившему: сообщения + бесплатные генерации (с учётом потолка REF_BONUS_CAP).
         conn.execute(
             "UPDATE users SET ref_count = COALESCE(ref_count, 0) + 1, "
             "ref_extra = COALESCE(ref_extra, 0) + ? "
             "WHERE user_id = ? AND COALESCE(ref_count, 0) < ?",
             (REF_BONUS_MESSAGES, inviter_id, REF_BONUS_CAP),
         )
+        if REF_GIFT_IMAGE_EXTRA > 0:
+            conn.execute(
+                "UPDATE users SET image_extra = COALESCE(image_extra, 0) + ? WHERE user_id = ?",
+                (REF_GIFT_IMAGE_EXTRA, inviter_id),
+            )
+        # Новому другу: бесплатные генерации + продление пробного периода.
+        if REF_GIFT_IMAGE_EXTRA > 0:
+            conn.execute(
+                "UPDATE users SET image_extra = COALESCE(image_extra, 0) + ? WHERE user_id = ?",
+                (REF_GIFT_IMAGE_EXTRA, invitee_id),
+            )
+        if REF_GIFT_SUBSCRIPTION_DAYS > 0:
+            row = conn.execute(
+                "SELECT trial_until FROM users WHERE user_id = ?", (invitee_id,)
+            ).fetchone()
+            base = datetime.now()
+            if row and row["trial_until"]:
+                try:
+                    base = max(base, datetime.fromisoformat(row["trial_until"]))
+                except (TypeError, ValueError):
+                    base = datetime.now()
+            new_until = (base + timedelta(days=REF_GIFT_SUBSCRIPTION_DAYS)).isoformat()
+            conn.execute(
+                "UPDATE users SET trial_until = ? WHERE user_id = ?",
+                (new_until, invitee_id),
+            )
     return True
 
 
@@ -1854,6 +1960,10 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
             CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
         ],
+        [
+            CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
+            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+        ],
     ]
     if is_admin(user_id):
         buttons.append([
@@ -2095,6 +2205,156 @@ def build_feedback_attachment():
     ]).pack()
 
 
+def build_quick_actions_attachment():
+    """Быстрые кнопки под текстовым ответом: «Короче» и «Проще»."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="✂️ Короче", payload="quick:shorter"),
+            CallbackButton(text="🛠 Проще", payload="quick:simpler"),
+        ],
+    ]).pack()
+
+
+# === БЫСТРЫЕ ШАБЛОНЫ ===
+TEMPLATES_TEXT = (
+    f"🧩 **Быстрые шаблоны {BOT_NAME}** — готовые помощники без сложных промптов.\n\n"
+    "Выбери, что нужно:\n"
+    "📄 **Выжимка текста** — пришли длинный текст, выделю главное.\n"
+    "✨ **Переписать красиво/вежливо** — улучшу твой черновик сообщения.\n"
+    "🔤 **Исправить ошибки** — проверю орфографию и пунктуацию.\n"
+    "🗣 **Наговори на бегу** — превращу твоё голосовое в список задач или конспект.\n\n"
+    "👇 Жми кнопку и загружай текст (или голосовое)!"
+)
+
+
+def build_templates_attachment(user_id: int = 0):
+    rows = [
+        [
+            CallbackButton(text="📄 Выжимка текста", payload="tmpl:summary"),
+            CallbackButton(text="✨ Переписать красиво", payload="tmpl:polish"),
+        ],
+        [
+            CallbackButton(text="🔤 Исправить ошибки", payload="tmpl:fix"),
+            CallbackButton(text="🗣 Наговори на бегу", payload="tmpl:dictate"),
+        ],
+        [
+            CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
+            CallbackButton(text="⬅️ Главное меню", payload="main_menu"),
+        ],
+    ]
+    return ButtonsPayload(buttons=rows).pack()
+
+
+async def template_summarize(text: str) -> str:
+    """Выжимка текста: выделяет главное."""
+    prompt = (
+        "Ты делаешь краткие выжимки. Ниже — текст пользователя. Выдели из него САМОЕ главное: "
+        "3–6 коротких тезисов или краткое резюме. Пиши понятно, без воды. "
+        f"Текст: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=60.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Выжимка не сработала: %s", exc)
+        return "Не удалось сделать выжимку прямо сейчас — попробуй ещё раз. 🌸"
+
+
+async def template_polish(text: str) -> str:
+    """Переписать красиво/вежливо: улучшает черновик сообщения."""
+    prompt = (
+        "Ты редактируешь тексты. Ниже — черновик сообщения пользователя. Перепиши его грамотно, "
+        "красиво и вежливо, сохранив смысл и намерение. Не придумывай лишнего. "
+        f"Черновик: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=60.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Переписать красиво не сработало: %s", exc)
+        return "Не удалось переписать прямо сейчас — попробуй ещё раз. 🌸"
+
+
+async def template_fix(text: str) -> str:
+    """Исправить ошибки: орфография и пунктуация."""
+    prompt = (
+        "Ты проверяешь орфографию и пунктуацию. Ниже — текст пользователя. Верни его исправленную "
+        "версию, а в конце (через пустую строку) коротко перечисли исправленные ошибки, если они были. "
+        "Если ошибок нет — сообщи, что всё грамотно. "
+        f"Текст: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=60.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Исправить ошибки не сработало: %s", exc)
+        return "Не удалось проверить текст прямо сейчас — попробуй ещё раз. 🌸"
+
+
+async def template_dictate(text: str) -> str:
+    """Наговори на бегу: превращает голосовой текст в список задач/конспект."""
+    prompt = (
+        "Перед тобой расшифровка голосового сообщения (диктовка). Преврати её в аккуратный "
+        "структурированный список задач ИЛИ краткий конспект. Раздели на пункты, убери воду "
+        "и повторы. Если это задачи — оформи как чек-лист, если конспект — как короткие тезисы. "
+        f"Диктовка: {text}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=60.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Наговори на бегу не сработало: %s", exc)
+        return "Не удалось оформить конспект прямо сейчас — попробуй ещё раз. 🌸"
+
+
+# === КАРТОЧКА СОВМЕСТИМОСТИ «КТО МЫ В ИГРЕ» ===
+async def compat_duo_description(name1: str, name2: str) -> str:
+    """Веселое описание дуэта, процент совместимости и роли."""
+    prompt = (
+        "Ты развлекательный генератор описаний. По двум именам друзей придумай: "
+        "1) весёлое название их игрового дуэта/команды (2–4 слова, по-русски), "
+        "2) их игровые роли (1–2 слова каждому, например «танк» и «хил»), "
+        "3) процент совместимости (например 96%) и одну короткую смешную фразу, почему это "
+        "работает. Оформи красиво, по-дружески, без оскорблений. "
+        f"Имя 1: {name1}. Имя 2: {name2}."
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=60.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Совместимость не сработала: %s", exc)
+        return f"🎮 Дуэт «{name1} & {name2}» · совместимость 96% · роли: снайпер и танк — идеальная пара!"
+
+
+# === ТОП-10 ЛИДЕРОВ ===
+def get_top_leaders(limit: int = TOP_LEADERS_LIMIT) -> str:
+    """Рейтинг самых активных: серия дней + приглашённые друзья.
+
+    Показываем только имя/ник, звание и счёт — без лишних личных данных.
+    """
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT first_name, username, bonus_streak, ref_count, answers_count "
+            "FROM users ORDER BY COALESCE(bonus_streak,0) DESC, COALESCE(ref_count,0) DESC, "
+            "COALESCE(answers_count,0) DESC LIMIT ?", (limit,)
+        ).fetchall()]
+    lines = ["🏆 **Топ-10 лидеров**", "Лучшие по серии дней и приглашённым друзьям:", ""]
+    if not rows:
+        lines.append("Пока рейтинг пуст — стань первым! Забери бонус и зови друзей. 🌸")
+        return "\n".join(lines)
+    medals = ["🥇", "🥈", "🥉"] + ["▪️"] * (limit - 3)
+    for idx, r in enumerate(rows, 1):
+        name = (r.get("first_name") or "").strip() or "Аноним"
+        if r.get("username"):
+            name += f" (@{r['username']})"
+        pseudo = {"user_id": 0, "answers_count": r.get("answers_count") or 0,
+                  "ref_count": r.get("ref_count") or 0}
+        rank_name, score, _ = user_rank(pseudo)
+        lines.append(
+            f"{medals[idx-1]} **{idx}.** {name} · {rank_name} · "
+            f"серия {int(r.get('bonus_streak') or 0)} дн. · "
+            f"друзей {int(r.get('ref_count') or 0)} · {score} ⚡"
+        )
+    lines.append("")
+    lines.append("Хочешь подняться? Забирай бонус каждый день и приглашай друзей — подарок получите оба! 🌸")
+    return "\n".join(lines)
+
+
 def build_review_ask_attachment():
     return ButtonsPayload(buttons=[
         [CallbackButton(text="🚫 Отмена", payload="review:skip")],
@@ -2312,10 +2572,12 @@ def get_refer_text(user: dict) -> str:
     invited = int(user.get("ref_count") or 0)
     extra = int(user.get("ref_extra") or 0)
     lines = [
-        f"👥 **Пригласи друга в {BOT_NAME}**",
+        f"👥 **Пригласи друга в {BOT_NAME} — подарок ОБОИМ**",
         "",
         f"• За каждого друга, который зайдёт по твоей ссылке: **+{REF_BONUS_MESSAGES} сообщений** к твоему лимиту.",
-        f"• Друг получит обычный подарок — **{TRIAL_DAYS} дней** пробного периода со всеми PRO-ролями.",
+        f"• И **+{REF_GIFT_IMAGE_EXTRA} бесплатные генерации картинок** тебе!",
+        f"• Друг тоже получает подарок: **+{REF_GIFT_IMAGE_EXTRA} бесплатных генераций** и "
+        f"**+{REF_GIFT_SUBSCRIPTION_DAYS} дня к пробному периоду**.",
         f"• Максимум по этой программе: **{REF_BONUS_CAP}** приглашений, сейчас у тебя **{invited}**.",
         f"• Бонусных сообщений в запасе: **{extra}**.",
         "",
@@ -2351,7 +2613,8 @@ FEATURES_TEXT = (
     "🖼 **Генератор аватарок** — выбери стиль (Аниме, Киберпанк, Игра, Пиксель-арт) и опиши, и я нарисую.\n"
     "😂 **Генератор мемов** — опиши ситуацию, придумаю подпись и нарисую картинку.\n"
     "🧠 **Объясни на пальцах** — любая сложная школьная тема за 30 секунд на примере Minecraft и Brawl Stars.\n"
-    "🔥 **Дружеская прожарка** — весёлый комментарий в молодёжном стиле (без обид).\n\n"
+    "🔥 **Дружеская прожарка** — весёлый комментарий в молодёжном стиле (без обид).\n"
+    "🧩 **Кто мы в игре** — введи своё имя и имя друга, узнаете вашу совместимость и совместную карточку!\n\n"
     "👇 Жми кнопку и поехали!"
 )
 
@@ -2365,6 +2628,10 @@ def build_features_attachment(user_id: int = 0):
         [
             CallbackButton(text="🧠 Объясни на пальцах", payload="feature:explain"),
             CallbackButton(text="🔥 Дружеская прожарка", payload="feature:roast"),
+        ],
+        [
+            CallbackButton(text="🧩 Кто мы в игре", payload="feature:compat"),
+            CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
         ],
         [
             CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
@@ -2454,7 +2721,11 @@ def build_profile_attachment():
         ],
         [
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
-            CallbackButton(text="🌸 Главное меню", payload="main_menu"),
+            CallbackButton(text="🍀 Главное меню", payload="main_menu"),
+        ],
+        [
+            CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
+            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
         ],
     ]).pack()
 
@@ -2568,6 +2839,20 @@ async def joke_roast(name_or_fact: str) -> str:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось сделать прожарку: %s", exc)
         return f"🔥 Дружище, про «{name_or_fact}» можно рассказать тысячу историй — и все с улыбкой. Главное — ты уникален(а)!"
+
+
+def build_roast_attachment(user_id: int = 0):
+    """Кнопка «Прожарить друга» под результатом дружеской прожарки."""
+    link = referral_link(user_id)
+    rows = []
+    if link:
+        rows.append([LinkButton(text="🔥 Прожарить друга", url=link)])
+        rows.append([ClipboardButton(text="📋 Скопировать ссылку", payload=link[:1000])])
+    rows.append([
+        CallbackButton(text="➡️ Ещё прожарка", payload="feature:roast"),
+        CallbackButton(text="✨ Фишки", payload="open_features"),
+    ])
+    return ButtonsPayload(buttons=rows).pack()
 
 
 # === ЧАСТЬ 5: ОТПРАВКА С УЧЁТОМ ОГРАНИЧЕНИЙ MAX ===
@@ -3035,8 +3320,16 @@ async def on_bot_started(event: BotStarted):
             logger.info("Реферал засчитан: inviter=%s, invitee=%s", ref_id, u.user_id)
             _spawn(send_text(
                 delivery_target(get_user_by_id(ref_id) or {"user_id": ref_id, "chat_id": ref_id}),
-                f"🎉 Ура! По твоей ссылке пришёл друг. Начисляю **+{REF_BONUS_MESSAGES} сообщений** к твоему лимиту. "
+                f"🎉 Ура! По твоей ссылке пришёл друг. Начисляю **+{REF_BONUS_MESSAGES} сообщений** и "
+                f"**+{REF_GIFT_IMAGE_EXTRA} бесплатные генерации** к твоему лимиту. "
                 f"Всего приглашено: **{int((get_user_by_id(ref_id) or {}).get('ref_count') or 0)}**. Так держать! 🌸",
+                notify=False,
+            ))
+            _spawn(send_text(
+                delivery_target(get_user_by_id(u.user_id) or {"user_id": u.user_id, "chat_id": u.user_id}),
+                f"🎁 Твой подарок за переход по ссылке друга: **+{REF_GIFT_IMAGE_EXTRA} бесплатные генерации**"
+                f"{f' и **+{REF_GIFT_SUBSCRIPTION_DAYS} дня к пробному периоду**' if REF_GIFT_SUBSCRIPTION_DAYS > 0 else ''}!"
+                "\nПриятного знакомства! 🌸",
                 notify=False,
             ))
 
@@ -3049,9 +3342,12 @@ async def on_bot_started(event: BotStarted):
         "**Что я умею:**\n"
         f"• 🎨 **Рисовать картинки** по описанию (Kandinsky) — просто попроси: «нарисуй…»\n"
         "• 🎤 **Понимать голосовые** — можешь не печатать, пришли аудио и я разберу текст\n"
+        "• ✂️ **Короче / Проще** — сжимаю и объясняю проще любой мой ответ кнопкой\n"
+        "• 🧩 **Быстрые шаблоны** — выжимка текста, «переписать красиво», «исправить ошибки», «наговори на бегу»\n"
         f"• 🎭 **{len(CHARACTERS)} ролей собеседников**: забота и психология, учёба, бизнес, соцсети, Авито, TikTok, игры и квесты\n"
         f"• 🎁 **Бонус за вход** каждый день — сверх дневного лимита, серия увеличивает подарок\n"
-        "• 👥 **Приглашать друзей** — за каждого друга бонусные сообщения тебе, а другу — пробный период\n"
+        "• 👥 **Приглашать друзей** — за каждого друга подарок ОБОИМ: тебе и другу\n"
+        "• 🏆 **Топ-10 лидеров** и 🧩 **карточка «Кто мы в игре»** для совместных фото\n"
         "• 🌟 **Слушать твою обратную связь** — оценка и отзыв помогают мне становиться лучше\n\n"
         f"🎁 **Тебе сразу включён бесплатный пробный период на {TRIAL_DAYS} дней** ({trial_hours} сообщений в день, все PRO-роли открыты)!\n"
         f"📅 Он действует до **{trial_end_str}** — я напомню заранее и скажу, когда он подойдёт к концу.\n\n"
@@ -3254,6 +3550,52 @@ async def on_callback(event: MessageCallback):
             "«мой характер»), и я сделаю тёплую, без обид прожарку!",
             build_features_attachment(user_id),
         )
+    elif payload == "feature:compat":
+        set_ui_state(user_id, {"wait": "compat_names"})
+        await edit_or_send(
+            event, target,
+            "🧩 **Кто мы в игре**\nНапиши своё имя и имя друга через запятую или через «и» "
+            "(например: «Лёша и Маша»), и я придумаю ваш дуэт, совместимость и нарисую "
+            "совместную карточку!",
+            build_features_attachment(user_id),
+        )
+    elif payload == "open_templates":
+        await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
+    elif payload == "open_leaders":
+        await edit_or_send(event, target, get_top_leaders(), build_profile_attachment())
+    elif payload in ("quick:shorter", "quick:simpler"):
+        last = get_last_reply(user_id)
+        if not last:
+            await edit_or_send(
+                event, target,
+                "Пока нет последнего ответа для переработки. Напиши мне что-нибудь — и я "
+                "сразу смогу сделать короче или проще. 🌸",
+                build_main_menu_attachment(user_id),
+            )
+        else:
+            clear_last_reply(user_id)
+            label = "«Короче»" if payload == "quick:shorter" else "«Проще»"
+            await edit_or_send(
+                event, target,
+                f"✂️ Делаю {label}… одну секунду.",
+                None,
+            )
+            new_text = (
+                await rewrite_shorter(user_id, last)
+                if payload == "quick:shorter"
+                else await rewrite_simpler(user_id, last)
+            )
+            await send_text(target, balance_markdown(new_text), [build_main_menu_attachment(user_id)])
+    elif payload in ("tmpl:summary", "tmpl:polish", "tmpl:fix", "tmpl:dictate"):
+        mapping = {
+            "tmpl:summary": ("summary", "📄 Пришли текст — выделю главное."),
+            "tmpl:polish": ("polish", "✨ Пришли черновик сообщения — перепишу красиво и вежливо."),
+            "tmpl:fix": ("fix", "🔤 Пришли текст — проверю орфографию и пунктуацию."),
+            "tmpl:dictate": ("dictate", "🗣 Запиши голосовое или пришли текст — оформлю как список задач / конспект."),
+        }
+        wait_key, hint = mapping[payload]
+        set_ui_state(user_id, {"wait": f"tmpl_{wait_key}"})
+        await edit_or_send(event, target, hint, build_templates_attachment(user_id))
     elif payload == "open_features":
         await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
     elif payload == "admin_visits":
@@ -3455,7 +3797,9 @@ SMM_TRIGGERS = (
 )
 MENU_TRIGGERS = ("меню", "главное меню", "помощь", "старт", "/start", "/help")
 PROFILE_TRIGGERS = ("профиль", "мой профиль", "лимиты", "остаток", "/profile")
-FEATURES_TRIGGERS = ("фишки", "фишка", "фишки и роли", "роли для подростков", "развлечения", "аватарка", "аватар", "мем", "мемы", "объясни на пальцах", "прожарка", "развлечения")
+FEATURES_TRIGGERS = ("фишки", "фишка", "фишки и роли", "роли для подростков", "развлечения", "аватарка", "аватар", "мем", "мемы", "объясни на пальцах", "прожарка", "развлечения", "кто мы в игре", "совместимость", "наш дуэт")
+TEMPLATES_TRIGGERS = ("шаблоны", "быстрые шаблоны", "выжимка", "переписать красиво", "переписать вежливо", "исправить ошибки", "проверь ошибки", "наговори на бегу", "красиво сообщение", "сократи текст")
+LEADERS_TRIGGERS = ("топ", "топ-10", "топ 10", "лидеры", "рейтинг", "лидерборд", "кто лучший")
 REFUND_TRIGGERS = ("возврат", "возврат средств", "вернуть деньги", "возврат денег", "вернуть средства", "refund")
 CLEAR_TRIGGERS = ("очистить диалог", "очистить память", "забудь", "новый диалог", "/clear")
 ADMIN_STATS_TRIGGERS = (
@@ -3656,8 +4000,49 @@ async def on_message(event: MessageCreated):
             await send_text(
                 target,
                 balance_markdown(roast) + "\n\nДружеская прожарка без обид — как договаривались. 🌸",
-                build_features_attachment(user_id),
+                build_roast_attachment(user_id),
             )
+            return
+        if wait_state == "compat_names":
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            # Разделяем имена по запятой, «и» или тире.
+            parts = re.split(r"[,;«»]+|\s+и\s+| и |–|-", text)
+            names = [p.strip() for p in parts if p.strip()][:2]
+            if len(names) < 2:
+                names.append(text.strip() or "Ты")
+            desc = await compat_duo_description(names[0], names[1])
+            prompt_en = (
+                f"иллюстрация игрового дуэта двух друзей-персонажей «{names[0]}» и «{names[1]}»; "
+                f"{COMPAT_STYLE}"
+            )
+            link = referral_link(user_id)
+            await send_typing_action(chat_id)
+            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
+            if drawn:
+                invite_part = (
+                    f"\n\n📣 Узнайте, кто вы в игре! Приведи друга и получите подарок ОБОИМ.\n🔗 {link}"
+                    if link else ""
+                )
+                await send_text(
+                    target,
+                    f"🧩 **Кто мы в игре: {balance_markdown(names[0])} & {balance_markdown(names[1])}**\n"
+                    f"{balance_markdown(desc)}{invite_part}",
+                    [build_features_attachment(user_id)],
+                )
+            return
+        if wait_state in ("tmpl_summary", "tmpl_polish", "tmpl_fix", "tmpl_dictate"):
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            if wait_state == "tmpl_summary":
+                out = await template_summarize(text)
+            elif wait_state == "tmpl_polish":
+                out = await template_polish(text)
+            elif wait_state == "tmpl_fix":
+                out = await template_fix(text)
+            else:
+                out = await template_dictate(text)
+            await send_text(target, balance_markdown(out), [build_templates_attachment(user_id)])
             return
         if wait_state == "refund_reason":
             set_ui_state(user_id, {
@@ -3696,6 +4081,20 @@ async def on_message(event: MessageCreated):
     if not text and VOICE_ENABLED:
         voice_text, voice_note = await recognize_voice(msg)
         if voice_text:
+            # Если пользователь в режиме «Наговори на бегу» (tmpl_dictate) и
+            # прислал голосовое — сразу оформляем его как список/конспект.
+            pref_state = get_ui_state(user_id).get("wait")
+            if pref_state == "tmpl_dictate":
+                set_ui_state(user_id, None)
+                await send_typing_action(chat_id)
+                out = await template_dictate(voice_text)
+                await send_text(
+                    target,
+                    "🎤 Разобрал твоё голосовое:\n«" + balance_markdown(voice_text)[:400] + "»\n\n"
+                    + balance_markdown(out),
+                    [build_templates_attachment(user_id)],
+                )
+                return
             text = voice_text
             lower_text = text.lower()
             await send_text(
@@ -3776,6 +4175,14 @@ async def on_message(event: MessageCreated):
 
     if _match(lower_text, FEATURES_TRIGGERS, max_len=24):
         await send_text(target, FEATURES_TEXT, [build_features_attachment(user_id)])
+        return
+
+    if _match(lower_text, TEMPLATES_TRIGGERS, max_len=24):
+        await send_text(target, TEMPLATES_TEXT, [build_templates_attachment(user_id)])
+        return
+
+    if _match(lower_text, LEADERS_TRIGGERS, max_len=20):
+        await send_text(target, get_top_leaders(), [build_profile_attachment()])
         return
 
     if _match(lower_text, REFUND_TRIGGERS, max_len=20):
@@ -3903,11 +4310,15 @@ async def on_message(event: MessageCreated):
                         "SELECT answers_count FROM users WHERE user_id = ?", (user_id,)
                     ).fetchone()
                 asked = bool(total) and int(total[0] or 0) % FEEDBACK_EVERY == 0
+            reply_attach_builder = build_feedback_attachment if asked else build_quick_actions_attachment
             await send_text(
                 target,
                 balance_markdown(reply),
-                [build_feedback_attachment()] if asked else None,
+                [reply_attach_builder()],
             )
+            # Сохраняем текст ответа для кнопок «Короче»/«Проще» — быстрая
+            # переработка без повторного запроса и без нового типинга.
+            remember_last_reply(user_id, reply)
             # Счётчик триала: показываем, сколько осталось, и не даём упёрнуться
             # в лимит без подписки (не чаще раза в сутки).
             nudge = trial_purchase_nudge(user_id)
