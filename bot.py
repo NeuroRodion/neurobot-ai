@@ -165,6 +165,37 @@ FEEDBACK_MIN_LENGTH = int(os.getenv("FEEDBACK_MIN_LENGTH", "20"))
 REVIEW_ASK_COOLDOWN_DAYS = int(os.getenv("REVIEW_ASK_COOLDOWN_DAYS", "14"))
 REVIEW_ASK_LIMIT = int(os.getenv("REVIEW_ASK_LIMIT", "200"))
 
+# --- Возврат средств ---
+# Сколько часов после оплаты можно оформить автовозврат (0 — без ограничения времени).
+REFUND_PERIOD_HOURS = int(os.getenv("REFUND_PERIOD_HOURS", "24"))
+# Автовозврат: возврат оформляется напрямую через API ЮKassa. Если 0 (или ключи
+# не заданы), заявка мгновенно уходит администратору с кнопками «Подтвердить»/«Отклонить».
+AUTO_REFUND = os.getenv("AUTO_REFUND", "1").strip() == "1"
+
+# --- Режимы фишек (генерация изображений через Kandinsky) ---
+AVATAR_STYLES = {
+    "anime": "Аниме",
+    "cyberpunk": "Киберпанк",
+    "game": "Персонаж из игры",
+    "pixel": "Пиксель-арт",
+}
+
+# --- Ударный режим (Streak): бесплатные генерации за серию ---
+# На 3-й день серии начисляется бесплатная генерация картинки (image_extra прибавляется
+# к bonus_extra, чтобы общий учёт лимитов остался прежним).
+STREAK_REWARD_DAY_3 = int(os.getenv("STREAK_REWARD_DAY_3", "1"))
+# На 7-й день серии бесплатных генераций вдвое больше.
+STREAK_REWARD_DAY_7 = int(os.getenv("STREAK_REWARD_DAY_7", "2"))
+
+# --- Система званий: зависит от активности (answers_count + ref_count) ---
+RANKS = (
+    ("🏁 Новичок", 0),
+    ("🌱 Исследователь", 5),
+    ("🚀 Продвинутый", 20),
+    ("🔥 Мастер", 50),
+    ("👑 Легенда ИИ", 100),
+)
+
 # --- Google Таблицы (необязательно) ---
 # Без этих переменных бот работает штатно: логирование просто выключено.
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "").strip()
@@ -397,6 +428,12 @@ def init_db():
             # Режим рисования: после кнопки «Нарисовать картинку» следующее
             # сообщение считается описанием картинки (без глагола «нарисуй»).
             "awaiting_draw INTEGER DEFAULT 0",
+            # Состояние многошагового диалога: json-строка. Используется режимами
+            # «Генератор аватарок», «Генератор мемов», «Объясни на пальцах»,
+            # «Прожарка» и меню «Возврат средств» (вопрос причины/подтверждения).
+            "ui_state TEXT",
+            # Бесплатные генерации картинок, начисленные за streak (3/7 дней).
+            "image_extra INTEGER DEFAULT 0",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -422,6 +459,19 @@ def init_db():
             "CREATE TABLE IF NOT EXISTS referrals ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, inviter_id INTEGER, "
             "invitee_id INTEGER UNIQUE, rewarded INTEGER DEFAULT 0, created_at TEXT)"
+        )
+        # Заявки и проведённые возвраты средств.
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS refunds ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, payment_id TEXT, "
+            "amount INTEGER, reason TEXT, status TEXT DEFAULT 'pending', "
+            "requested_at TEXT, decided_at TEXT, decided_by INTEGER, balance_kept INTEGER DEFAULT 0)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_refunds_user ON refunds(user_id)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds(status)"
         )
         # Индексы: без них выборки истории и статистика деградируют с ростом базы.
         c.execute("CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id)")
@@ -1093,6 +1143,72 @@ def claim_daily_bonus(user_id: int) -> tuple[int, int] | None:
     return next_streak, amount
 
 
+def set_ui_state(user_id: int, state: dict | None):
+    """Сохраняет состояние многошагового диалога пользователя."""
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET ui_state = ? WHERE user_id = ?",
+            (json.dumps(state) if state else None, user_id),
+        )
+
+
+def get_ui_state(user_id: int) -> dict:
+    with db() as conn:
+        row = conn.execute("SELECT ui_state FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    raw = row["ui_state"] if row else None
+    if not raw:
+        return {}
+    try:
+        out = json.loads(raw)
+        return out if isinstance(out, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def claim_streak_rewards(user_id: int, streak: int) -> list[str]:
+    """Начисляет бесплатные генерации за серию дней (3 и 7 день).
+
+    Вызывается после успешного забора дневного бонуса. Возвращает список строк-уведомлений.
+    """
+    rewards = []
+    extra = 0
+    if streak == 3 and STREAK_REWARD_DAY_3 > 0:
+        extra += STREAK_REWARD_DAY_3
+    if streak == 7 and STREAK_REWARD_DAY_7 > 0:
+        extra += STREAK_REWARD_DAY_7
+    if extra:
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET image_extra = COALESCE(image_extra, 0) + ?, "
+                "bonus_extra = bonus_extra + ? WHERE user_id = ?",
+                (extra, extra, user_id),
+            )
+        rewards.append(f"🎨 Бесплатная генерация картинки ×{extra} за серию **{streak} дн.** подряд!")
+    return rewards
+
+
+def user_rank(user: dict) -> tuple[str, int, int]:
+    """Звание пользователя и прогресс до следующего.
+
+    Активность = числа ответов + приглашённые друзья. Возвращает (название,
+    текущий порог, балл активности).
+    """
+    score = int(user.get("answers_count") or 0) + int(user.get("ref_count") or 0)
+    cur_name = RANKS[0][0]
+    next_name = None
+    cur_threshold = 0
+    next_threshold = 0
+    for name, threshold in RANKS:
+        if score >= threshold:
+            cur_name = name
+            cur_threshold = threshold
+        else:
+            next_name = name
+            next_threshold = threshold
+            break
+    return cur_name, score, next_threshold if next_name else score
+
+
 def referral_link(user_id: int) -> str:
     """Ссылка приглашения: MAX передаст payload при первом запуске бота другом."""
     username = _bot_username()
@@ -1565,6 +1681,147 @@ async def verify_yookassa_payment(payment_id: str) -> dict | None:
         return resp.json()
 
 
+# === ВОЗВРАТ СРЕДСТВ ===
+def get_last_successful_payment(user_id: int) -> dict | None:
+    """Последний успешно оплаченный платёж пользователя (или его активная подписка)."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM payments WHERE user_id = ? AND status = 'succeeded' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _refund_fits_period(payment: dict) -> bool:
+    """В пределах ли окна автовозврата платёж (по дате успешной оплаты)."""
+    if REFUND_PERIOD_HOURS <= 0:
+        return True
+    try:
+        created = datetime.fromisoformat(payment.get("created_at"))
+    except (TypeError, ValueError):
+        created = datetime.now()
+    return (datetime.now() - created) <= timedelta(hours=REFUND_PERIOD_HOURS)
+
+
+async def create_yookassa_refund(payment_id: str, amount: int, user_id: int) -> tuple[bool, str]:
+    """Оформляет возврат в ЮKassa POST /v3/refunds.
+
+    Возвращает (успех, сообщение об ошибке).
+    """
+    if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
+        return False, "Ключи ЮKassa не настроены"
+    auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
+    headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
+    payload = {
+        "amount": {"value": f"{amount}.00", "currency": "RUB"},
+        "payment_id": payment_id,
+        "description": f"Возврат по заявке пользователя {user_id}",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                "https://api.yookassa.ru/v3/refunds", auth=auth, headers=headers, json=payload
+            )
+            if resp.status_code >= 400:
+                logger.error("ЮKassa: возврат не создан, HTTP %s: %.200s", resp.status_code, resp.text)
+                return False, f"ЮKassa ответила ошибкой ({resp.status_code})"
+            return True, ""
+    except Exception as exc:  # noqa: BLE001
+        logger.error("ЮKassa: ошибка оформления возврата: %s", exc)
+        return False, f"Сеть/сервис недоступен ({exc})"
+
+
+def cancel_active_subscription(user_id: int, item_type: str) -> str:
+    """Отменяет активную подписку/разовые роли в БД после возврата.
+
+    item_type — тип оплаченной позиции (basic/premium/mode:<key>).
+    Возвращает описание того, что было отменено.
+    """
+    with db() as conn:
+        user = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        if not user:
+            return ""
+        user = dict(user)
+        changed: list[str] = []
+        if user["plan"] in ("basic", "premium"):
+            conn.execute(
+                "UPDATE users SET plan = 'free', plan_until = NULL WHERE user_id = ?", (user_id,)
+            )
+            changed.append(f"подписка {user['plan'].upper()}")
+        if isinstance(item_type, str) and item_type.startswith("mode:"):
+            m_key = item_type.split(":", 1)[1]
+            modes = json.loads(user.get("unlocked_modes") or "[]")
+            if m_key in modes:
+                modes.remove(m_key)
+                conn.execute(
+                    "UPDATE users SET unlocked_modes = ? WHERE user_id = ?",
+                    (json.dumps(modes), user_id),
+                )
+                changed.append("разовая PRO-роль")
+    if changed:
+        return " — отменено: " + ", ".join(changed)
+    return ""
+
+
+def requires_admin_refund(payment: dict) -> bool:
+    """Нужна ли ручная проверка администратором."""
+    if _refund_fits_period(payment):
+        return not AUTO_REFUND or not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY
+    # Вне окна автовозврата всегда запрашиваем администратора.
+    return True
+
+
+async def process_refund_for_user(user_id: int, payment: dict, reason: str) -> dict:
+    """Проводит возврат по выбранному платежу.
+
+    Возвращает {"kind": "done"|"manual"|"failed", "text": str}.
+    """
+    goal = payment.get("item_type", "")
+    if requires_admin_refund(payment):
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO refunds (user_id, payment_id, amount, reason, status, requested_at) "
+                "VALUES (?, ?, ?, ?, 'pending', ?)",
+                (user_id, payment.get("payment_id"), payment.get("amount"), reason,
+                 datetime.now().isoformat()),
+            )
+        # Заявка администратору уже отправляется в обработчике; здесь только запись в БД.
+        return {"kind": "manual", "text": ""}
+
+    ok, msg = await create_yookassa_refund(payment["payment_id"], payment["amount"], user_id)
+    if not ok:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO refunds (user_id, payment_id, amount, reason, status, requested_at, "
+                "decided_at, decided_by, balance_kept) "
+                "VALUES (?, ?, ?, ?, 'failed', ?, ?, ?, 1)",
+                (user_id, payment.get("payment_id"), payment.get("amount"), reason,
+                 datetime.now().isoformat(), datetime.now().isoformat(), user_id),
+            )
+        return {"kind": "failed", "text": msg}
+
+    dome = cancel_active_subscription(user_id, item_type=goal)
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO refunds (user_id, payment_id, amount, reason, status, requested_at, "
+            "decided_at, decided_by, balance_kept) "
+            "VALUES (?, ?, ?, ?, 'refunded', ?, ?, ?, 0)",
+            (user_id, payment.get("payment_id"), payment.get("amount"), reason,
+             datetime.now().isoformat(), datetime.now().isoformat(), user_id),
+        )
+    return {"kind": "done", "text": dome}
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO refunds (user_id, payment_id, amount, reason, status, requested_at, "
+            "decided_at, decided_by, balance_kept) "
+            "VALUES (?, ?, ?, ?, 'refunded', ?, ?, ?, 0)",
+            (user_id, payment.get("payment_id"), payment.get("amount"), reason,
+             datetime.now().isoformat(), datetime.now().isoformat(), user_id),
+        )
+    return {"kind": "done", "text": dome}
+
+
 # === ЧАСТЬ 4: ИНТЕРАКТИВНЫЕ КНОПКИ И ВИТРИНА БЕЗ КОМАНД ===
 def build_main_menu_attachment(user_id: int = 0):
     # MAX рекомендует ~20 символов при одной кнопке в ряду и ~10 при двух.
@@ -1592,7 +1849,11 @@ def build_main_menu_attachment(user_id: int = 0):
         [
             CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
             CallbackButton(text="📝 Оставить отзыв", payload="review:ask"),
-        ]
+        ],
+        [
+            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
+            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
+        ],
     ]
     if is_admin(user_id):
         buttons.append([
@@ -1988,6 +2249,16 @@ def get_profile_text(user: dict) -> str:
         f"бонусных сообщений от них: **{ref_extra}**"
     )
 
+    rank_name, _, rank_next = user_rank(user)
+    rank_line = f"🏅 Звание: **{rank_name}**"
+    if rank_next > 0:
+        score = int(user.get("answers_count") or 0) + int(user.get("ref_count") or 0)
+        rank_line += f" (до следующего: {rank_next - score} ⚡)"
+    image_extra = int(user.get("image_extra") or 0)
+    image_line = (
+        f"🎨 Бесплатных генераций в запасе: **{image_extra}**" if image_extra else "🎨 Бесплатных генераций в запасе: нет"
+    )
+
     return (
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
         f"• Ваш цифровой ID: `{user['user_id']}`\n"
@@ -1998,7 +2269,9 @@ def get_profile_text(user: dict) -> str:
         f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
         f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
         f"{bonus_line}\n"
-        f"{ref_line}"
+        f"{ref_line}\n"
+        f"{rank_line}\n"
+        f"{image_line}"
     )
 
 
@@ -2069,6 +2342,232 @@ def build_refer_attachment(user: dict):
         CallbackButton(text="⬅️ Меню", payload="main_menu"),
     ])
     return ButtonsPayload(buttons=rows).pack()
+
+
+# === ФИШКИ И РОЛИ ===
+FEATURES_TEXT = (
+    f"✨ **Фишки и роли {BOT_NAME}** — только для тебя, без занудства!\n\n"
+    "Выбери, что зажигает:\n"
+    "🖼 **Генератор аватарок** — выбери стиль (Аниме, Киберпанк, Игра, Пиксель-арт) и опиши, и я нарисую.\n"
+    "😂 **Генератор мемов** — опиши ситуацию, придумаю подпись и нарисую картинку.\n"
+    "🧠 **Объясни на пальцах** — любая сложная школьная тема за 30 секунд на примере Minecraft и Brawl Stars.\n"
+    "🔥 **Дружеская прожарка** — весёлый комментарий в молодёжном стиле (без обид).\n\n"
+    "👇 Жми кнопку и поехали!"
+)
+
+
+def build_features_attachment(user_id: int = 0):
+    rows = [
+        [
+            CallbackButton(text="🖼 Генератор аватарок", payload="feature:avatar"),
+            CallbackButton(text="😂 Генератор мемов", payload="feature:meme"),
+        ],
+        [
+            CallbackButton(text="🧠 Объясни на пальцах", payload="feature:explain"),
+            CallbackButton(text="🔥 Дружеская прожарка", payload="feature:roast"),
+        ],
+        [
+            CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
+            CallbackButton(text="⬅️ Главное меню", payload="main_menu"),
+        ],
+    ]
+    return ButtonsPayload(buttons=rows).pack()
+
+
+def build_avatar_style_attachment():
+    rows = []
+    for key, label in AVATAR_STYLES.items():
+        rows.append([CallbackButton(text=f"🎨 {label}", payload=f"avatar_style:{key}")])
+    rows.append([CallbackButton(text="⬅️ Фишки", payload="open_features")])
+    return ButtonsPayload(buttons=rows).pack()
+
+
+AVATAR_STYLE_HINTS = {
+    "anime": "яркая аниме-иллюстрация, персонаж в японском стиле аниме, выразительные глаза, чистые контуры",
+    "cyberpunk": "неоновый киберпанк, футуристический город, неоновые огни, тёмный фон с яркими акцентами",
+    "game": "стильный игровой персонаж, как из современной видеоигры, детализированный, динамичная поза",
+    "pixel": "пиксель-арт в стиле старой 8-битной игры, крупные пиксели, ограниченная палитра, лёгкий шарм",
+}
+
+
+# === ВОЗВРАТ СРЕДСТВ: МЕНЮ ===
+def get_refund_menu_text(user: dict) -> str:
+    payment = get_last_successful_payment(user["user_id"])
+    period = f"в течение **{REFUND_PERIOD_HOURS} ч.** после оплаты" if REFUND_PERIOD_HOURS > 0 else "в любой момент"
+    lines = [
+        f"💳 **Возврат средств в {BOT_NAME}**",
+        "",
+        f"• Возврат возможен {period}, если подписка ещё не израсходована.\n"
+        "• При автовозврате деньги возвращаются на тот же счёт, которым ты платил(а).\n"
+        "• Вне этого окна заявку рассматривает администратор вручную.",
+        "",
+    ]
+    if payment:
+        lines.append(
+            f"🧾 Твой последний платёж:\n"
+            f"• Сумма: **{payment['amount']} ₽**\n"
+            f"• Позиция: `{payment['item_type']}`\n"
+            f"• Дата: {format_dt_ru(payment.get('created_at'))}"
+        )
+    else:
+        lines.append("У тебя пока нет успешных оплат — возвращать пока нечего.")
+    return "\n".join(lines)
+
+
+def build_refund_menu_attachment(user: dict, has_payment: bool):
+    rows = []
+    if has_payment:
+        rows.append([
+            CallbackButton(text="💳 Оформить возврат", payload="refund:start", intent=Intent.POSITIVE),
+        ])
+    rows.append([CallbackButton(text="⬅️ В профиль", payload="open_profile")])
+    rows.append([CallbackButton(text="🌸 Главное меню", payload="main_menu")])
+    return ButtonsPayload(buttons=rows).pack()
+
+
+def build_refund_confirm_attachment():
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="✅ Да, оформить возврат", payload="refund:confirm", intent=Intent.POSITIVE),
+            CallbackButton(text="🚫 Отменить", payload="refund:cancel"),
+        ],
+        [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
+    ]).pack()
+
+
+def build_refund_cancel_only_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="🚫 Отменить возврат", payload="refund:cancel", intent=Intent.NEGATIVE)],
+        [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
+    ]).pack()
+
+
+def build_profile_attachment():
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="🎁 Бонус", payload="daily_bonus"),
+            CallbackButton(text="👥 Пригласить друга", payload="open_refer"),
+        ],
+        [
+            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
+            CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
+        ],
+        [
+            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
+            CallbackButton(text="🌸 Главное меню", payload="main_menu"),
+        ],
+    ]).pack()
+
+
+def build_refund_admin_attachment(refund_id: int):
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="✅ Подтвердить возврат", payload=f"admin_refund:ok:{refund_id}", intent=Intent.POSITIVE),
+            CallbackButton(text="❌ Отклонить", payload=f"admin_refund:no:{refund_id}", intent=Intent.NEGATIVE),
+        ],
+    ]).pack()
+
+
+# === ЗАЯВКИ НА ВОЗВРАТ: РЕШЕНИЕ АДМИНИСТРАТОРА ===
+async def resolve_refund(refund_id: int, user_id: int, approve: bool) -> str:
+    """Администратор подтверждает/отклоняет возврат.
+
+    Прерогатива админа: в отличие от пользователя, он может вернуть деньги
+    даже вне окна автовозврата. Возвращает текст-итог.
+    """
+    with db() as conn:
+        row = conn.execute("SELECT * FROM refunds WHERE id = ?", (refund_id,)).fetchone()
+        if not row:
+            return "Заявка на возврат не найдена."
+        row = dict(row)
+        if row["status"] != "pending":
+            return f"Заявка №{refund_id} уже обработана (статус: {row['status']})."
+        if approve:
+            ok, msg = await create_yookassa_refund(row["payment_id"], row["amount"], row["user_id"])
+        else:
+            ok, msg = True, ""
+
+    if approve and not ok:
+        with db() as conn:
+            conn.execute(
+                "UPDATE refunds SET status = 'failed', decided_at = ?, decided_by = ? "
+                "WHERE id = ?",
+                (datetime.now().isoformat(), user_id, refund_id),
+            )
+        return f"❌ Не удалось провести возврат: {msg}"
+
+    new_status = "approved" if approve else "denied"
+    with db() as conn:
+        conn.execute(
+            "UPDATE refunds SET status = ?, decided_at = ?, decided_by = ?, "
+            "balance_kept = ? WHERE id = ?",
+            (new_status, datetime.now().isoformat(), user_id, 0 if approve else row["balance_kept"],
+             refund_id),
+        )
+    if approve:
+        cancel_active_subscription(row["user_id"], item_type="")
+        note = f"Возврат на **{row['amount']} ₽** по платежу `{row['payment_id']}` подтверждён и проведён."
+    else:
+        note = f"Заявка №{refund_id} на возврат отклонена."
+    return note
+
+
+# === ГЕНЕРАТОРЫ ТЕКСТА ДЛЯ ФИШЕК ===
+def build_improved_prompt_for_avatar(style_key: str, description: str) -> str:
+    hint = AVATAR_STYLE_HINTS.get(style_key, AVATAR_STYLE_HINTS["anime"])
+    text = (description or "").strip()
+    desire = (
+        f"аватарка персонажа: {text}" if text else "креативная аватарка персонажа"
+    )
+    return f"{desire}; стиль: {hint}; портрет в квадратной рамке, детализированный, выразительный"
+
+
+async def make_meme_caption(description: str) -> str:
+    """Придумывает смешную подпись для мема через GigaChat."""
+    prompt = (
+        "Ты создатель мемов. По описанию ситуации составь ОДНУ короткую смешную подпись "
+        "для картинки-мема на русском в молодёжном стиле (не длиннее 12 слов, без оскорблений). "
+        f"Ситуация: {description}. Верни только саму подпись одним предложением."
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=45.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось придумать подпись к мему: %s", exc)
+        return f"Когда: {description}"
+
+
+async def explain_like_im_five(topic: str) -> str:
+    """Объясняет школьную тему за 30 секунд на примере игр и мемов."""
+    prompt = (
+        "Объясни тему простым языком за 30 секунд, понятным подростку 12–16 лет. "
+        "Используй примеры из игр Minecraft и Brawl Stars и пару мемных сравнений. "
+        "Коротко (до 6 предложений), тепло, без занудства и без формул. "
+        f"Тема: {topic}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=45.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось объяснить тему: %s", exc)
+        return (
+            f"🧠 Держи быструю версию по теме «{topic}»:\n"
+            "Представь, что это уровень в игре: сначала простой, потом босс. "
+            "Разбей на шаги и пройди их по очереди — и всё встанет на места. 🌸"
+        )
+
+
+async def joke_roast(name_or_fact: str) -> str:
+    """Дружеская прожарка в молодёжном стиле, строго без оскорблений."""
+    prompt = (
+        "Сделай ДРУЖЕСКУЮ, добрую прожарку (дружеский подкол) в молодёжном интернет-стиле. "
+        "Строго без оскорблений, токсичности, унижений: только тёплый юмор на грани, "
+        "который не обидит. Коротко, 2–4 предложения. "
+        f"Про кого/что: {name_or_fact}"
+    )
+    try:
+        return (await gigachat_chat([{"role": "user", "content": prompt}], timeout=45.0)).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось сделать прожарку: %s", exc)
+        return f"🔥 Дружище, про «{name_or_fact}» можно рассказать тысячу историй — и все с улыбкой. Главное — ты уникален(а)!"
 
 
 # === ЧАСТЬ 5: ОТПРАВКА С УЧЁТОМ ОГРАНИЧЕНИЙ MAX ===
@@ -2595,6 +3094,168 @@ async def on_callback(event: MessageCallback):
         if not is_admin(user_id):
             return
         await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
+    elif payload in ("refund:menu", "refund:start"):
+        payment = get_last_successful_payment(user_id)
+        if payload == "refund:start":
+            if not payment:
+                set_ui_state(user_id, None)
+                await edit_or_send(
+                    event, target, get_refund_menu_text(user), build_refund_menu_attachment(user, False)
+                )
+            else:
+                set_ui_state(user_id, {"wait": "refund_reason", "payment_id": payment["payment_id"]})
+                await edit_or_send(
+                    event, target,
+                    f"💳 Отлично! Напиши, пожалуйста, краткую причину возврата\n"
+                    f"(например: «передумал», «оплатил случайно», «не понравилось»).\n\n"
+                    f"Платёж: **{payment['amount']} ₽** · `{payment['item_type']}`.",
+                    build_refund_cancel_only_attachment(),
+                )
+        else:
+            set_ui_state(user_id, None)
+            await edit_or_send(
+                event, target, get_refund_menu_text(user),
+                build_refund_menu_attachment(user, bool(payment)),
+            )
+    elif payload == "refund:cancel":
+        set_ui_state(user_id, None)
+        await edit_or_send(event, target, "🌿 Возврат отменён.", build_refund_menu_attachment(user, True))
+    elif payload == "refund:confirm":
+        try:
+            state = get_ui_state(user_id)
+            payment_id = state.get("payment_id")
+            reason = state.get("reason", "")
+            payment = None
+            if payment_id:
+                with db() as conn:
+                    row = conn.execute(
+                        "SELECT * FROM payments WHERE payment_id = ? AND user_id = ?",
+                        (payment_id, user_id),
+                    ).fetchone()
+                    payment = dict(row) if row else None
+            if not payment:
+                set_ui_state(user_id, None)
+                await edit_or_send(
+                    event, target, "Не нашёл подходящий платёж для возврата.",
+                    build_main_menu_attachment(user_id),
+                )
+            else:
+                set_ui_state(user_id, {"wait": "refund_processing", "payment_id": payment_id, "reason": reason})
+                result = await process_refund_for_user(user_id, payment, reason)
+                if result["kind"] == "done":
+                    set_ui_state(user_id, None)
+                    note = result["text"] or ""
+                    await edit_or_send(
+                        event, target,
+                        f"✅ Возврат **{payment['amount']} ₽** оформлен. Деньги вернутся на счёт оплаты в течение 3–10 дней."
+                        f"{note}\nАктивная подписка снята. Если что-то ещё — я здесь! 🌸",
+                        build_main_menu_attachment(user_id),
+                    )
+                elif result["kind"] == "manual":
+                    set_ui_state(user_id, None)
+                    # Заявка администратору.
+                    msg = (
+                        f"💳 **Заявка на возврат**\n"
+                        f"• Пользователь: `{user_id}`\n"
+                        f"• Платёж: `{payment['payment_id']}`\n"
+                        f"• Сумма: **{payment['amount']} ₽**\n"
+                        f"• Позиция: `{payment['item_type']}`\n"
+                        f"• Причина: {reason or '—'}\n"
+                        f"• Время: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+                    )
+                    with db() as conn:
+                        r = conn.execute(
+                            "SELECT id FROM refunds WHERE user_id = ? AND payment_id = ? "
+                            "ORDER BY id DESC LIMIT 1", (user_id, payment["payment_id"]),
+                        ).fetchone()
+                    refund_id = int(r["id"]) if r else 0
+                    if ADMIN_ID:
+                        try:
+                            await bot.send_message(
+                                user_id=ADMIN_ID,
+                                text=msg,
+                                attachments=[build_refund_admin_attachment(refund_id)],
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.error("Не удалось отправить заявку админу: %s", exc)
+                    await edit_or_send(
+                        event, target,
+                        "📨 Заявка на возврат отправлена администратору. Он проверит её вручную "
+                        "и пришлёт результат сюда. Обычно это занимает немного времени. 🌸",
+                        build_main_menu_attachment(user_id),
+                    )
+                else:
+                    set_ui_state(user_id, None)
+                    await edit_or_send(
+                        event, target,
+                        f"⚠️ Не удалось оформить автовозврат ({result['text']}).\n"
+                        "Мы передали заявку администратору — он решит вопрос вручную.",
+                        build_main_menu_attachment(user_id),
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Ошибка возврата: %s", exc)
+            set_ui_state(user_id, None)
+            await edit_or_send(
+                event, target, "Что-то пошло не так при возврате. Попробуй позже.",
+                build_main_menu_attachment(user_id),
+            )
+    elif payload == "open_profile":
+        await edit_or_send(event, target, get_profile_text(user), build_profile_attachment())
+    elif payload.startswith("admin_refund:"):
+        if not is_admin(user_id):
+            return
+        parts = payload.split(":")
+        if len(parts) == 3 and parts[2].isdigit():
+            refund_id = int(parts[2])
+            approve = parts[1] == "ok"
+            note = await resolve_refund(refund_id, user_id, approve)
+            await edit_or_send(
+                event, target, note, build_admin_panel_attachment(user_id),
+            )
+    elif payload == "feature:avatar":
+        set_ui_state(user_id, {"wait": "avatar_style"})
+        await edit_or_send(
+            event, target,
+            "🖼 **Генератор аватарок**\nВыбери стиль, а потом напиши описание персонажа — "
+            "и я нарисую твою аватарку!",
+            build_avatar_style_attachment(),
+        )
+    elif payload.startswith("avatar_style:"):
+        style_key = payload.split(":", 1)[1]
+        set_ui_state(user_id, {"wait": "avatar_desc", "style": style_key})
+        await edit_or_send(
+            event, target,
+            f"🎨 Стиль **{AVATAR_STYLES.get(style_key, 'Аниме')}**! Теперь напиши, кого рисовать: "
+            "например, «девочку-кошку в космосе» или «героя-самурая с мечом».",
+            build_features_attachment(user_id),
+        )
+    elif payload == "feature:meme":
+        set_ui_state(user_id, {"wait": "meme_desc"})
+        await edit_or_send(
+            event, target,
+            "😂 **Генератор мемов**\nОпиши ситуацию (например: «готовлюсь к экзамену за ночь»), "
+            "а я придумаю смешную подпись и нарисую картинку!",
+            build_features_attachment(user_id),
+        )
+    elif payload == "feature:explain":
+        set_ui_state(user_id, {"wait": "explain_topic"})
+        await edit_or_send(
+            event, target,
+            "🧠 **Объясни на пальцах**\nНапиши тему, которую хочешь понять "
+            "(например: «закон Ньютона», «квадратные уравнения», «фотосинтез»). "
+            "Объясню за 30 секунд на примере Minecraft и Brawl Stars!",
+            build_features_attachment(user_id),
+        )
+    elif payload == "feature:roast":
+        set_ui_state(user_id, {"wait": "roast_name"})
+        await edit_or_send(
+            event, target,
+            "🔥 **Дружеская прожарка**\nНапиши имя или ситуацию (например: «я проспал будильник», "
+            "«мой характер»), и я сделаю тёплую, без обид прожарку!",
+            build_features_attachment(user_id),
+        )
+    elif payload == "open_features":
+        await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
     elif payload == "admin_visits":
         if not is_admin(user_id):
             return
@@ -2637,12 +3298,14 @@ async def on_callback(event: MessageCallback):
             )
         else:
             streak, amount = result
+            rewards = claim_streak_rewards(user_id, streak)
             fresh = get_or_create_user(user_id, chat_id or 0)
+            reward_suffix = "\n" + "\n".join(rewards) if rewards else ""
             await edit_or_send(
                 event, target,
                 f"🎉 Бонус забран: **+{amount} сообщений** сверх лимита!\n"
                 f"Серия подряд: **{streak}** дн. Теперь в запасе **{extra_quota(fresh)}** сообщ. "
-                "Заходи завтра — станет ещё больше. 🌸",
+                "Заходи завтра — станет ещё больше. 🌸" + reward_suffix,
                 build_bonus_attachment(fresh),
             )
     elif payload == "open_refer":
@@ -2688,8 +3351,6 @@ async def on_callback(event: MessageCallback):
         )
     elif payload == "open_modes":
         await edit_or_send(event, target, get_modes_text(user), build_modes_attachment(user))
-    elif payload == "open_profile":
-        await edit_or_send(event, target, get_profile_text(user), build_main_menu_attachment(user_id))
     elif payload == "clear_history":
         with db() as conn:
             conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
@@ -2794,6 +3455,8 @@ SMM_TRIGGERS = (
 )
 MENU_TRIGGERS = ("меню", "главное меню", "помощь", "старт", "/start", "/help")
 PROFILE_TRIGGERS = ("профиль", "мой профиль", "лимиты", "остаток", "/profile")
+FEATURES_TRIGGERS = ("фишки", "фишка", "фишки и роли", "роли для подростков", "развлечения", "аватарка", "аватар", "мем", "мемы", "объясни на пальцах", "прожарка", "развлечения")
+REFUND_TRIGGERS = ("возврат", "возврат средств", "вернуть деньги", "возврат денег", "вернуть средства", "refund")
 CLEAR_TRIGGERS = ("очистить диалог", "очистить память", "забудь", "новый диалог", "/clear")
 ADMIN_STATS_TRIGGERS = (
     "статистика", "стата", "админка", "админ панель", "админ-панель", "панель",
@@ -2934,6 +3597,93 @@ async def on_message(event: MessageCreated):
         await send_text(target, reply_text, [build_main_menu_attachment(user_id)])
         return
 
+    # Многошаговые режимы (Фишки и роли + вопрос причины возврата). Состояние
+    # хранится в ui_state и снимается после каждого шага.
+    ui_state = get_ui_state(user_id)
+    wait_state = ui_state.get("wait")
+    if wait_state and text:
+        if wait_state == "avatar_style":
+            # Пользователь начал печатать вместо выбора стиля — поможем.
+            set_ui_state(user_id, {"wait": "avatar_desc", "style": "anime", "desc": text})
+            await send_text(
+                target,
+                "🎨 Хорошо, выбрал(а) стиль «Аниме» по умолчанию. Напиши ещё раз, кого рисовать, "
+                "или выбери стиль кнопками выше.",
+                build_avatar_style_attachment(),
+            )
+            return
+        if wait_state == "avatar_desc":
+            style = ui_state.get("style", "anime")
+            prompt_en = build_improved_prompt_for_avatar(style, text)
+            set_ui_state(user_id, None)
+            logger.info("Аватарка: user=%s, style=%s", user_id, style)
+            await send_typing_action(chat_id)
+            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
+            if drawn:
+                await send_text(
+                    target,
+                    "🖼 Готова твоя аватарка! Забрать ещё или попробуем другой стиль?",
+                    build_features_attachment(user_id),
+                )
+            return
+        if wait_state == "meme_desc":
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            caption = await make_meme_caption(text)
+            prompt_en = (
+                f"смешной мем про ситуацию: {text}; крупный забавный текст на картинке: "
+                f"«{caption}»; стиль интернет-мем"
+            )
+            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
+            if drawn:
+                await send_text(
+                    target,
+                    f"😂 Смотри: подпись «**{balance_markdown(caption)}**».\n"
+                    "Сгенерировать ещё или что-то изменить?",
+                    build_features_attachment(user_id),
+                )
+            return
+        if wait_state == "explain_topic":
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            answer = await explain_like_im_five(text)
+            await send_text(target, balance_markdown(answer), build_features_attachment(user_id))
+            return
+        if wait_state == "roast_name":
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            roast = await joke_roast(text)
+            await send_text(
+                target,
+                balance_markdown(roast) + "\n\nДружеская прожарка без обид — как договаривались. 🌸",
+                build_features_attachment(user_id),
+            )
+            return
+        if wait_state == "refund_reason":
+            set_ui_state(user_id, {
+                "wait": "refund_confirm", "payment_id": ui_state.get("payment_id"), "reason": text,
+            })
+            await send_text(
+                target,
+                f"✅ Принято: **{balance_markdown(text)}**\n\n"
+                f"Всё верно для возврата? Нажми «Да, оформить возврат», чтобы подтвердить.",
+                [build_refund_confirm_attachment()],
+            )
+            return
+        if wait_state == "refund_confirm":
+            # Сюда попадаем, если пользователь ввёл текст вместо кнопки подтверждения.
+            set_ui_state(user_id, {
+                "wait": "refund_processing", "payment_id": ui_state.get("payment_id"),
+                "reason": ui_state.get("reason", text),
+            })
+            await send_text(target, "Нажми, пожалуйста, кнопку ниже, чтобы подтвердить возврат.",
+                            [build_refund_confirm_attachment()])
+            return
+        if wait_state == "refund_processing":
+            await send_text(target, "Обрабатываю возврат... Вернись в меню через мгновение.",
+                            [build_main_menu_attachment(user_id)])
+            return
+
     # Режим рисования: пользователь нажал «🎨 Нарисовать картинку». Флаг снимаем
     # сразу (режим одноразовый), а сообщение дорисуем ниже по обычному маршруту:
     # команды («меню», «тарифы», «профиль») продолжают работать как раньше,
@@ -3024,6 +3774,19 @@ async def on_message(event: MessageCreated):
         await send_text(target, get_modes_text(user), [build_modes_attachment(user)])
         return
 
+    if _match(lower_text, FEATURES_TRIGGERS, max_len=24):
+        await send_text(target, FEATURES_TEXT, [build_features_attachment(user_id)])
+        return
+
+    if _match(lower_text, REFUND_TRIGGERS, max_len=20):
+        payment = get_last_successful_payment(user_id)
+        await send_text(
+            target,
+            get_refund_menu_text(user),
+            [build_refund_menu_attachment(user, bool(payment))],
+        )
+        return
+
     if _match(lower_text, GAME_TRIGGERS, max_len=20):
         with db() as conn:
             conn.execute("UPDATE users SET active_mode = 'games' WHERE user_id = ?", (user_id,))
@@ -3071,7 +3834,7 @@ async def on_message(event: MessageCreated):
         return
 
     if lower_text in PROFILE_TRIGGERS:
-        await send_text(target, get_profile_text(user), [build_main_menu_attachment(user_id)])
+        await send_text(target, get_profile_text(user), [build_profile_attachment()])
         return
 
     if lower_text in CLEAR_TRIGGERS:
