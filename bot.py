@@ -163,6 +163,11 @@ GIGACHAT_API_BASE = os.getenv("GIGACHAT_API_BASE", "https://gigachat.devices.sbe
 GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
 
+# Модель для генерации картинок (text2image через function_call="auto").
+# GigaChat-Lite может не поддерживать генерацию изображений, поэтому здесь
+# берём более полную модель (GigaChat-Max / GigaChat-Pro), задаётся через env.
+IMAGE_GIGACHAT_MODEL = os.getenv("IMAGE_GIGACHAT_MODEL", "GigaChat-Max").strip()
+
 # Картинки: Kandinsky через GigaChat, Pollinations — запасной вариант.
 # gigachat | pollinations
 IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "gigachat").strip().lower()
@@ -2021,14 +2026,17 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
 
 
 async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
-                        timeout: float = 60.0) -> str:
+                        timeout: float = 60.0, model: str | None = None) -> str:
     """Низкоуровневый запрос к GigaChat: возвращает содержимое ответа модели.
 
     Сеть/таймаут/5xx/429 автоматически повторяются (1–2 повтора с паузой),
     чтобы мимолётные сбои GigaChat не давали пользователю всплывающие ошибки.
+    param `model` — переопределить модель (например, для text2image нужна
+    полная модель, а не Lite).
     """
     token = await get_gigachat_token()
-    payload: dict = {"model": GIGACHAT_MODEL, "messages": messages}
+    use_model = model or GIGACHAT_MODEL
+    payload: dict = {"model": use_model, "messages": messages}
     if function_call:
         # Без "auto" модель не вызывает встроенные text2image и работу с файлами.
         payload["function_call"] = function_call
@@ -2124,9 +2132,10 @@ async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
 
 # === КАРТИНКИ: KANDINSKY ЧЕРЕZ GIGACHAT ===
 KANDINSKY_STYLE = (
-    "Ты — художник-иллюстратор. Ты умеешь рисовать изображения по описанию. "
-    "Если просят нарисовать, вызывай встроенную функцию генерации изображения, "
-    "а словами описывай результат коротко и тепло. Детали стиля бери из описания."
+    "Ты — художник, нарисуй изображение по запросу пользователя. Ты умеешь рисовать "
+    "изображения по описанию. Если просят нарисовать, вызывай встроенную функцию "
+    "генерации изображения, а словами описывай результат коротко и тепло. "
+    "Детали стиля бери из описания."
 )
 
 
@@ -2157,7 +2166,7 @@ def image_negative_prompt() -> str:
     """
     return (
         "nsfw, nude, naked, explicit, erotic, porn, hentai, bikini, underwear, "
-        "revealing clothes, gore, violence, 18+, "
+        "revealing clothes, gore, violence, 18+, human body, woman, man, "
         + IMAGE_NEGATIVE_PROMPT
     )
 
@@ -2181,6 +2190,7 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
             ],
             function_call="auto",
             timeout=IMAGE_DOWNLOAD_TIMEOUT,
+            model=IMAGE_GIGACHAT_MODEL,
         )
     except Exception as exc:  # noqa: BLE001
         logger.error("Kandinsky: генерация не удалась: %s", exc)
@@ -2233,16 +2243,53 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
         return None, "queue"
     if waited > 1:
         logger.info("Ожидание слота генерации: %.0f с", waited)
-    enhanced = enrich_image_prompt(prompt_en)
-    encoded = urllib.parse.quote(enhanced)
+    # Pollinations не понимает кириллицу: русский запрос обязательно переводим
+    # в точный английский промпт и помечаем как безопасный (safe for work, family friendly).
+    safe_en = await translate_prompt_to_en(prompt_en)
+    encoded = urllib.parse.quote(safe_en)
     img_url = (
         f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
         f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
         f"&nologo=true"
         f"&safe=true"
+        f"&enhance=false"
         f"&negative={urllib.parse.quote(image_negative_prompt())}"
     )
     return await fetch_image_bytes(img_url)
+
+
+async def translate_prompt_to_en(prompt: str) -> str:
+    """Переводит русский запрос в точный английский промпт для Pollinations.
+
+    Если запрос уже на латинице — возвращаем так, но обязательно добавляем
+    «safe for work, family friendly». Если есть кириллица — переводим через
+    GigaChat в короткий художественный промпт на английском.
+    """
+    p = (prompt or "").strip()
+    has_cyrillic = any("\u0400" <= ch <= "\u04FF" for ch in p)
+    if not has_cyrillic:
+        base = p if p else "a beautiful scene"
+        # Не дублируем маркер, если он уже есть.
+        if "safe for work" in base.lower():
+            return base
+        return f"{base}, safe for work, family friendly"
+    # Кириллица — переводим через GigaChat.
+    trans_prompt = (
+        "Переведи запрос пользователя на англ. Язык и оформи его как краткий "
+        "детальный ИЗОБРАЖЕНИЕ-промпт для нейросети, только на английском, без "
+        "лишних слов. Обязательно добавь 'safe for work, family friendly'. "
+        f"Запрос: {p}"
+    )
+    try:
+        out = (await gigachat_chat([{"role": "user", "content": trans_prompt}], timeout=45.0)).strip()
+        # Уберём потенциальные кавычки и уж точно добавим safe-маркер.
+        out = out.strip('" „ “ ”«»')
+        if out and not out.lower().startswith("error"):
+            return f"{out}, safe for work, family friendly"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось перевести промпт, использую fallback: %s", exc)
+    # Запасной безопасный промпт, чтобы не слать мусор/NSFW.
+    return "a beautiful safe for work landscape, high quality, family friendly"
 
 
 def soften_image_prompt(prompt: str) -> str:
