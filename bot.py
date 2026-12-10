@@ -2150,8 +2150,16 @@ def enrich_image_prompt(prompt: str) -> str:
 
 
 def image_negative_prompt() -> str:
-    """Негативный промпт для генераторов, поддерживающих его."""
-    return IMAGE_NEGATIVE_PROMPT
+    """Негативный промпт для генераторов, поддерживающих его.
+
+    В начале идут жёсткие запрещающие теги 18+, чтобы генератор не мог выдать
+    откровенный, обнажённый или насильственный контент даже по недосмотру.
+    """
+    return (
+        "nsfw, nude, naked, explicit, erotic, porn, hentai, bikini, underwear, "
+        "revealing clothes, gore, violence, 18+, "
+        + IMAGE_NEGATIVE_PROMPT
+    )
 
 
 async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
@@ -2231,6 +2239,7 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
         f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
         f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
         f"&nologo=true"
+        f"&safe=true"
         f"&negative={urllib.parse.quote(image_negative_prompt())}"
     )
     return await fetch_image_bytes(img_url)
@@ -2245,9 +2254,58 @@ def soften_image_prompt(prompt: str) -> str:
     """
     p = (prompt or "").strip()
     return (
-        f"a beautiful digital artwork of {p or 'a fantasy scene'}, "
-        f"fantasy art, cinematic, colorful, {IMAGE_QUALITY_TAGS}"
+        f"a beautiful safe family-friendly digital artwork of {p or 'a fantasy scene'}, "
+        f"PG-13, no nudity, no explicit content, fantasy art, cinematic, colorful, "
+        f"{IMAGE_QUALITY_TAGS}"
     )
+
+
+# === БЕЗОПАСНЫЙ РЕЖИМ / ФИЛЬТР 18+ (Safe Mode) ===
+# Стоп-слова на русском и английском (включая синонимы и завуалированные формулировки).
+NSFW_REFUSE_TEXT = (
+    "⛔ Извините, я не создаю изображения и тексты категории 18+ или откровенного "
+    "содержания. Пожалуйста, напишите безопасный запрос!"
+)
+
+# Русские ключевые слова/фразы, указывающие на 18+ или откровенный/насильственный контент.
+_NSFW_RU = (
+    "порно", "порн", "эротик", "эротич", "голая", "голую", "голым", "голый", "голь",
+    "обнаж", "ню", "секс", "сексуальн", "интим", "интимн", "хентай", "хентаи", "hentai",
+    "раздет", "раздева", "раздевш", "сиськ", "сиськи", "грудь", "груди", "сосок",
+    "попа", "попку", "попка", "задницу", "вагин", "пенис", "клитор",
+    "мастурб", "оральн", "анальн", "вагинальн", "изнасил", "насили", "насильн",
+    "убийств", "кровав", "расчлен", "труп", "садомазох", "бдсм",
+    "минет", "эротика", "обнажён", "обнажен", "голыш", "шлюх", "жопа",
+)
+
+# Английские ключевые слова/фразы.
+_NSFW_EN = (
+    "nsfw", "nude", "naked", "porn", "porno", "erotic", "erotica", "sex", "sexual",
+    "intimate", "hentai", "18+", "bikini", "underwear", "lingerie", "stripped",
+    "topless", "nudity", "explicit", "masturbat", "orgy", "anal", "oral",
+    "rape", "gore", "blood ", "violence", "violent", "corpse", "dismember",
+    "bondage", "bdsm", "blowjob", "cum", "pussy", "dick", "boobs", "nipple",
+    "peeing", "fetish", "dominatrix", "seductive", "provocative",
+)
+
+
+def is_nsfw_or_prohibited(text: str) -> bool:
+    """Возвращает True, если запрос содержит 18+ / откровенный / насильственный контент.
+
+    Проверяет по списку стоп-слов и фраз на русском и английском (с учётом общих
+    словоформ/приставок), чтобы не пропускать завуалированные запросы.
+    """
+    if not text:
+        return False
+    low = text.lower()
+    for w in _NSFW_RU:
+        if w in low:
+            return True
+    # Английские слова с общим корнем: ищем по вхождению (подойдёт к словоформам).
+    for w in _NSFW_EN:
+        if w in low:
+            return True
+    return False
 
 
 # === ГОЛОС: РАСПОЗНАВАНИЕ ЧЕРЕZ GIGACHAT ===
@@ -4036,6 +4094,12 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
     статус-текст, который уходит раньше готовой картинки (пользователь видит,
     что бот рисует, а не молчит).
     """
+    # Безопасный режим: запрос 18+ / откровенный / насильственный мгновенно
+    # блокируется БЕЗ вызова Kandinsky и Pollinations.
+    if is_nsfw_or_prohibited(prompt_en):
+        await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
+        return False
+
     # Быстрый статус + «печатает»: не держим пользователя в неизвестности.
     chat_id = target.get("chat_id")
     if chat_id:
@@ -5361,6 +5425,12 @@ async def on_message(event: MessageCreated):
         return
     if not allowed_antispam:
         # Кулдаун активен — игнорируем, не тратя токены и не спамя ответами.
+        return
+
+    # Безопасный режим: текстовый запрос 18+ / откровенный / насильственный
+    # мгновенно блокируется, не доходя до GigaChat и генераторов.
+    if text and is_nsfw_or_prohibited(text):
+        await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
         return
 
     # Пользователь согласился написать отзыв: следующее сообщение — он и есть.
