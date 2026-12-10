@@ -1943,6 +1943,51 @@ async def get_gigachat_token() -> str:
         return _gigachat_token
 
 
+# === УМНЫЙ ПОВТОР ПРИ СБОЕ (RETRY) ===
+# Коды, при которых стоит повторить запрос: сервер перегружен/временно недоступен.
+_RETRYABLE_STATUS = (429, 500, 502, 503, 504)
+# Число дополнительных попыток сверх первой.
+RETRY_ATTEMPTS = 2
+# Пауза между попытками, секунды.
+RETRY_DELAY = 1.3
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Стоит ли повторить при данном исключении (сеть, таймаут, временный сбой сервера)."""
+    if isinstance(exc, httpx.TimeoutException):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in _RETRYABLE_STATUS
+    if isinstance(exc, httpx.HTTPError):
+        # Другие сетевые/транспортные ошибки (connect, read, resolve) — тоже повторим.
+        return True
+    if isinstance(exc, (ConnectionError, OSError, TimeoutError)):
+        return True
+    return False
+
+
+async def run_with_retry(coro_factory, *, attempts: int = RETRY_ATTEMPTS,
+                         delay: float = RETRY_DELAY):
+    """Выполняет корутину с автоматическим повтором при временном сбое.
+
+    coro_factory — вызываемая, возвращающая новый coroutine (каждый раз создаётся
+    заново, чтобы повтор пошёл по-настоящему свежим запросом). После первого
+    успешного ответа возвращается результат.
+    """
+    last_exc: Exception | None = None
+    for attempt in range(attempts + 1):
+        try:
+            return await coro_factory()
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if not _is_retryable(exc) or attempt >= attempts:
+                raise
+            logger.info("GigaChat: временный сбой (%s), повтор %s/%s...",
+                        type(exc).__name__, attempt + 1, attempts)
+            await asyncio.sleep(delay)
+    raise last_exc  # pragma: no cover
+
+
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
@@ -1959,10 +2004,15 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
         "messages": messages,
         "temperature": 0.75
     }
-    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=45.0) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        reply = resp.json()["choices"][0]["message"]["content"].strip()
+
+    async def _call():
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=45.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"].strip()
+
+    # Умный повтор: сетевые/таймаут/5xx/429 ретраятся 1–2 раза с паузой ~1.3 с.
+    reply = await run_with_retry(_call)
 
     save_history(user_id, "user", user_text)
     if not reply.startswith("DRAW:"):
@@ -1972,7 +2022,11 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
 
 async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
                         timeout: float = 60.0) -> str:
-    """Низкоуровневый запрос к GigaChat: возвращает содержимое ответа модели."""
+    """Низкоуровневый запрос к GigaChat: возвращает содержимое ответа модели.
+
+    Сеть/таймаут/5xx/429 автоматически повторяются (1–2 повтора с паузой),
+    чтобы мимолётные сбои GigaChat не давали пользователю всплывающие ошибки.
+    """
     token = await get_gigachat_token()
     payload: dict = {"model": GIGACHAT_MODEL, "messages": messages}
     if function_call:
@@ -1983,13 +2037,17 @@ async def gigachat_chat(messages: list[dict], *, function_call: str | None = Non
         "Accept": "application/json",
         "Authorization": f"Bearer {token}",
     }
-    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=timeout) as client:
-        resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
-        if resp.status_code >= 400:
-            # Тело ответа GigaChat содержит причину (квота, доступ к файлу и т. п.).
-            logger.error("GigaChat HTTP %s: %.200s", resp.status_code, resp.text)
-            resp.raise_for_status()
-        return (resp.json()["choices"][0]["message"]["content"] or "").strip()
+
+    async def _call():
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=timeout) as client:
+            resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
+            if resp.status_code >= 400:
+                # Тело ответа GigaChat содержит причину (квота, доступ к файлу и т. п.).
+                logger.error("GigaChat HTTP %s: %.200s", resp.status_code, resp.text)
+                resp.raise_for_status()
+            return (resp.json()["choices"][0]["message"]["content"] or "").strip()
+
+    return await run_with_retry(_call)
 
 
 async def gigachat_upload_file(data: bytes, filename: str, mime: str) -> str:
@@ -2130,15 +2188,19 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
 
     try:
         token = await get_gigachat_token()
-        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=IMAGE_DOWNLOAD_TIMEOUT) as client:
-            resp = await client.get(
-                f"{GIGACHAT_API_BASE}/files/{file_id}/content",
-                headers={"Accept": "application/jpg", "Authorization": f"Bearer {token}"},
-            )
-            if resp.status_code != 200:
-                logger.error("Kandinsky: скачивание не удалось, HTTP %s", resp.status_code)
-                return None, "error"
-            data = resp.content
+
+        async def _download():
+            async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=IMAGE_DOWNLOAD_TIMEOUT) as client:
+                return await client.get(
+                    f"{GIGACHAT_API_BASE}/files/{file_id}/content",
+                    headers={"Accept": "application/jpg", "Authorization": f"Bearer {token}"},
+                )
+
+        resp = await run_with_retry(_download, attempts=1)
+        if resp.status_code != 200:
+            logger.error("Kandinsky: скачивание не удалось, HTTP %s", resp.status_code)
+            return None, "error"
+        data = resp.content
     except Exception as exc:  # noqa: BLE001
         logger.error("Kandinsky: не удалось скачать изображение: %s", exc)
         return None, "error"
@@ -5804,7 +5866,7 @@ async def on_message(event: MessageCreated):
         refund_message(user_id, source)
         await send_text(
             target,
-            "Прости, мой хороший, я на секунду задумался и произошла небольшая техническая заминка. Попробуй написать ещё раз чуть позже! 🌸"
+            "⚠️ Сервер нейросети сейчас немного перегружен. Пожалуйста, повторите ваш запрос через 5–10 секунд — я на связи!"
         )
     finally:
         stop_typing.set()
