@@ -1246,46 +1246,49 @@ def _table_exists(name: str) -> bool:
 
 
 def build_admin_panel_attachment(user_id: int = 0):
-    """Панель владельца: быстрые действия, доступные только ADMIN_ID."""
+    """Панель владельца «🔐 Сводка»: ровно 12 кнопок управления, только для ADMIN_ID.
+
+    Каждая кнопка ведёт на свой обрабоютчик, все защищены проверкой
+    `if str(user_id) != str(ADMIN_ID): return`. По 2 кнопки в ряд.
+    """
     if str(user_id) != str(ADMIN_ID):
         return ButtonsPayload(buttons=[
             [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
         ]).pack()
+    antispam_state = "Вкл" if get_bool_setting("flag_antispam", True) else "Выкл"
+    winback_state = "Вкл" if get_bool_setting("flag_winback", True) else "Выкл"
     rows = [
         [
-            CallbackButton(text="📊 Статистика", payload="admin_stats", intent=Intent.POSITIVE),
+            CallbackButton(text=f"🛡️ Анти-спам: {antispam_state}", payload="admin_antispam", intent=Intent.POSITIVE if antispam_state == "Вкл" else Intent.NEGATIVE),
+            CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
+        ],
+        [
+            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
+            CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
+        ],
+        [
+            CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
+            CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
+        ],
+        [
+            CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
+            CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
+        ],
+        [
+            CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
+            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
+        ],
+        [
+            CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
+            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
+        ],
+        [
+            CallbackButton(text="📊 Статистика", payload="admin_stats"),
             CallbackButton(text="💰 Продажи", payload="admin_sales"),
         ],
         [
             CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
-            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
-        ],
-        [
-            CallbackButton(text="🚫 Бан", payload="admin_ban_menu"),
-            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
-        ],
-        [
-            CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
-            CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
-        ],
-        [
-            CallbackButton(text="💾 Бэкап БД", payload="admin_backup"),
-            CallbackButton(text="🔧 Техработы", payload="admin_maint"),
-        ],
-        [
-            CallbackButton(text="📊 Популярность", payload="admin_usage"),
-            CallbackButton(text="💰 Цены", payload="admin_prices"),
-        ],
-        [
-            CallbackButton(text="🔔 Уведомления", payload="admin_notif"),
-            CallbackButton(text="🧲 Авто-дожим", payload="admin_winback_toggle"),
-        ],
-        [
-            CallbackButton(text="🛡️ Анти-спам", payload="admin_antispam_toggle"),
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
-        ],
-        [
-            CallbackButton(text="💎 Витрина", payload="open_tariffs"),
         ],
         [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
     ]
@@ -4412,13 +4415,13 @@ async def on_callback(event: MessageCallback):
             event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).",
             build_admin_panel_attachment(user_id),
         )
-    elif payload == "admin_winback_toggle":
+    elif payload in ("admin_winback_toggle", "admin_winback"):
         if str(user_id) != str(ADMIN_ID):
             return
         new_val = not get_bool_setting("flag_winback", True)
         set_bool_setting("flag_winback", new_val)
         await edit_or_send(event, target, f"🧲 Авто-дожим: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
-    elif payload == "admin_antispam_toggle":
+    elif payload in ("admin_antispam_toggle", "admin_antispam"):
         if str(user_id) != str(ADMIN_ID):
             return
         new_val = not get_bool_setting("flag_antispam", True)
@@ -5633,11 +5636,19 @@ async def on_message(event: MessageCreated):
         return
 
     if lower_text in MENU_TRIGGERS:
-        await send_text(
-            target,
-            f"Здравствуй, солнышко! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nВыбери нужное действие кнопками ниже или просто напиши мне:",
-            [build_main_menu_attachment(user_id)],
-        )
+        # «Начать» и «/start» вызывают то же полное приветствие, что и bot_started.
+        if lower_text in ("/start", "старт", "начать", "start"):
+            await send_text(
+                target,
+                build_start_message(user),
+                [build_main_menu_attachment(user_id)],
+            )
+        else:
+            await send_text(
+                target,
+                f"Здравствуй, солнышко! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nВыбери нужное действие кнопками ниже или просто напиши мне:",
+                [build_main_menu_attachment(user_id)],
+            )
         return
 
     if lower_text in PROFILE_TRIGGERS:
