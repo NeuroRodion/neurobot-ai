@@ -394,6 +394,9 @@ def init_db():
             "review_asked_at TEXT",
             # Напоминание о конце пробного периода — не чаще раза в сутки.
             "trial_nudge_date TEXT",
+            # Режим рисования: после кнопки «Нарисовать картинку» следующее
+            # сообщение считается описанием картинки (без глагола «нарисуй»).
+            "awaiting_draw INTEGER DEFAULT 0",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -1752,6 +1755,12 @@ def save_feedback(user_id: int, rating: int | None = None, text: str = "", sourc
     return feedback_id
 
 
+def set_awaiting_draw(user_id: int, waiting: bool) -> None:
+    """Режим рисования: следующее сообщение — описание картинки."""
+    with db() as conn:
+        conn.execute("UPDATE users SET awaiting_draw = ? WHERE user_id = ?", (1 if waiting else 0, user_id))
+
+
 def set_awaiting_review(user_id: int, waiting: bool) -> None:
     with db() as conn:
         conn.execute("UPDATE users SET awaiting_review = ? WHERE user_id = ?", (1 if waiting else 0, user_id))
@@ -2291,7 +2300,7 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     return await fetch_image_bytes(img_url)
 
 
-async def send_generated_image(target: dict, prompt_en: str) -> bool:
+async def send_generated_image(target: dict, prompt_en: str, requester_id: int = 0) -> bool:
     """Рисует и отправляет картинку. Возвращает True, если пользователь её получил.
 
     По умолчанию работает Kandinsky через GigaChat (тот же ключ, что и для
@@ -2312,6 +2321,21 @@ async def send_generated_image(target: dict, prompt_en: str) -> bool:
         data, reason = await _image_via_pollinations(prompt_en)
 
     if not data:
+        # Владелец получает точную причину: без логов сервера это единственный
+        # способ понять, почему у пользователя не получилось нарисовать картинку.
+        if ADMIN_ID and requester_id and not is_admin(requester_id):
+            try:
+                await bot.send_message(
+                    user_id=ADMIN_ID,
+                    text=(
+                        f"🔧 **Сбой генерации картинки**\n"
+                        f"• Причина: `{reason or 'unknown'}`\n"
+                        f"• Промпт: «{prompt_en[:120]}»\n"
+                        f"• Провайдер: {IMAGE_PROVIDER}, fallback: {'вкл' if IMAGE_FALLBACK else 'выкл'}"
+                    ),
+                )
+            except Exception as notify_err:  # noqa: BLE001
+                logger.debug("Не удалось уведомить админа о сбое картинки: %s", notify_err)
         text = {
             "queue": (
                 "🎨 Художник сейчас занят: сервис картинок умеет рисовать не чаще "
@@ -2580,12 +2604,15 @@ async def on_callback(event: MessageCallback):
             return
         await edit_or_send(event, target, get_admin_sales_report(), build_admin_panel_attachment(user_id))
     elif payload == "draw_hint":
+        set_awaiting_draw(user_id, True)
         await edit_or_send(
             event, target,
-            "🎨 Опиши словами, что нарисовать, — я сделаю картинку за минуту.\n\n"
-            "Например: «нарисуй кота-космонавта в неоновом космосе» или "
+            "🎨 Хорошо! Просто напиши следующим сообщением, что нарисовать, — "
+            "я сразу возьмусь за кисть.\n\n"
+            "Например: «кот-космонавт в неоновом космосе» или "
             "«тёплая иллюстрация: девушка с ноутбуком в кофейне».\n"
-            "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸",
+            "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸\n"
+            "Передумал(а)? Нажми «🌸 Меню» или напиши любую другую просьбу.",
             build_main_menu_attachment(user_id),
         )
     elif payload == "main_menu":
@@ -2907,6 +2934,14 @@ async def on_message(event: MessageCreated):
         await send_text(target, reply_text, [build_main_menu_attachment(user_id)])
         return
 
+    # Режим рисования: пользователь нажал «🎨 Нарисовать картинку». Флаг снимаем
+    # сразу (режим одноразовый), а сообщение дорисуем ниже по обычному маршруту:
+    # команды («меню», «тарифы», «профиль») продолжают работать как раньше,
+    # а «кот в шляпе» (без глагола «нарисуй») уходит в генератор картинки.
+    pending_draw = bool(text) and int(user.get("awaiting_draw") or 0) == 1
+    if pending_draw:
+        set_awaiting_draw(user_id, False)
+
     # Голосовые: сначала готовая транскрипция MAX, затем GigaChat Audio.
     if not text and VOICE_ENABLED:
         voice_text, voice_note = await recognize_voice(msg)
@@ -3071,8 +3106,11 @@ async def on_message(event: MessageCreated):
 
     # Просьбу «нарисуй…» распознаём сами и идём в генератор сразу: иначе всё
     # зависело от того, соизволит ли модель вернуть метку DRAW:, и картинки
-    # появлялись через раз.
+    # появлялись через раз. После кнопки «Нарисовать картинку» описанием
+    # считается любое следующее сообщение — даже без слова «нарисуй».
     draw_prompt = detect_draw_request(text)
+    if pending_draw and not draw_prompt:
+        draw_prompt = text[:400]
 
     stop_typing = asyncio.Event()
     typing_task = asyncio.create_task(typing_loop(chat_id, stop_typing))
@@ -3083,7 +3121,7 @@ async def on_message(event: MessageCreated):
         if draw_prompt or reply.startswith("DRAW:"):
             prompt_en = draw_prompt or reply.replace("DRAW:", "").strip()
             save_history(user_id, "assistant", f"[запрос картинки: {prompt_en}]")
-            drawn = await send_generated_image(target, prompt_en)
+            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
             # Лимит не возвращаем: GigaChat на ответ уже потратился, иначе
             # отказ картинки стал бы бесплатной лазейкой для бесконечных запросов.
             if not drawn:
