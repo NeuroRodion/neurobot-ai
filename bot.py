@@ -100,7 +100,7 @@ MESSAGE_RATE_DELAY = 0.6
 # MAX: лимит текста сообщения — 4000 символов. Держим запас.
 MESSAGE_TEXT_LIMIT = 3800
 # MAX: лимит payload кнопки — 1024 символа.
-MAX_HISTORY_MESSAGES = 12
+MAX_HISTORY_MESSAGES = 10
 
 # Генерация изображений (Pollinations Classic API).
 # Проверено на живом сервисе: без ключа лимит «1 картинка на 45 секунд на IP»,
@@ -146,6 +146,13 @@ VOICE_TIMEOUT = float(os.getenv("VOICE_TIMEOUT", "120"))
 # MAX сам умеет отдавать готовую транскрипцию голосового — ей пользуемся
 # в первую очередь: это быстрее GigaChat и не расходует токены.
 VOICE_USE_MAX_TRANSCRIPTION = os.getenv("VOICE_USE_MAX_TRANSCRIPTION", "1").strip() == "1"
+
+# Синтез речи («🔊 Озвучить ответ»): GigaChat отдаёт аудио по своим голосам.
+# Эндпоинт берётся от базового /api/v1.
+VOICE_SYNTH_ENABLED = os.getenv("VOICE_SYNTH_ENABLED", "1").strip() == "1"
+VOICE_SYNTH_TIMEOUT = float(os.getenv("VOICE_SYNTH_TIMEOUT", "120"))
+# Предпочтительный голос GigaChat: null — голос сервиса по умолчанию.
+VOICE_SYNTH_VOICE = os.getenv("VOICE_SYNTH_VOICE", "").strip() or None
 
 # --- Ежедневный бонус и рефералы ---
 BONUS_BASE_MESSAGES = int(os.getenv("BONUS_BASE_MESSAGES", "5"))
@@ -1566,6 +1573,47 @@ async def gigachat_delete_file(file_id: str) -> None:
         logger.debug("Не удалось удалить файл %s из хранилища GigaChat: %s", file_id, exc)
 
 
+# === СИНТЕЗ РЕЧИ («🔊 Озвучить ответ») ===
+async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
+    """Озвучивает текст через GigaChat TTS.
+
+    Отправляет POST на {GIGACHAT_API_BASE}/tts с JSON-телом; в ответ приходит
+    аудио (обычно ogg/opus или mp3). Возвращает (байты | None, причина отказа).
+    """
+    if not VOICE_SYNTH_ENABLED:
+        return None, "disabled"
+    text = (text or "").strip()
+    if not text:
+        return None, "empty"
+    try:
+        token = await get_gigachat_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/octet-stream",
+        }
+        payload: dict = {"model": GIGACHAT_MODEL, "input": text[:2000]}
+        if VOICE_SYNTH_VOICE:
+            payload["voice"] = VOICE_SYNTH_VOICE
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=VOICE_SYNTH_TIMEOUT) as client:
+            resp = await client.post(f"{GIGACHAT_API_BASE}/tts", headers=headers, json=payload)
+            if resp.status_code >= 400:
+                logger.error("GigaChat TTS: HTTP %s: %.180s", resp.status_code, resp.text)
+                return None, "unavailable"
+            data = resp.content
+    except Exception as exc:  # noqa: BLE001
+        logger.error("GigaChat TTS: ошибка синтеза: %s", exc)
+        return None, "unavailable"
+
+    if not data:
+        return None, "error"
+    # Убедимся, что это похоже на аудио, а не текст ошибки.
+    if data.lstrip()[:1] in (b"{", b"<"):
+        logger.error("GigaChat TTS вернул не аудио: %.120r", data[:120])
+        return None, "not_audio"
+    return data, ""
+
+
 # === КАРТИНКИ: KANDINSKY ЧЕРЕZ GIGACHAT ===
 KANDINSKY_STYLE = (
     "Ты — художник-иллюстратор. Ты умеешь рисовать изображения по описанию. "
@@ -2003,7 +2051,7 @@ def build_main_menu_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
-            CallbackButton(text="🌿 Очистить", payload="clear_history", intent=Intent.NEGATIVE)
+            CallbackButton(text="🧹 Новый диалог", payload="clear_history", intent=Intent.NEGATIVE)
         ],
         [
             CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
@@ -2036,9 +2084,9 @@ def build_tariffs_attachment(user_id: int = 0):
     # По две кнопки в ряду — витрина читается как таблица, а не как лента.
     buttons = [
         [
-            CallbackButton(text=f"⭐ Basic — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
+            CallbackButton(text=f"⚡ Базовый — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
             CallbackButton(
-                text=f"💎 Premium — {PREMIUM_PRICE} ₽/мес",
+                text=f"👑 Максимум — {PREMIUM_PRICE} ₽/мес",
                 payload="buy_premium",
                 intent=Intent.POSITIVE,
             ),
@@ -2051,7 +2099,7 @@ def build_tariffs_attachment(user_id: int = 0):
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
             CallbackButton(text="🎭 Все роли", payload="open_modes"),
         ],
-        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
+        [CallbackButton(text="🔙 В главное меню", payload="main_menu")],
     ]
     return ButtonsPayload(buttons=buttons).pack()
 
@@ -2098,22 +2146,24 @@ def _plan_days() -> int:
 
 
 def get_tariffs_showcase(user: dict) -> str:
-    """Витрина тарифов: карточки с честными цифрами и живым счётчиком триала."""
+    """Витрина тарифов: карточки с честными цифрами и живым счётчиком триала.
+
+    Подаём сравнительно, простым языком: что даёт Пробный, Базовый и Максимум.
+    Цены и кнопки оплаты ЮKassa берутся из тех же констант, что и в pay-хендлере.
+    """
     days = _plan_days()
     basic_mode_count = sum(1 for v in CHARACTERS.values() if not v["is_pro"])
+    pro_mode_count = PRO_MODE_COUNT
     free_monthly = FREE_AFTER_TRIAL_LIMIT * days
-    # Выгоду считаем из цен, а не пишем словами: витрина не разойдётся с ЮKassa.
     basic_per_day = _rub(BASIC_PRICE / days)
-    basic_per_msg = _rub(BASIC_PRICE / BASIC_MONTHLY_LIMIT)
     premium_per_day = _rub(PREMIUM_PRICE / days)
-    pro_all_at_once = PRO_MODE_COUNT * MODE_PRICE
     growth = BASIC_MONTHLY_LIMIT // free_monthly if free_monthly else 0
 
     plan_names = {
-        "trial": f"🎁 Пробный период · {TRIAL_DAILY_LIMIT} сообщ./день · все PRO-роли",
+        "trial": f"🎁 Пробный · осталось: {trial_countdown(user)['text'] if user.get('plan')=='trial' and user.get('trial_until') else 'активен'}",
         "free": f"🆓 Бесплатный режим · {FREE_AFTER_TRIAL_LIMIT} сообщ./день",
-        "basic": f"⭐ Basic · до {format_dt_ru(user.get('plan_until'))}",
-        "premium": f"💎 Premium · до {format_dt_ru(user.get('plan_until'))}",
+        "basic": f"⚡ Базовый · до {format_dt_ru(user.get('plan_until'))}",
+        "premium": f"👑 Максимум · до {format_dt_ru(user.get('plan_until'))}",
     }
     current_plan = (
         "👑 Владелец · полный безлимит"
@@ -2123,43 +2173,43 @@ def get_tariffs_showcase(user: dict) -> str:
 
     rule = "━" * 22
     lines = [
-        f"✨ **{BOT_NAME} · витрина тарифов**",
+        f"💎 **Тарифы {BOT_NAME}** — выбирай, что тебе по душе",
         rule,
         f"Твой статус: {current_plan}",
         trial_counter_line(user),
         rule,
         "",
-        f"🎁 **ПРОБНЫЙ — 0 ₽ на {TRIAL_DAYS} дней**",
+        "🎁 **ПРОБНЫЙ — 7 дней бесплатно, 0 ₽**",
+        "• Всё, что нужно, чтобы попробовать бота",
         f"• до {TRIAL_DAILY_LIMIT} сообщений в день",
-        f"• все {PRO_MODE_COUNT} PRO-ролей открыты сразу",
-        "• картинки по описанию и распознавание голосовых",
-        "• включается сам при первом входе — активировать не нужно",
+        f"• открыты все {pro_mode_count} PRO-ролей",
+        "• картинки и голосовые отвечают сразу",
+        "• включается сам при первом входе",
         "",
-        f"⭐ **BASIC — {BASIC_PRICE} ₽ за {days} дней**",
-        f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц — примерно в {growth} раз больше бесплатного",
-        f"• выходит {basic_per_day} ₽ в день, или {basic_per_msg} ₽ за сообщение",
-        f"• {basic_mode_count} базовых собеседников, картинки и голосовые",
-        "• подходит, если пишешь каждый день по чуть-чуть",
+        "⚡ **БАЗОВЫЙ — {price} ₽ за {days} дней**".format(price=BASIC_PRICE, days=days),
+        "• для тех, кто пишет каждый день по чуть-чуть",
+        f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц (≈ в {growth} раз больше бесплатного)",
+        f"• это {basic_per_day} ₽ в день",
+        f"• {basic_mode_count} базовых собеседников + картинки + голосовые",
         "",
-        f"💎 **PREMIUM — {PREMIUM_PRICE} ₽ за {days} дней**",
-        "• сообщений без лимита — хоть ночью, хоть каждый день",
-        f"• все {PRO_MODE_COUNT} PRO-ролей: Бизнес, Соцсети, Авито, TikTok,",
+        "👑 **МАКСИМУМ — {price} ₽ за {days} дней**".format(price=PREMIUM_PRICE, days=days),
+        "• полный безлимит на сообщения — хоть ночью, хоть каждый день",
+        f"• все {pro_mode_count} PRO-ролей: Бизнес, Соцсети, Авито, TikTok, ",
         "  Маркетолог, Репетитор, Резюме, Код",
-        "• картинки и голосовые сообщения без дневных пауз",
-        f"• это {premium_per_day} ₽ в день",
+        "• картинки и голосовые без дневных пауз",
+        f"• это {premium_per_day} ₽ в день — выгоднее всего",
         "",
-        f"🧩 **Одна PRO-роль — {MODE_PRICE} ₽ навсегда**",
-        "• разовый платёж, доступ остаётся даже после конца подписки",
-        "• если нужен только один узкий специалист",
-        f"• все {PRO_MODE_COUNT} ролей по отдельности — {pro_all_at_once} ₽,",
-        "  в Premium они уже включены",
+        "🧩 **Любая PRO-роль отдельно — {mode} ₽ навсегда**".format(mode=MODE_PRICE),
+        "• платишь один раз — доступ остаётся навсегда",
+        "• если нужен один конкретный специалист",
         "",
         rule,
-        "💳 Оплата через ЮKassa: карта, СБП или кошелёк — счёт приходит в этот чат.",
-        "🔁 Продление суммирует дни, ничего не сгорает.",
-        "🌸 Бонус за вход и сообщения от приглашённых друзей работают на любом тарифе.",
+        "💳 Как оплатить: просто жми кнопку тарифа — счёт придёт в этот чат,",
+        "   оплата картой, СБП или кошельком через ЮKassa.",
+        "🔁 Продление прибавляет дни — ничего не сгорает.",
+        "🌸 Бонус за вход и приглашённые друзья работают на любом тарифе.",
         "",
-        "👇 Нажми кнопку — счёт придёт сразу:",
+        "👇 Жми кнопку — счёт придёт сразу:",
     ]
     return "\n".join(lines)
 
@@ -2262,11 +2312,15 @@ def build_feedback_attachment():
 
 
 def build_quick_actions_attachment():
-    """Быстрые кнопки под текстовым ответом: «Короче» и «Проще»."""
+    """Быстрые кнопки под текстовым ответом: «Короче», «Проще» и «🔊 Озвучить»."""
     return ButtonsPayload(buttons=[
         [
             CallbackButton(text="✂️ Короче", payload="quick:shorter"),
             CallbackButton(text="🛠 Проще", payload="quick:simpler"),
+        ],
+        [
+            CallbackButton(text="🔊 Озвучить", payload="quick:speak"),
+            CallbackButton(text="🔙 Назад", payload="main_menu"),
         ],
     ]).pack()
 
@@ -2543,13 +2597,16 @@ def get_profile_text(user: dict) -> str:
     else:
         plan = user["plan"]
         if plan == "trial":
-            status_line = f"🎁 **TRIAL** ({get_trial_status_text(user)}, открыты все PRO-роли)"
+            status_line = f"🎁 **Пробный тариф** ({get_trial_status_text(user)}, открыты все PRO-роли)"
         elif plan == "free":
             exp = format_dt_ru(user.get("trial_until"))
-            status_line = f"🆓 **FREE** (пробный период закончился {exp})" if exp else "🆓 **FREE**"
+            status_line = f"🆓 **Бесплатный** (пробный период закончился {exp})" if exp else "🆓 **Бесплатный**"
+        elif plan == "basic":
+            exp = format_dt_ru(user.get("plan_until"))
+            status_line = f"⚡ **Базовый** (активен до **{exp}**)"
         else:
             exp = format_dt_ru(user.get("plan_until"))
-            status_line = f"💎 **{plan.upper()}** (активен до **{exp}**)"
+            status_line = f"👑 **Максимум** (активен до **{exp}**)"
 
     bonus_today, streak, next_amount = daily_bonus_status(user)
     if bonus_today:
@@ -2772,16 +2829,20 @@ def build_profile_attachment():
             CallbackButton(text="👥 Пригласить друга", payload="open_refer"),
         ],
         [
-            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
+            CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
             CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
         ],
         [
-            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
-            CallbackButton(text="🍀 Главное меню", payload="main_menu"),
+            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
+            CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
         ],
         [
+            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
             CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
+        ],
+        [
             CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+            CallbackButton(text="🍀 Главное меню", payload="main_menu"),
         ],
     ]).pack()
 
@@ -3125,7 +3186,57 @@ async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
         return False
 
 
-async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
+# === ОТПРАВКА АУДИО (ГОЛОСОВОЕ СООБЩЕНИЕ) ===
+def detect_audio_mime_for_synth(data: bytes) -> tuple[str, str]:
+    """(MIME, расширение) для синтезированного аудио по сигнатуре."""
+    if data.startswith(b"OggS"):
+        head = data[:200]
+        if b"opus" in head:
+            return "audio/opus", "opus"
+        return "audio/ogg", "ogg"
+    if data.startswith(b"ID3") or (len(data) > 2 and data[:2] in (b"\xff\xf3", b"\xff\xfb", b"\xff\xf1")):
+        return "audio/mp3", "mp3"
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return "audio/x-wav", "wav"
+    if data.startswith(b"fLaC"):
+        return "audio/flac", "flac"
+    return "audio/ogg", "ogg"
+
+
+async def deliver_audio(target: dict, data: bytes, caption: str) -> bool:
+    """Отправляет байты аудио голосовым вложением MAX."""
+    try:
+        mime, ext = detect_audio_mime_for_synth(data)
+        # Голосовые в мессенджерах традиционно .ogg/.opus; имя важно для сервера.
+        filename = f"voice.{ext}"
+        await bot.send_message(
+            text=caption,
+            attachments=[InputMediaBuffer(data, filename=filename, type="audio")],
+            **target,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить аудио вложением: %s", e)
+        await send_text(
+            target,
+            "🔊 Озвучил ответ, но отправить голосовое не получилось — сервис вложений "
+            "ответил ошибкой. Попробуй ещё раз! 🌸"
+        )
+        return False
+
+
+async def send_voice_of_reply(target: dict, text: str) -> bool:
+    """Озвучивает текст через GigaChat TTS и присылает голосовым сообщением."""
+    data, reason = await synthesize_speech(text)
+    if not data:
+        logger.warning("Синтез речи не удался: %s", reason or "unknown")
+        await send_text(
+            target,
+            "🔊 Не получилось озвучить ответ прямо сейчас — сервис синтеза речи временно "
+            "недоступен. Попробуй чуть позже! 🌸"
+        )
+        return False
+    return await deliver_audio(target, data, "")
     """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с."""
     allowed, waited = await _image_gate.acquire()
     if not allowed:
@@ -3631,6 +3742,20 @@ async def on_callback(event: MessageCallback):
         await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
     elif payload == "open_leaders":
         await edit_or_send(event, target, get_top_leaders(), build_profile_attachment())
+    elif payload == "quick:speak":
+        last = get_last_reply(user_id)
+        if not last:
+            await edit_or_send(
+                event, target,
+                "Пока нет последнего ответа, чтобы его озвучить. Напиши мне что-нибудь — "
+                "и я пришлю голосовое с ответом. 🌸",
+                build_main_menu_attachment(user_id),
+            )
+        else:
+            await edit_or_send(
+                event, target, "🔊 Озвучиваю последний ответ… одну секунду.", None,
+            )
+            await send_voice_of_reply(target, last)
     elif payload in ("quick:shorter", "quick:simpler"):
         last = get_last_reply(user_id)
         if not last:
@@ -3768,14 +3893,14 @@ async def on_callback(event: MessageCallback):
             conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
         await edit_or_send(
             event, target,
-            "🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
+            "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
             build_main_menu_attachment(user_id),
         )
     elif payload in ("buy_basic", "buy_premium"):
         is_basic = payload == "buy_basic"
         item_type = "basic" if is_basic else "premium"
         amount = BASIC_PRICE if is_basic else PREMIUM_PRICE
-        title = "Basic" if is_basic else "Premium"
+        title = "⚡ Базовый" if is_basic else "👑 Максимум"
         pay_url = await create_yookassa_payment(
             user_id, item_type, amount,
             f"{BOT_NAME}: Тариф {title} ({_plan_days()} дней)",
@@ -3786,7 +3911,7 @@ async def on_callback(event: MessageCallback):
                 [CallbackButton(text="⬅️ К тарифам", payload="open_tariffs")],
             ]).pack()
             text = (
-                f"⭐ Тариф **{title}** — {amount} ₽ / {_plan_days()} дней.\n\n"
+                f"💎 Тариф **{title}** — {amount} ₽ / {_plan_days()} дней.\n\n"
                 "Нажмите кнопку ниже, чтобы перейти к оплате. После успешной оплаты подписка активируется автоматически. 🌸"
             )
         else:
@@ -3891,13 +4016,21 @@ ADMIN_SALES_TRIGGERS = (
 
 # Просьбу нарисовать определяем по тексту сами. Раньше картинка зависела только
 # от метки "DRAW:", которую модель возвращает далеко не всегда, и пользователь
-# оставался без картинки. Regex намеренно требует именно просьбу изображать,
-# чтобы не рисовать на каждом сообщении со словом «картинка».
+# оставался без картинки. Regex требует просьбу изображать («нарисуй…», «сделай
+# картинку…») и дополнительно ловит короткие сообщения «картинка»/«фото» — их
+# пользователь почти всегда шлёт как просьбу нарисовать.
 DRAW_REQUEST_RE = re.compile(
     r"(?:нарис\w*|изобраз\w*|сгенерир\w*|отрис\w*|визуализ\w*"
     r"|(?:сделай|создай|пришли|покажи|хочу|дай|сгенерируй)\s+(?:мне\s+|нам\s+)?(?:пожалуйста\s+,?\s*)?"
     r"(?:красив\w*\s+|классн\w*\s+|новую\s+|реалистичн\w*\s+)*"
-    r"(?:картинк\w*|изображени\w*|иллюстрац\w*|постер|обои|логотип|плакат|аватар\w*|обложк\w*))",
+    r"(?:картинк\w*|изображени\w*|иллюстрац\w*|постер|обои|логотип|плакат|аватар\w*|обложк\w*|фото))",
+    re.IGNORECASE,
+)
+
+# Короткое сообщение, состоящее по сути из просьбы «картинка»/«фото» — тоже
+# считаем просьбой нарисовать (иначе пользователь не получит картинку).
+DRAW_SHORT_RE = re.compile(
+    r"^(?:нарисуй\s*|сгенерируй\s*|создай\s*)?(?:мне\s*)?(?:картинк\w+|фото|рисун\w+)\s*[.!]?$",
     re.IGNORECASE,
 )
 
@@ -3907,7 +4040,12 @@ def detect_draw_request(text: str) -> str:
     clean = (text or "").strip()
     if not clean or len(clean) > 400:
         return ""
-    return clean if DRAW_REQUEST_RE.search(clean) else ""
+    if DRAW_REQUEST_RE.search(clean):
+        return clean
+    # Короткое «картинка» / «фото» / «нарисуй мне» — почти всегда просьба рисовать.
+    if DRAW_SHORT_RE.match(clean):
+        return clean
+    return ""
 
 
 def _match(lower_text: str, phrases: tuple[str, ...], *, max_len: int = 40) -> bool:
@@ -4307,7 +4445,7 @@ async def on_message(event: MessageCreated):
             conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
         await send_text(
             target,
-            "🌿 Память нашего диалога бережно очищена. Начнём с чистого листа!",
+            "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
             [build_main_menu_attachment(user_id)],
         )
         return
