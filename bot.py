@@ -962,7 +962,7 @@ def build_admin_panel_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="💰 Продажи", payload="admin_sales"),
-            CallbackButton(text="📊 Отзывы", payload="admin_feedback"),
+            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
         ],
         [
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
@@ -2298,6 +2298,97 @@ def feedback_stats() -> str:
         name = item.get("first_name") or str(item.get("user_id"))
         lines.append(f"• **{name}** ({when}): {item['text'][:180]}")
     return "\n".join(lines)
+
+
+# === АДМИН-УПРАВЛЕНИЕ ОТЗЫВАМИ (только ADMIN_ID) ===
+REVIEWS_PAGE_SIZE = 5
+
+
+def get_reviews_page(page: int = 1, size: int = REVIEWS_PAGE_SIZE) -> list[dict]:
+    """Страница отзывов для админа (по id, свежие сверху)."""
+    page = max(int(page or 1), 1)
+    offset = (page - 1) * size
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT f.id, f.user_id, f.rating, f.text, f.source, f.published, f.created_at, "
+            "u.first_name, u.username FROM feedback f "
+            "LEFT JOIN users u ON u.user_id = f.user_id "
+            "ORDER BY f.id DESC LIMIT ? OFFSET ?",
+            (size, offset),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0]
+    return [dict(r) for r in rows], int(total)
+
+
+def delete_review(review_id: int, user_id: int) -> bool:
+    """Удаляет отзыв из БД. Возвращает True, если запись реально удалена.
+
+    Защита на уровне данных: удаление возможно ТОЛЬКО для владельца (ADMIN_ID).
+    """
+    if str(user_id) != str(ADMIN_ID):
+        return False
+    with db() as conn:
+        cur = conn.execute("DELETE FROM feedback WHERE id = ?", (review_id,))
+        return cur.rowcount == 1
+
+
+def get_reviews_page_text(page_items: list[dict], page: int, total: int) -> str:
+    """Текстовое представление страницы отзывов для админа."""
+    if not page_items:
+        return "🗑 **Отзывы** — в базе пока пусто."
+    lines = [f"🗑 **Управление отзывами** · страница {page} · всего: {total}"]
+    for r in page_items:
+        rid = r["id"]
+        who = (r.get("first_name") or "Без имени")[:40] + (
+            f" (@{r['username']})" if r.get("username") else ""
+        )
+        when = format_dt_ru(r.get("created_at"))
+        status = "✅ опубл." if r.get("published") else "— скрыт"
+        text = (r.get("text") or "").strip().replace("\n", " ")
+        if len(text) > 150:
+            text = text[:150] + "…"
+        rating = stars_for(r.get("rating"))
+        lines.append(
+            f"#{rid} · {who} · {when}\n"
+            f"   {rating} {status}\n"
+            f"   «{text}»"
+        )
+    lines.append("")
+    lines.append("Нажми «❌ Удалить отзыв #ID», чтобы удалить запись из базы.")
+    return "\n".join(lines)
+
+
+def build_reviews_admin_attachment(user_id: int, page: int, total: int):
+    """Клавиатура страницы отзывов: быстрые удаления + пагинация + назад.
+
+    Доступна только владельцу; сама сборка кнопок не раскрывает лишнего.
+    """
+    if str(user_id) != str(ADMIN_ID):
+        return build_admin_panel_attachment(user_id)
+    rows: list = []
+    # Берём ID отзывов, которые должны быть на этой странице.
+    items, _ = get_reviews_page(page)
+    for r in items:
+        rows.append([
+            CallbackButton(
+                text=f"❌ Удалить отзыв #{r['id']}",
+                payload=f"admin_review_del:{r['id']}",
+                intent=Intent.NEGATIVE,
+            ),
+        ])
+    nav: list = []
+    if page > 1:
+        nav.append(CallbackButton(text="⬅️ Назад", payload=f"admin_reviews:{page-1}"))
+    if page * REVIEWS_PAGE_SIZE < total:
+        nav.append(CallbackButton(text="➡️ Далее", payload=f"admin_reviews:{page+1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([
+        CallbackButton(text="🗑 Обновить", payload=f"admin_reviews:{page}"),
+        CallbackButton(text="⬅️ Админ-панель", payload="admin_stats"),
+    ])
+    rows.append([CallbackButton(text="⬅️ В главное меню", payload="main_menu")])
+    return ButtonsPayload(buttons=rows).pack()
 
 
 def build_feedback_attachment():
@@ -3875,6 +3966,38 @@ async def on_callback(event: MessageCallback):
         if not is_admin(user_id):
             return
         await edit_or_send(event, target, feedback_stats(), build_reviews_attachment(user_id))
+    elif payload == "admin_reviews:list" or payload.startswith("admin_reviews:"):
+        # Жёсткая защита: управление отзывами доступно только владельцу.
+        if str(user_id) != str(ADMIN_ID):
+            return
+        page = 1
+        col = payload.split(":", 1)
+        if len(col) == 2 and col[1].lstrip("-").isdigit():
+            page = int(col[1]) or 1
+        items, total = get_reviews_page(page)
+        await edit_or_send(
+            event, target,
+            get_reviews_page_text(items, page, total),
+            build_reviews_admin_attachment(user_id, page, total),
+        )
+    elif payload.startswith("admin_review_del:"):
+        # Жёсткая защита: удаление отзыва — ТОЛЬКО владелец.
+        if str(user_id) != str(ADMIN_ID):
+            return
+        rid_str = payload.split(":", 1)[1] if ":" in payload else ""
+        if not rid_str.isdigit():
+            return
+        rid = int(rid_str)
+        deleted = delete_review(rid, user_id)
+        if deleted:
+            text = f"✅ Отзыв #{rid} удалён."
+        else:
+            text = f"❌ Отзыв #{rid} не найден или уже удалён."
+        items, total = get_reviews_page(1)
+        await edit_or_send(
+            event, target, text,
+            build_reviews_admin_attachment(user_id, 1, total),
+        )
     elif payload == "admin_ask_reviews":
         if not is_admin(user_id):
             return
@@ -4356,6 +4479,20 @@ async def on_message(event: MessageCreated):
     if is_admin(user_id) and _match(lower_text, ADMIN_SALES_TRIGGERS):
         await send_text(target, get_admin_sales_report(), [build_admin_panel_attachment(user_id)])
         return
+
+    # Текстовая команда удаления отзыва «удалить отзыв [ID]» — только владелец.
+    if str(user_id) == str(ADMIN_ID):
+        del_match = re.match(r"^\s*удал(?:и|ить)\s+отзыв(?:а)?\s+#?(\d+)\s*$", lower_text)
+        if del_match:
+            rid = int(del_match.group(1))
+            deleted = delete_review(rid, user_id)
+            if deleted:
+                text = f"✅ Отзыв #{rid} удалён."
+            else:
+                text = f"❌ Отзыв #{rid} не найден или уже удалён."
+            items, total = get_reviews_page(1)
+            await send_text(target, text, [build_reviews_admin_attachment(user_id, 1, total)])
+            return
 
     if _match(lower_text, TRIAL_ASK_TRIGGERS):
         await send_text(target, get_trial_status_view(user), [build_trial_attachment()])
