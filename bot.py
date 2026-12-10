@@ -96,7 +96,8 @@ PREMIUM_PRICE = 599
 MODE_PRICE = 99
 # Мини-тариф «🔥 Экспресс» — полный доступ на 3 дня (72 часа). Цена через env.
 EXPRESS_DAYS = 3
-EXPRESS_PRICE = int(os.getenv("EXPRESS_PRICE", "79")) or 79
+# TARIFF_EXPRESS_PRICE — основная переменная окружения для цены Экспресса.
+EXPRESS_PRICE = int(os.getenv("TARIFF_EXPRESS_PRICE", os.getenv("EXPRESS_PRICE", "79")) or 79)
 
 # MAX: не более 2 сообщений в секунду в один диалог.
 MESSAGE_RATE_DELAY = 0.6
@@ -405,6 +406,14 @@ def is_admin(user_id: int) -> bool:
     return ADMIN_ID != 0 and int(user_id) == ADMIN_ID
 
 
+def is_banned_user(user: dict) -> bool:
+    return int(user.get("is_banned") or 0) == 1
+
+
+def maintenance_mode() -> bool:
+    return get_bool_setting("flag_maintenance", False)
+
+
 # === ЧАСТЬ 2: БАЗА ДАННЫХ, СТАТИСТИКА И УЧЁТ ЛИМИТОВ ===
 @contextmanager
 def db():
@@ -467,6 +476,14 @@ def init_db():
             # Флаг: последний текстовый ответ появился у пользователя, и под ним
             # доступны кнопки быстрой переработки (снимается после первого нажатия).
             "has_last_reply INTEGER DEFAULT 0",
+            # Бан: заблокированных пользователей бот полностью игнорирует.
+            "is_banned INTEGER DEFAULT 0",
+            # Авто-дожим после триала: отправлено ли персональное предложение (1 раз).
+            "winback_sent INTEGER DEFAULT 0",
+            # Промокоды: какие уже активировал пользователь (json-список).
+            "used_promocodes TEXT DEFAULT '[]'",
+            # Счётчик использования функций для «Популярности» (json: section->count).
+            "usage_stats TEXT DEFAULT '{}'",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -506,6 +523,27 @@ def init_db():
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds(status)"
         )
+        # === НАСТРОЙКИ (цены, флаги функций) — меняются на лету без перезапуска ===
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS settings ("
+            "key TEXT PRIMARY KEY, value TEXT)"
+        )
+        # === ПРОМОКОДЫ ===
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS promocodes ("
+            "code TEXT PRIMARY KEY, bonus_days INTEGER, max_uses INTEGER DEFAULT 1, "
+            "used_count INTEGER DEFAULT 0, created_at TEXT)"
+        )
+        # === ЛОГ СОБЫТИЙ (авто-дожим, рассылка) ===
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS bot_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, detail TEXT, created_at TEXT)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bot_events_kind ON bot_events(kind)"
+        )
+        # Индексы новых колонок.
+        c.execute("CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)")
         # Индексы: без них выборки истории и статистика деградируют с ростом базы.
         c.execute("CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_active ON users(last_active_at)")
@@ -607,10 +645,10 @@ def trial_counter_line(user: dict) -> str:
     if cd["expired"]:
         return (
             f"⌛ Пробный период закончился {format_dt_ru(user.get('trial_until'))} — "
-            "действует бесплатный лимит. Пора выбрать тариф, чтобы вернуть все PRO-роли!"
+            "для работы бота нужна подписка. Выберите тариф на витрине ниже!"
         )
     if not cd["active"]:
-        return "⌛ Пробный период уже использован — доступен бесплатный лимит и платные тарифы"
+        return "⌛ Пробный период уже использован — выберите тариф, чтобы продолжить"
 
     left_msgs = max(TRIAL_DAILY_LIMIT - int(user.get("daily_used") or 0), 0)
     line = (
@@ -637,7 +675,7 @@ def trial_progress_line(user: dict) -> str:
     cd = trial_countdown(user)
     if not cd["active"]:
         used = "завершён" if cd["expired"] else "не активен"
-        return f"• Пробный период: {used} · доступен бесплатный лимит {FREE_AFTER_TRIAL_LIMIT} сообщ./день"
+        return f"• Пробный период: {used} · для работы бота нужна подписка"
     spent_days = max(TRIAL_DAYS - cd["total_hours"] // 24, 0)
     day_no = min(TRIAL_DAYS - spent_days, TRIAL_DAYS)
     return (
@@ -684,12 +722,12 @@ def get_trial_status_view(user: dict) -> str:
         lines += [
             "",
             f"Твой 7-дневный пробный период завершился {format_dt_ru(user.get('trial_until'))}.",
-            f"Сейчас действует бесплатный лимит — {FREE_AFTER_TRIAL_LIMIT} сообщений в день.",
+            "⏳ Для продолжения работы бота нужна подписка.",
             "",
             "Выбрать тариф и продолжить без пауз можно на витрине ниже.",
         ]
     elif not cd["active"]:
-        lines += ["", "Пробный период уже использован — доступен бесплатный лимит и платные тарифы."]
+        lines += ["", "Пробный период уже использован — выберите тариф, чтобы продолжить."]
     else:
         lines += [
             "",
@@ -792,6 +830,138 @@ def get_user_by_id(user_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+# === НАСТРОЙКИ (цены, флаги функций) — в БД, меняются на лету ===
+def get_setting(key: str, default: str = "") -> str:
+    with db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return (row["value"] if row else default) if row is not None else default
+
+
+def set_setting(key: str, value: str):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+
+def get_bool_setting(key: str, default: bool) -> bool:
+    val = get_setting(key, "1" if default else "0").strip().lower()
+    return val in ("1", "true", "yes", "on")
+
+
+def set_bool_setting(key: str, value: bool):
+    set_setting(key, "1" if value else "0")
+
+
+# Цены тарифов из БД (константы — только значения по умолчанию при первом запуске).
+def get_price_basic() -> int:
+    try:
+        return int(float(get_setting("price_basic", str(BASIC_PRICE))))
+    except (TypeError, ValueError):
+        return BASIC_PRICE
+
+
+def get_price_premium() -> int:
+    try:
+        return int(float(get_setting("price_premium", str(PREMIUM_PRICE))))
+    except (TypeError, ValueError):
+        return PREMIUM_PRICE
+
+
+def get_price_express() -> int:
+    try:
+        return int(float(get_setting("price_express", str(EXPRESS_PRICE))))
+    except (TypeError, ValueError):
+        return EXPRESS_PRICE
+
+
+def get_price_mode() -> int:
+    try:
+        return int(float(get_setting("price_mode", str(MODE_PRICE))))
+    except (TypeError, ValueError):
+        return MODE_PRICE
+
+
+def seed_default_settings():
+    """Заполняет настройки значениями по умолчанию при первом создании БД."""
+    defaults = {
+        "price_basic": str(BASIC_PRICE),
+        "price_premium": str(PREMIUM_PRICE),
+        "price_express": str(EXPRESS_PRICE),
+        "price_mode": str(MODE_PRICE),
+        "flag_maintenance": "0",
+        "flag_winback": "1",
+        "flag_notify_payment": "1",
+        "flag_notify_newuser": "0",
+    }
+    with db() as conn:
+        for k, v in defaults.items():
+            if conn.execute("SELECT 1 FROM settings WHERE key = ?", (k,)).fetchone() is None:
+                conn.execute("INSERT INTO settings (key, value) VALUES (?, ?)", (k, v))
+
+
+# === УЧЁТ ИСПОЛЬЗОВАНИЯ ФУНКЦИЙ (для «Популярности») ===
+USAGE_SECTIONS = ("text", "kandinsky", "voice", "features", "templates", "promo")
+
+
+def track_usage(user_id: int, section: str, delta: int = 1):
+    """Увеличивает счётчик использования функции. Хранится jsonом в users.usage_stats."""
+    if section not in USAGE_SECTIONS:
+        section = "text"
+    with db() as conn:
+        row = conn.execute("SELECT usage_stats FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        data = {}
+        if row and row["usage_stats"]:
+            try:
+                data = json.loads(row["usage_stats"])
+            except (ValueError, TypeError):
+                data = {}
+        data[section] = int(data.get(section, 0)) + delta
+        conn.execute("UPDATE users SET usage_stats = ? WHERE user_id = ?",
+                     (json.dumps(data), user_id))
+
+
+def get_usage_report() -> str:
+    """Рейтинг использования функций за 7 дней и за всё время."""
+    week_ago = (datetime.now() - timedelta(days=7)).isoformat()
+    totals = {s: 0 for s in USAGE_SECTIONS}
+    week = {s: 0 for s in USAGE_SECTIONS}
+    with db() as conn:
+        rows = conn.execute("SELECT usage_stats, last_active_at FROM users").fetchall()
+        active_users = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE last_active_at >= ?", (week_ago,)
+        ).fetchone()[0]
+        for r in rows:
+            try:
+                data = json.loads(r["usage_stats"] or "{}")
+            except (ValueError, TypeError):
+                data = {}
+            for s in USAGE_SECTIONS:
+                totals[s] += int(data.get(s, 0))
+            if (r["last_active_at"] or "") >= week_ago:
+                for s in USAGE_SECTIONS:
+                    week[s] += int(data.get(s, 0))
+    names = {
+        "text": "💬 Текст",
+        "kandinsky": "🎨 Kandinsky",
+        "voice": "🎤 Голос",
+        "features": "✨ Фишки и роли",
+        "templates": "🧩 Шаблоны",
+        "promo": "🎟 Промокоды",
+    }
+    lines = [
+        "📊 **Популярность функций**",
+        f"Активных за 7 дней: **{active_users}**",
+        "",
+        "Всего за 7 дней | за всё время:",
+    ]
+    for s in USAGE_SECTIONS:
+        lines.append(f"• {names[s]}: **{week[s]}** | **{totals[s]}**")
+    return "\n".join(lines)
+
+
 def delivery_target(user: dict) -> dict:
     """В диалоге MAX recipient.chat_id отрицательный и НЕ равен user_id.
 
@@ -884,7 +1054,13 @@ def get_admin_stats_report() -> str:
             "FROM users ORDER BY created_at DESC LIMIT 10"
         ).fetchall()]
 
-    item_names = {"basic": "⭐ Basic", "premium": "💎 Premium", "express": "🔥 Экспресс"}
+        # Новые метрики: баны, промокоды, авто-дожим.
+        banned_count = c.execute("SELECT COUNT(*) FROM users WHERE is_banned = 1").fetchone()[0]
+        promo_total = c.execute("SELECT COUNT(*) FROM promocodes").fetchone()[0]
+        promo_used = c.execute("SELECT COALESCE(SUM(used_count), 0) FROM promocodes").fetchone()[0]
+        winback_count = c.execute("SELECT COUNT(*) FROM users WHERE winback_sent = 1").fetchone()[0]
+
+    item_names = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс"}
     lines = [
         f"🔐 **Админ-панель {BOT_NAME}** — только для {DEVELOPER_NAME}",
         f"🗓 {now.strftime('%d.%m.%Y %H:%M')}",
@@ -917,9 +1093,15 @@ def get_admin_stats_report() -> str:
     if total_msgs:
         lines.append(f"• Сообщений в переписках: **{total_msgs}**")
     lines += [
-        f"• 🎁 Пробный: **{on_trial}** · 🆓 Бесплатный: **{plans_map.get('free', 0)}**",
-        f"• ⭐ Basic: **{plans_map.get('basic', 0)}** · 💎 Premium: **{plans_map.get('premium', 0)}**",
+        f"• 🎁 Пробный: **{on_trial}** · 🆓 Свободен: **{plans_map.get('free', 0)}**",
+        f"• ⚡ Базовый: **{plans_map.get('basic', 0)}** · 👑 Максимум: **{plans_map.get('premium', 0)}**",
+        f"• 🔥 Экспресс: **{plans_map.get('express', 0)}**",
+        f"• 🚫 Заблокировано: **{banned_count}**",
         f"• Оценок ответов: **{fb_total}** (👍 {fb_good} / 👎 {fb_bad})",
+        "",
+        "🎟 **Промокоды и авто-дожим**",
+        f"• Промокодов создано: **{promo_total}**, активаций: **{promo_used}**",
+        f"• Авто-дожим отправлен: **{winback_count}** польз.",
         "",
         "🧾 **Последние оплаты**",
     ]
@@ -958,14 +1140,38 @@ def _table_exists(name: str) -> bool:
 
 def build_admin_panel_attachment(user_id: int = 0):
     """Панель владельца: быстрые действия, доступные только ADMIN_ID."""
+    if str(user_id) != str(ADMIN_ID):
+        return ButtonsPayload(buttons=[
+            [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
+        ]).pack()
     rows = [
         [
             CallbackButton(text="📊 Статистика", payload="admin_stats", intent=Intent.POSITIVE),
-            CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
+            CallbackButton(text="💰 Продажи", payload="admin_sales"),
         ],
         [
-            CallbackButton(text="💰 Продажи", payload="admin_sales"),
+            CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
             CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
+        ],
+        [
+            CallbackButton(text="🚫 Бан", payload="admin_ban_menu"),
+            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
+        ],
+        [
+            CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
+            CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
+        ],
+        [
+            CallbackButton(text="💾 Бэкап БД", payload="admin_backup"),
+            CallbackButton(text="🔧 Техработы", payload="admin_maint"),
+        ],
+        [
+            CallbackButton(text="📊 Популярность", payload="admin_usage"),
+            CallbackButton(text="💰 Цены", payload="admin_prices"),
+        ],
+        [
+            CallbackButton(text="🔔 Уведомления", payload="admin_notif"),
+            CallbackButton(text="🧲 Авто-дожим", payload="admin_winback_toggle"),
         ],
         [
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
@@ -976,7 +1182,113 @@ def build_admin_panel_attachment(user_id: int = 0):
     return ButtonsPayload(buttons=rows).pack()
 
 
-def get_admin_visits_report(limit: int = 25) -> str:
+def get_prices_manage_text() -> str:
+    lines = [
+        "💰 **Управление ценами**",
+        "Текущие цены (₽):",
+        f"• ⚡ Базовый: **{get_price_basic()}**",
+        f"• 👑 Максимум: **{get_price_premium()}**",
+        f"• 🔥 Экспресс (3 дн.): **{get_price_express()}**",
+        f"• 🧩 PRO-роль: **{get_price_mode()}**",
+        "",
+        "Нажми кнопку тарифа, затем введи новую цену числом.",
+    ]
+    return "\n".join(lines)
+
+
+def build_prices_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="⚡ Базовый", payload="admin_price_ask:basic")],
+        [CallbackButton(text="👑 Максимум", payload="admin_price_ask:premium")],
+        [CallbackButton(text="🔥 Экспресс", payload="admin_price_ask:express")],
+        [CallbackButton(text="🧩 PRO-роль", payload="admin_price_ask:mode")],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_notif_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="🔔 Покупки (вкл/выкл)", payload="admin_notif_toggle_payment")],
+        [CallbackButton(text="👤 Новые пользователи (вкл/выкл)", payload="admin_notif_toggle_newuser")],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_broadcast_segment_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="🗣 Всем пользователям", payload="admin_broadcast_all")],
+        [CallbackButton(text="⏳ Закончился триал / нет подписки", payload="admin_broadcast_expired")],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_ban_confirm_attachment(target_id: int):
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="🚫 Да, заблокировать", payload=f"admin_ban_dynamic:{target_id}", intent=Intent.NEGATIVE),
+            CallbackButton(text="✅ Разблокировать", payload=f"admin_unban_dynamic:{target_id}"),
+        ],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_grant_days_attachment(target_id: int):
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="➕ 3 дня", payload=f"admin_grant_days:{target_id}:3")],
+        [CallbackButton(text="➕ 7 дней", payload=f"admin_grant_days:{target_id}:7")],
+        [CallbackButton(text="➕ 30 дней", payload=f"admin_grant_days:{target_id}:30")],
+        [CallbackButton(text="♾ Безлимит", payload=f"admin_grant_days:{target_id}:0")],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_broadcast_confirm_attachment():
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="✅ Отправить", payload="admin_proceed_broadcast", intent=Intent.POSITIVE),
+            CallbackButton(text="🚫 Отменить", payload="admin_broadcast_cancel"),
+        ],
+        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def broadcast_targets(segment: str = "all") -> list[dict]:
+    """Список получателей для рассылки."""
+    with db() as conn:
+        if segment == "expired":
+            rows = [dict(r) for r in conn.execute(
+                "SELECT user_id, chat_id, plan, trial_until, plan_until FROM users "
+                "WHERE user_id <> ? AND plan NOT IN ('premium', 'express', 'basic', 'trial')",
+                (ADMIN_ID,),
+            ).fetchall()]
+        else:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT user_id, chat_id FROM users WHERE user_id <> ?", (ADMIN_ID,)
+            ).fetchall()]
+    out = []
+    for r in rows:
+        if r.get("chat_id"):
+            out.append({"chat_id": r["chat_id"]})
+        else:
+            out.append({"user_id": r["user_id"]})
+    return out
+
+
+async def broadcast_segment_message(segment: str, message: str) -> tuple[int, int, int]:
+    """Рассылка по сегменту. Учитывает лимит MAX (2 сообщения/сек на диалог)."""
+    targets = broadcast_targets(segment)
+    sent = 0
+    failed = 0
+    for t in targets:
+        try:
+            await bot.send_message(text=message[:3800], notify=False, **t)
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Рассылка не доставлена: %s", exc)
+            failed += 1
+        await asyncio.sleep(MESSAGE_RATE_DELAY)
+    skipped = max(0, len(targets) - sent - failed)
+    return sent, skipped, failed
     """Кто заходил: свежие посетители с датой входа и последней активностью."""
     now = datetime.now()
     today_prefix = now.strftime("%Y-%m-%d")
@@ -1064,6 +1376,8 @@ def get_admin_sales_report(limit: int = 15) -> str:
 def check_user_access(user: dict) -> tuple[bool, str]:
     if is_admin(user["user_id"]):
         return True, ""
+    if int(user.get("is_banned") or 0) == 1:
+        return False, "banned"
 
     plan = user["plan"]
     mode_key = user["active_mode"]
@@ -1079,13 +1393,12 @@ def check_user_access(user: dict) -> tuple[bool, str]:
         )
         return False, (
             f"🔒 Роль «{char_info['name']}» относится к PRO-категории{expired_note}.\n"
-            f"Вы можете открыть её навсегда за {MODE_PRICE} ₽ или оформить тариф **Premium** на витрине ниже!"
+            f"Вы можете открыть её навсегда за {get_price_mode()} ₽ или оформить тариф **Premium** на витрине ниже!"
         )
 
     if plan == "premium":
         return True, ""
     if plan == "express":
-        # Экспресс: полный безлимит, как у Premium, на время действия (3 дня).
         return True, ""
 
     extra = extra_quota(user)
@@ -1093,7 +1406,7 @@ def check_user_access(user: dict) -> tuple[bool, str]:
     if plan == "basic":
         if user["monthly_used"] < BASIC_MONTHLY_LIMIT or extra > 0:
             return True, ""
-        return False, f"⏳ Месячный лимит тарифа Basic ({BASIC_MONTHLY_LIMIT} сообщ.) исчерпан. Выберите тариф на витрине ниже:"
+        return False, f"⏳ Месячный лимит тарифа Базовый ({BASIC_MONTHLY_LIMIT} сообщ.) исчерпан. Выберите тариф на витрине ниже:"
     if plan == "trial":
         if user["daily_used"] < TRIAL_DAILY_LIMIT or extra > 0:
             return True, ""
@@ -1102,11 +1415,11 @@ def check_user_access(user: dict) -> tuple[bool, str]:
             f"Ваш пробный период {get_trial_status_text(user)}. Выберите тариф на витрине ниже:"
         )
 
-    if user["daily_used"] < FREE_AFTER_TRIAL_LIMIT or extra > 0:
-        return True, ""
+    # После окончания триала бесплатного режима больше НЕТ: нужен платный тариф.
     return False, (
-        f"⏳ Бесплатный лимит ({FREE_AFTER_TRIAL_LIMIT} сообщ./день) на сегодня закончился.\n"
-        "Выберите удобный тариф на витрине, чтобы продолжить общение без пауз:"
+        "⏳ Ваш бесплатный 7-дневный пробный период закончился! Чтобы продолжить "
+        "пользоваться искусственным интеллектом, создавать картинки и голосовые сообщения — "
+        "выберите подходящий тариф 👇"
     )
 
 
@@ -2090,19 +2403,19 @@ def build_tariffs_attachment(user_id: int = 0):
     # По две кнопки в ряду — витрина читается как таблица, а не как лента.
     buttons = [
         [
-            CallbackButton(text=f"🔥 Экспресс (3 дн.) — {EXPRESS_PRICE} ₽", payload="buy_express", intent=Intent.NEGATIVE),
+            CallbackButton(text=f"🔥 Экспресс (3 дн.) — {get_price_express()} ₽", payload="buy_express", intent=Intent.NEGATIVE),
             CallbackButton(
-                text=f"👑 Максимум — {PREMIUM_PRICE} ₽/мес",
+                text=f"👑 Максимум — {get_price_premium()} ₽/мес",
                 payload="buy_premium",
                 intent=Intent.POSITIVE,
             ),
         ],
         [
-            CallbackButton(text=f"⚡ Базовый — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
-            CallbackButton(text=f"💼 Бизнес навсегда — {MODE_PRICE} ₽", payload="select_mode:business"),
+            CallbackButton(text=f"⚡ Базовый — {get_price_basic()} ₽/мес", payload="buy_basic"),
+            CallbackButton(text=f"💼 Бизнес навсегда — {get_price_mode()} ₽", payload="select_mode:business"),
         ],
         [
-            CallbackButton(text=f"📱 Соцсети навсегда — {MODE_PRICE} ₽", payload="select_mode:smm_creator"),
+            CallbackButton(text=f"📱 Соцсети навсегда — {get_price_mode()} ₽", payload="select_mode:smm_creator"),
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
         ],
         [
@@ -2130,7 +2443,7 @@ def build_modes_attachment(user: dict):
             elif has_access:
                 prefix = "🔓 "
             else:
-                prefix = f"🔒{MODE_PRICE}₽ "
+                prefix = f"🔒{get_price_mode()}₽ "
         else:
             prefix = "✅ " if user["active_mode"] == key else ""
         buttons.append([CallbackButton(text=f"{prefix}{label}", payload=f"select_mode:{key}")])
@@ -2164,13 +2477,13 @@ def get_tariffs_showcase(user: dict) -> str:
     basic_mode_count = sum(1 for v in CHARACTERS.values() if not v["is_pro"])
     pro_mode_count = PRO_MODE_COUNT
     free_monthly = FREE_AFTER_TRIAL_LIMIT * days
-    basic_per_day = _rub(BASIC_PRICE / days)
-    premium_per_day = _rub(PREMIUM_PRICE / days)
+    basic_per_day = _rub(get_price_basic() / days)
+    premium_per_day = _rub(get_price_premium() / days)
     growth = BASIC_MONTHLY_LIMIT // free_monthly if free_monthly else 0
 
     plan_names = {
         "trial": f"🎁 Пробный · осталось: {trial_countdown(user)['text'] if user.get('plan')=='trial' and user.get('trial_until') else 'активен'}",
-        "free": f"🆓 Бесплатный режим · {FREE_AFTER_TRIAL_LIMIT} сообщ./день",
+        "free": f"🆓 Без подписки · нужен тариф",
         "basic": f"⚡ Базовый · до {format_dt_ru(user.get('plan_until'))}",
         "express": f"🔥 Экспресс · до {format_dt_ru(user.get('plan_until'))}",
         "premium": f"👑 Максимум · до {format_dt_ru(user.get('plan_until'))}",
@@ -2196,26 +2509,26 @@ def get_tariffs_showcase(user: dict) -> str:
         "• картинки и голосовые отвечают сразу",
         "• включается сам при первом входе",
         "",
-        "⚡ **БАЗОВЫЙ — {price} ₽ за {days} дней**".format(price=BASIC_PRICE, days=days),
+        "⚡ **БАЗОВЫЙ — {price} ₽ за {days} дней**".format(price=get_price_basic(), days=days),
         "• для тех, кто пишет каждый день по чуть-чуть",
         f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц (≈ в {growth} раз больше бесплатного)",
         f"• это {basic_per_day} ₽ в день",
         f"• {basic_mode_count} базовых собеседников + картинки + голосовые",
         "",
-        "👑 **МАКСИМУМ — {price} ₽ за {days} дней**".format(price=PREMIUM_PRICE, days=days),
+        "👑 **МАКСИМУМ — {price} ₽ за {days} дней**".format(price=get_price_premium(), days=days),
         "• полный безлимит на сообщения — хоть ночью, хоть каждый день",
         f"• все {pro_mode_count} PRO-ролей: Бизнес, Соцсети, Авито, TikTok, ",
         "  Маркетолог, Репетитор, Резюме, Код",
         "• картинки и голосовые без дневных пауз",
         f"• это {premium_per_day} ₽ в день — выгоднее всего",
         "",
-        "🔥 **ЭКСПРЕСС — {price} ₽ на 3 дня**".format(price=EXPRESS_PRICE),
+        "🔥 **ЭКСПРЕСС — {price} ₽ на 3 дня**".format(price=get_price_express()),
         "• мини-тариф «на выходные» или под срочную задачу",
         "• полный доступ: текст без лимита, память диалога, картинки Kandinsky",
         "• никаких ограничений и пауз — всё как в Максимуме",
-        f"• это {_rub(EXPRESS_PRICE / EXPRESS_DAYS)} ₽ в день",
+        f"• это {_rub(get_price_express() / EXPRESS_DAYS)} ₽ в день",
         "",
-        "🧩 **Любая PRO-роль отдельно — {mode} ₽ навсегда**".format(mode=MODE_PRICE),
+        "🧩 **Любая PRO-роль отдельно — {mode} ₽ навсегда**".format(mode=get_price_mode()),
         "• платишь один раз — доступ остаётся навсегда",
         "• если нужен один конкретный специалист",
         "",
@@ -2316,7 +2629,112 @@ def feedback_stats() -> str:
     return "\n".join(lines)
 
 
-# === АДМИН-УПРАВЛЕНИЕ ОТЗЫВАМИ (только ADMIN_ID) ===
+# === АДМИН: БАН / РАЗБАН / ВЫДАЧА ПОДПИСКИ ===
+def set_user_ban(user_id: int, banned: bool) -> bool:
+    if str(user_id) == str(ADMIN_ID):
+        return False  # нельзя забанить самого админа
+    with db() as conn:
+        cur = conn.execute(
+            "UPDATE users SET is_banned = ? WHERE user_id = ?", (1 if banned else 0, user_id)
+        )
+        return cur.rowcount == 1
+
+
+def grant_subscription(user_id: int, days: int) -> str:
+    """Выдаёт/продлевает подписку (полный безлимит, как Максимум) на N дней.
+
+    При пути days == 0 выдаётся безлимит до 2099 года (символ ♾).
+    """
+    with db() as conn:
+        row = conn.execute("SELECT plan_until FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        base = datetime.now()
+        if row and row["plan_until"]:
+            try:
+                base = max(base, datetime.fromisoformat(row["plan_until"]))
+            except (TypeError, ValueError):
+                base = datetime.now()
+        if days <= 0:
+            until = datetime(2099, 12, 31, 23, 59).isoformat()
+        else:
+            until = (base + timedelta(days=days)).isoformat()
+        conn.execute(
+            "UPDATE users SET plan = 'premium', plan_until = ? WHERE user_id = ?",
+            (until, user_id),
+        )
+    return until
+
+
+def record_event(kind: str, detail: str = ""):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO bot_events (kind, detail, created_at) VALUES (?, ?, ?)",
+            (kind, detail, datetime.now().isoformat()),
+        )
+
+
+# === ПРОМОКОДЫ ===
+def create_promocode(code: str, bonus_days: int, max_uses: int = 1) -> str:
+    code = (code or "").strip().upper()
+    if not code:
+        return "empty"
+    bonus_days = max(int(bonus_days or 0), 0)
+    with db() as conn:
+        exists = conn.execute("SELECT 1 FROM promocodes WHERE code = ?", (code,)).fetchone()
+        if exists:
+            return "exists"
+        conn.execute(
+            "INSERT INTO promocodes (code, bonus_days, max_uses, used_count, created_at) "
+            "VALUES (?, ?, ?, 0, ?)", (code, bonus_days, max_uses, datetime.now().isoformat()),
+        )
+    return "ok"
+
+
+def apply_promocode(user: dict, code: str) -> str:
+    """Активирует промокод для пользователя. Возвращает текст-результат."""
+    code = (code or "").strip().upper()
+    if not code:
+        return "❌ Промокод не распознан."
+    used = json.loads(user.get("used_promocodes") or "[]")
+    if code in used:
+        return "❌ Ты уже активировал(а) этот промокод."
+    with db() as conn:
+        row = conn.execute("SELECT * FROM promocodes WHERE code = ?", (code,)).fetchone()
+        if not row:
+            return "❌ Такого промокода не существует."
+        if int(row["used_count"]) >= int(row["max_uses"]):
+            return "❌ Лимит активаций этого промокода исчерпан."
+        bonus_days = int(row["bonus_days"])
+        conn.execute(
+            "UPDATE promocodes SET used_count = used_count + 1 WHERE code = ?", (code,)
+        )
+        used.append(code)
+        conn.execute(
+            "UPDATE users SET used_promocodes = ? WHERE user_id = ?",
+            (json.dumps(used), user["user_id"]),
+        )
+    # Продлеваем подписку (как Максимум) или выдаём новую — отдельным соединением,
+    # чтобы не держать блокировку открытой.
+    grant_subscription(user["user_id"], bonus_days)
+    track_usage(user["user_id"], "promo")
+    if bonus_days > 0:
+        return f"🎟 Промокод **{code}** активирован! Начислено **+{bonus_days} дн.** к подписке. 🎁"
+    return f"🎟 Промокод **{code}** активирован! 🎁"
+
+
+def get_promocode_list() -> str:
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT code, bonus_days, max_uses, used_count, created_at "
+            "FROM promocodes ORDER BY created_at DESC LIMIT 20"
+        ).fetchall()]
+    if not rows:
+        return "🎟 Промокодов пока нет."
+    lines = ["🎟 **Созданные промокоды:**"]
+    for r in rows:
+        lines.append(
+            f"• `{r['code']}` · +{r['bonus_days']} дн. · активаций {r['used_count']}/{r['max_uses']}"
+        )
+    return "\n".join(lines)
 REVIEWS_PAGE_SIZE = 5
 
 
@@ -2707,7 +3125,7 @@ def get_profile_text(user: dict) -> str:
             status_line = f"🎁 **Пробный тариф** ({get_trial_status_text(user)}, открыты все PRO-роли)"
         elif plan == "free":
             exp = format_dt_ru(user.get("trial_until"))
-            status_line = f"🆓 **Бесплатный** (пробный период закончился {exp})" if exp else "🆓 **Бесплатный**"
+            status_line = f"🆓 **Без подписки** (пробный период {exp})" if exp else "🆓 **Без подписки**"
         elif plan == "basic":
             exp = format_dt_ru(user.get("plan_until"))
             status_line = f"⚡ **Базовый** (активен до **{exp}**)"
@@ -2943,8 +3361,8 @@ def build_profile_attachment():
             CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
         ],
         [
+            CallbackButton(text="🎟 Ввести промокод", payload="promo:enter"),
             CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
-            CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
         ],
         [
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
@@ -3451,6 +3869,8 @@ _shutdown_event = asyncio.Event()
 async def notify_admin_new_user(user: dict):
     if ADMIN_ID == 0 or not user.get("_is_new_user") or is_admin(user["user_id"]):
         return
+    if not get_bool_setting("flag_notify_newuser", False):
+        return
     try:
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
@@ -3502,7 +3922,7 @@ async def send_trial_warning_msg(target: dict, trial_until_iso: str, user: dict 
         (
             f"⏰ Напоминаю с заботой: твой бесплатный пробный период в **{BOT_NAME}** заканчивается через 24 часа ({end_str}).{cd_text}{bar_line}\n"
             "Успей протестировать все функции или продлить подписку! "
-            "После этого останутся 5 бесплатных сообщений в день, а PRO-роли (Бизнес, Соцсети и др.) закроются. "
+            "После окончания триала доступ откроется только после оплаты тарифа (Пробный и PRO-роли закроются). "
             "Выбрать тариф заранее можно на витрине ниже! 🌸"
         ),
         [build_tariffs_attachment()],
@@ -3514,10 +3934,11 @@ async def send_trial_expired_msg(target: dict, user: dict | None = None):
     await send_text(
         target,
         (
-            f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n"
-            f"Теперь действует базовый бесплатный режим ({FREE_AFTER_TRIAL_LIMIT} сообщений в день с базовыми ролями).\n\n"
-            "Если тебе понравилось общаться, работать с документами или вести соцсети вместе со мной — "
-            "оформи полную подписку на витрине ниже: счёт придёт сразу, оплата через ЮKassa! 💎"
+            f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n\n"
+            "⏳ **Ваш бесплатный 7-дневный пробный период закончился!** Чтобы продолжить пользоваться "
+            "искусственным интеллектом, создавать картинки и голосовые сообщения — "
+            "выберите подходящий тариф 👇\n\n"
+            "Теперь для работы бота нужна подписка: подойдёт и быстрый мини-тариф «🔥 Экспресс» на 3 дня."
         ),
         [build_tariffs_attachment()],
         notify=False,
@@ -3533,6 +3954,38 @@ async def notify_trial_milestones(target: dict, user: dict):
     elif user.get("_warn_last_day_trial"):
         user["_warn_last_day_trial"] = False
         await send_trial_warning_msg(target, user.get("trial_until", ""), user)
+
+
+async def _send_winback(user: dict):
+    """Персональное предложение вернуться через 24 ч после триала со скидкой 30% на Экспресс."""
+    user_id = user["user_id"]
+    if is_admin(user_id) or int(user.get("winback_sent") or 0) == 1:
+        return
+    # Скидка 30% от цены Экспресса (округляем до целого рубля).
+    base_price = get_price_express()
+    discount_price = max(int(round(base_price * 0.7)), 1)
+    with db() as conn:
+        conn.execute("UPDATE users SET winback_sent = 1 WHERE user_id = ?", (user_id,))
+    target = delivery_target(user)
+    link_text = f"🔥 Экспресс со скидкой — {discount_price} ₽ (было {base_price} ₽)"
+    try:
+        att = ButtonsPayload(buttons=[
+            [CallbackButton(text=f"🔥 {link_text}", payload="buy_express")],
+            [CallbackButton(text="💎 Все тарифы", payload="open_tariffs")],
+        ]).pack()
+        await send_text(
+            target,
+            f"👋 Привет! Мы по тебе скучаем.\n\n"
+            f"Твой 7-дневный пробный период закончился, но мы приготовили **персональное предложение**: "
+            f"вернись на 3 дня по мини-тарифу «🔥 Экспресс» со **скидкой 30%** — всего **{discount_price} ₽** "
+            f"вместо {base_price} ₽.\n\n"
+            f"Предложение действует 24 часа! ⏳",
+            [att],
+            notify=False,
+        )
+        record_event("winback", f"user={user_id} price={discount_price}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось отправить авто-дожим %s: %s", user_id, exc)
 
 
 async def background_trial_watcher():
@@ -3572,6 +4025,25 @@ async def background_trial_watcher():
                         await send_trial_warning_msg(target, u["trial_until"], u)
                     except Exception as send_err:  # noqa: BLE001
                         logger.error("Ошибка предупреждения о триале %s: %s", user_id, send_err)
+
+            # Авто-дожим: триал закончился ~24 часа назад, не забанен, не купил, не слали ещё.
+            if get_bool_setting("flag_winback", True):
+                try:
+                    with db() as wc:
+                        winback_users = [dict(r) for r in wc.execute(
+                            "SELECT * FROM users WHERE plan = 'free' AND winback_sent = 0 "
+                            "AND COALESCE(is_banned,0) = 0 AND trial_until IS NOT NULL"
+                        ).fetchall()]
+                    for wu in winback_users:
+                        if _shutdown_event.is_set():
+                            break
+                        tu = datetime.fromisoformat(wu["trial_until"])
+                        elapsed = now - tu
+                        # Ровно 24 часа ± 12 часов окна (чтобы watcher успевал поймать).
+                        if timedelta(hours=12) <= elapsed <= timedelta(hours=36):
+                            await _send_winback(wu)
+                except Exception as wexc:  # noqa: BLE001
+                    logger.error("Ошибка авто-дожима: %s", wexc)
 
         except Exception as e:  # noqa: BLE001
             logger.error("Ошибка в фоновой проверке пробного периода: %s", e)
@@ -3675,10 +4147,264 @@ async def on_callback(event: MessageCallback):
     target = {"chat_id": chat_id} if chat_id else {"user_id": user_id}
     await notify_trial_milestones(target, user)
 
+    # Бан и техработ: заблокированные игнорируются, админ всегда работает.
+    if is_banned_user(user) and not is_admin(user_id):
+        return
+    if maintenance_mode() and not is_admin(user_id):
+        await edit_or_send(event, target, "🛠 Идёт плановое обновление бота, скоро вернёмся!", None)
+        return
+
     if payload == "admin_stats":
         if not is_admin(user_id):
             return
         await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
+    elif payload == "admin_ban_menu":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_ban_id"})
+        await edit_or_send(
+            event, target,
+            "🚫 **Бан / Разбан**\nВведи числовой ID пользователя: я заблокирую его. "
+            "Для разблокировки — просто введи ID снова (бот спросит).",
+            build_admin_panel_attachment(user_id),
+        )
+    elif payload.startswith("admin_ban_set:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        target_id = payload.split(":", 1)[1] or ""
+        if target_id.isdigit():
+            tg = int(target_id)
+            ok = set_user_ban(tg, True)
+            if ok:
+                await edit_or_send(event, target, f"🚫 Пользователь `{tg}` заблокирован.", build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, "❌ Не удалось (админ заблокировать нельзя или пользователь не найден).", build_admin_panel_attachment(user_id))
+        else:
+            await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
+    elif payload.startswith("admin_unban_set:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        target_id = payload.split(":", 1)[1] or ""
+        if target_id.isdigit():
+            tg = int(target_id)
+            ok = set_user_ban(tg, False)
+            await edit_or_send(event, target, f"✅ Пользователь `{tg}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
+        else:
+            await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_grant_menu":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_grant_id"})
+        await edit_or_send(
+            event, target,
+            "🎁 **Выдать подписку**\nВведи ID пользователя, которому хочешь выдать подписку.",
+            build_admin_panel_attachment(user_id),
+        )
+    elif payload.startswith("admin_grant_days:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        parts = payload.split(":")
+        if len(parts) >= 3 and parts[1].isdigit() and parts[2].lstrip("-").isdigit():
+            tg = int(parts[1])
+            days = int(parts[2])
+            until = grant_subscription(tg, days)
+            label = "♾ навсегда" if days <= 0 else f"+{days} дн."
+            try:
+                await bot.send_message(
+                    user_id=tg,
+                    text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! 💎",
+                )
+            except Exception as send_err:  # noqa: BLE001
+                logger.warning("Не удалось уведомить %s о подарке: %s", tg, send_err)
+            record_event("grant", f"admin={user_id} target={tg} days={days}")
+            await edit_or_send(event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).", build_admin_panel_attachment(user_id))
+    elif payload.startswith("admin_ban_dynamic:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        tid = payload.split(":", 1)[1] if ":" in payload else ""
+        if tid.isdigit():
+            ok = set_user_ban(int(tid), True)
+            if ok:
+                await edit_or_send(event, target, f"🚫 Пользователь `{tid}` заблокирован.", build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, "❌ Не удалось (админ или не найден).", build_admin_panel_attachment(user_id))
+    elif payload.startswith("admin_unban_dynamic:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        tid = payload.split(":", 1)[1] if ":" in payload else ""
+        if tid.isdigit():
+            ok = set_user_ban(int(tid), False)
+            await edit_or_send(event, target, f"✅ Пользователь `{tid}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
+    elif payload.startswith("admin_grant_days:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        parts = payload.split(":")
+        target_id = parts[1] if len(parts) > 1 else ""
+        days_str = parts[2] if len(parts) > 2 else "0"
+        if not target_id.isdigit() or not days_str.lstrip("-").isdigit():
+            await edit_or_send(event, target, "❌ Некорректные данные.", build_admin_panel_attachment(user_id))
+            return
+        tg = int(target_id)
+        days = int(days_str)
+        until = grant_subscription(tg, days)
+        label = "♾ навсегда" if days <= 0 else f"+{days} дн."
+        try:
+            await bot.send_message(
+                user_id=tg,
+                text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! Приятного пользования! 💎",
+            )
+        except Exception as send_err:  # noqa: BLE001
+            logger.warning("Не удалось уведомить %s о подарке: %s", tg, send_err)
+        record_event("grant", f"admin={user_id} target={tg} days={days}")
+        await edit_or_send(
+            event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).",
+            build_admin_panel_attachment(user_id),
+        )
+    elif payload == "admin_winback_toggle":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        new_val = not get_bool_setting("flag_winback", True)
+        set_bool_setting("flag_winback", new_val)
+        await edit_or_send(event, target, f"🧲 Авто-дожим: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_backup":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        try:
+            import shutil
+            import tempfile as _tf
+            tmp = os.path.join(_tf.gettempdir(), "ai_companion_backup.db")
+            shutil.copyfile(DB_PATH, tmp)
+            with open(tmp, "rb") as f:
+                data = f.read()
+            await bot.send_message(
+                user_id=ADMIN_ID,
+                text="💾 **Бэкап базы данных**",
+                attachments=[InputMediaBuffer(data, filename="ai_companion_bot.db", type="file")],
+            )
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            await edit_or_send(event, target, "💾 Бэкап отправлен тебе в чат.", build_admin_panel_attachment(user_id))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Не удалось сделать бэкап БД: %s", exc)
+            await edit_or_send(event, target, "❌ Не удалось сделать бэкап БД.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_usage":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        await edit_or_send(event, target, get_usage_report(), build_admin_panel_attachment(user_id))
+    elif payload == "admin_promo":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_promo_code"})
+        await edit_or_send(
+            event, target,
+            "🎟 **Создать промокод**\nВведи слово промокода (латиница/цифры), затем формат "
+            "`СЛОВО, дней, лимит_активаций` (например: `BONUS, 3, 10`).\n\n"
+            + get_promocode_list(),
+            build_admin_panel_attachment(user_id),
+        )
+    elif payload == "admin_prices":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        await edit_or_send(event, target, get_prices_manage_text(), build_prices_attachment())
+    elif payload.startswith("admin_price_set:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        parts = payload.split(":")
+        key = parts[1] if len(parts) > 1 else ""
+        val = parts[2] if len(parts) > 2 else ""
+        mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
+        skey = mapping.get(key)
+        if skey and val.lstrip("-").isdigit():
+            set_setting(skey, str(int(val)))
+            await edit_or_send(event, target, f"💰 Цена обновлена. {get_prices_manage_text()}", build_prices_attachment())
+        else:
+            await edit_or_send(event, target, "❌ Некорректная цена.", build_prices_attachment())
+    elif payload.startswith("admin_price_ask:"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        key = payload.split(":", 1)[1]
+        label = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс", "mode": "🧩 PRO-роль"}.get(key, key)
+        set_ui_state(user_id, {"wait": "admin_price_val", "price_key": key, "price_label": label})
+        await edit_or_send(
+            event, target,
+            f"💰 Введи новую цену для тарифа «{label}» числом (в рублях).",
+            build_prices_attachment(),
+        )
+    elif payload == "admin_notif":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        p = get_bool_setting("flag_notify_payment", True)
+        n = get_bool_setting("flag_notify_newuser", False)
+        await edit_or_send(
+            event, target,
+            "🔔 **Уведомления владельцу**\n"
+            f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
+            f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
+            build_notif_attachment(),
+        )
+    elif payload in ("admin_notif_toggle_payment", "admin_notif_toggle_newuser"):
+        if str(user_id) != str(ADMIN_ID):
+            return
+        if payload == "admin_notif_toggle_payment":
+            set_bool_setting("flag_notify_payment", not get_bool_setting("flag_notify_payment", True))
+        else:
+            set_bool_setting("flag_notify_newuser", not get_bool_setting("flag_notify_newuser", False))
+        p = get_bool_setting("flag_notify_payment", True)
+        n = get_bool_setting("flag_notify_newuser", False)
+        await edit_or_send(
+            event, target,
+            "🔔 **Уведомления владельцу**\n"
+            f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
+            f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
+            build_notif_attachment(),
+        )
+    elif payload == "admin_maint":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        cur = get_bool_setting("flag_maintenance", False)
+        new_val = not cur
+        set_bool_setting("flag_maintenance", new_val)
+        await edit_or_send(event, target, f"🔧 Режим техработ: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_broadcast":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_broadcast_segment"})
+        await edit_or_send(
+            event, target,
+            "📢 **Умная рассылка**\nВыбери сегмент получателей:",
+            build_broadcast_segment_attachment(),
+        )
+    elif payload == "admin_broadcast_all":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "all"})
+        await edit_or_send(event, target, "📨 Введи текст рассылки (или пришли фото с подписью).", build_admin_panel_attachment(user_id))
+    elif payload == "admin_broadcast_expired":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "expired"})
+        await edit_or_send(event, target, "📨 Введи текст рассылки для тех, у кого закончился триал / нет подписки.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_proceed_broadcast":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        st = get_ui_state(user_id)
+        message = st.get("message", "")
+        segment = st.get("segment", "all")
+        set_ui_state(user_id, None)
+        sent, skipped, failed = await broadcast_segment_message(segment, message)
+        record_event("broadcast", f"segment={segment} sent={sent} skipped={skipped} failed={failed}")
+        await edit_or_send(
+            event, target,
+            f"📢 Рассылка завершена.\n• Отправлено: **{sent}**\n• Пропущено: **{skipped}**\n• Ошибки: **{failed}**",
+            build_admin_panel_attachment(user_id),
+        )
+    elif payload == "admin_broadcast_cancel":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        set_ui_state(user_id, None)
+        await edit_or_send(event, target, "📢 Рассылка отменена.", build_admin_panel_attachment(user_id))
     elif payload in ("refund:menu", "refund:start"):
         payment = get_last_successful_payment(user_id)
         if payload == "refund:start":
@@ -3784,6 +4510,13 @@ async def on_callback(event: MessageCallback):
                 event, target, "Что-то пошло не так при возврате. Попробуй позже.",
                 build_main_menu_attachment(user_id),
             )
+    elif payload == "promo:enter":
+        set_ui_state(user_id, {"wait": "promo_code"})
+        await edit_or_send(
+            event, target,
+            "🎟 Введи промокод следующим сообщением (латиница/цифры).",
+            build_main_menu_attachment(user_id),
+        )
     elif payload == "open_profile":
         await edit_or_send(event, target, get_profile_text(user), build_profile_attachment())
     elif payload.startswith("admin_refund:"):
@@ -3849,6 +4582,7 @@ async def on_callback(event: MessageCallback):
             build_features_attachment(user_id),
         )
     elif payload == "open_templates":
+        track_usage(user_id, "templates")
         await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
     elif payload == "open_leaders":
         await edit_or_send(event, target, get_top_leaders(), build_profile_attachment())
@@ -3900,6 +4634,7 @@ async def on_callback(event: MessageCallback):
         set_ui_state(user_id, {"wait": f"tmpl_{wait_key}"})
         await edit_or_send(event, target, hint, build_templates_attachment(user_id))
     elif payload == "open_features":
+        track_usage(user_id, "features")
         await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
     elif payload == "admin_visits":
         if not is_admin(user_id):
@@ -4041,13 +4776,13 @@ async def on_callback(event: MessageCallback):
     elif payload in ("buy_basic", "buy_premium", "buy_express"):
         if payload == "buy_express":
             item_type = "express"
-            amount = EXPRESS_PRICE
+            amount = get_price_express()
             title = "🔥 Экспресс"
             days_label = f"{EXPRESS_DAYS} дня"
         else:
             is_basic = payload == "buy_basic"
             item_type = "basic" if is_basic else "premium"
-            amount = BASIC_PRICE if is_basic else PREMIUM_PRICE
+            amount = get_price_basic() if is_basic else get_price_premium()
             title = "⚡ Базовый" if is_basic else "👑 Максимум"
             days_label = f"{_plan_days()} дней"
         pay_url = await create_yookassa_payment(
@@ -4077,7 +4812,7 @@ async def on_callback(event: MessageCallback):
 
         if char_info["is_pro"] and not has_pro_access:
             pay_url = await create_yookassa_payment(
-                user_id, f"mode:{mode_key}", MODE_PRICE, f"{BOT_NAME}: доступ к роли {char_info['name']}"
+                user_id, f"mode:{mode_key}", get_price_mode(), f"{BOT_NAME}: доступ к роли {char_info['name']}"
             )
             if pay_url:
                 attachment = ButtonsPayload(buttons=[
@@ -4282,6 +5017,16 @@ async def on_message(event: MessageCreated):
     await notify_admin_new_user(user)
     await notify_trial_milestones(target, user)
 
+    # Бан: заблокированных полностью игнорируем.
+    if is_banned_user(user) and not is_admin(user_id):
+        return
+
+    # Режим техработ: обычным пользователям — заглушка, администратор работает штатно.
+    if maintenance_mode() and not is_admin(user_id):
+        if text and int(user.get("awaiting_review") or 0) != 1:
+            await send_text(target, "🛠 Идёт плановое обновление бота, скоро вернёмся!")
+        return
+
     # Пользователь согласился написать отзыв: следующее сообщение — он и есть.
     if text and int(user.get("awaiting_review") or 0) == 1:
         set_awaiting_review(user_id, False)
@@ -4305,6 +5050,125 @@ async def on_message(event: MessageCreated):
     ui_state = get_ui_state(user_id)
     wait_state = ui_state.get("wait")
     if wait_state and text:
+        if wait_state == "promo_code":
+            set_ui_state(user_id, None)
+            result = apply_promocode(user, text)
+            fresh = get_or_create_user(user_id, chat_id or 0)
+            await send_text(target, result, [build_profile_attachment()])
+            return
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_price_val", "admin_broadcast_text"):
+            # Все админ-многошаговые состояния доступны только владельцу.
+            if str(user_id) != str(ADMIN_ID):
+                set_ui_state(user_id, None)
+                return
+        if wait_state == "admin_ban_id":
+            val = text.strip()
+            if val.isdigit() and int(val) != int(ADMIN_ID):
+                tg = int(val)
+                set_ui_state(user_id, {"wait": "admin_ban_confirm", "target_id": tg})
+                await send_text(
+                    target,
+                    f"🚫 Заблокировать пользователя `{tg}`?",
+                    build_ban_confirm_attachment(tg),
+                )
+            else:
+                await send_text(target, "❌ Некорректный ID (или нельзя банить админа).",
+                                [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_ban_confirm":
+            ok = set_user_ban(ui_state["target_id"], True)
+            set_ui_state(user_id, None)
+            if ok:
+                await send_text(target, f"🚫 Пользователь `{ui_state['target_id']}` заблокирован.",
+                                [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Не удалось заблокировать.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_grant_id":
+            val = text.strip()
+            if val.isdigit():
+                tg = int(val)
+                set_ui_state(user_id, {"wait": "admin_grant_days", "target_id": tg})
+                await send_text(target, f"🎁 Сколько дней выдать пользователю `{tg}`?",
+                                [build_grant_days_attachment(tg)])
+            else:
+                await send_text(target, "❌ Некорректный ID.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_grant_days":
+            tg = ui_state["target_id"]
+            set_ui_state(user_id, None)
+            if text.strip().lstrip("-").isdigit():
+                days = int(text.strip())
+            else:
+                days = 0
+            until = grant_subscription(tg, days)
+            label = "♾ навсегда" if days <= 0 else f"+{days} дн."
+            try:
+                await bot.send_message(
+                    user_id=tg,
+                    text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! 💎",
+                )
+            except Exception as send_err:  # noqa: BLE001
+                logger.warning("Не удалось уведомить %s: %s", tg, send_err)
+            record_event("grant", f"admin={user_id} target={tg} days={days}")
+            await send_text(target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).",
+                            [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_promo_code":
+            raw = text.strip()
+            parts = [p.strip() for p in raw.split(",")]
+            if len(parts) >= 1 and parts[0]:
+                code = parts[0].upper()
+                try:
+                    days = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().lstrip("-").isdigit() else 0
+                except (ValueError, IndexError):
+                    days = 0
+                try:
+                    max_uses = int(parts[2].strip()) if len(parts) > 2 and parts[2].strip().isdigit() else 1
+                except (ValueError, IndexError):
+                    max_uses = 1
+                res = create_promocode(code, days, max_uses)
+                if res == "ok":
+                    set_ui_state(user_id, None)
+                    await send_text(target, f"🎟 Промокод **{code}** создан (+{days} дн., {max_uses} активаций).",
+                                    [build_admin_panel_attachment(user_id)])
+                    record_event("promocode", f"code={code} days={days} max={max_uses}")
+                elif res == "exists":
+                    await send_text(target, "❌ Такой промокод уже существует.", [build_admin_panel_attachment(user_id)])
+                else:
+                    await send_text(target, "❌ Не удалось создать промокод.", [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Формат: `СЛОВО, дней, лимит`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_price_val":
+            val = text.strip()
+            if val.lstrip("-").isdigit():
+                key = ui_state["price_key"]
+                mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
+                set_setting(mapping.get(key, "price_basic"), str(int(val)))
+                set_ui_state(user_id, None)
+                await send_text(target, f"💰 Цена обновлена.\n{get_prices_manage_text()}",
+                                [build_prices_attachment()])
+            else:
+                await send_text(target, "❌ Введи цену числом.", [build_prices_attachment()])
+            return
+        if wait_state == "admin_broadcast_text":
+            message = text.strip()
+            set_ui_state(user_id, {"wait": "admin_broadcast_confirm", "segment": ui_state.get("segment", "all"), "message": message})
+            await send_text(
+                target,
+                f"📢 Предпросмотр рассылки\nСегмент: **{'все' if ui_state.get('segment') == 'all' else 'после триала / без подписки'}**\n\n{message}\n\nОтправить?",
+                [build_broadcast_confirm_attachment()],
+            )
+            return
+        if wait_state == "admin_broadcast_confirm":
+            st = get_ui_state(user_id)
+            set_ui_state(user_id, None)
+            sent, skipped, failed = await broadcast_segment_message(st.get("segment", "all"), st.get("message", ""))
+            record_event("broadcast", f"segment={st.get('segment')} sent={sent} skipped={skipped} failed={failed}")
+            await send_text(target, f"📢 Рассылка завершена.\n• Отправлено: **{sent}**\n• Пропущено: **{skipped}**\n• Ошибки: **{failed}**",
+                            [build_admin_panel_attachment(user_id)])
+            return
         if wait_state == "avatar_style":
             # Пользователь начал печатать вместо выбора стиля — поможем.
             set_ui_state(user_id, {"wait": "avatar_desc", "style": "anime", "desc": text})
@@ -4440,6 +5304,7 @@ async def on_message(event: MessageCreated):
     if not text and VOICE_ENABLED:
         voice_text, voice_note = await recognize_voice(msg)
         if voice_text:
+            track_usage(user_id, "voice")
             # Если пользователь в режиме «Наговори на бегу» (tmpl_dictate) и
             # прислал голосовое — сразу оформляем его как список/конспект.
             pref_state = get_ui_state(user_id).get("wait")
@@ -4650,6 +5515,7 @@ async def on_message(event: MessageCreated):
         if draw_prompt or reply.startswith("DRAW:"):
             prompt_en = draw_prompt or reply.replace("DRAW:", "").strip()
             save_history(user_id, "assistant", f"[запрос картинки: {prompt_en}]")
+            track_usage(user_id, "kandinsky")
             drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
             # Лимит не возвращаем: GigaChat на ответ уже потратился, иначе
             # отказ картинки стал бы бесплатной лазейкой для бесконечных запросов.
@@ -4678,6 +5544,7 @@ async def on_message(event: MessageCreated):
             # Сохраняем текст ответа для кнопок «Короче»/«Проще» — быстрая
             # переработка без повторного запроса и без нового типинга.
             remember_last_reply(user_id, reply)
+            track_usage(user_id, "text")
             # Счётчик триала: показываем, сколько осталось, и не даём упёрнуться
             # в лимит без подписки (не чаще раза в сутки).
             nudge = trial_purchase_nudge(user_id)
@@ -4717,13 +5584,13 @@ def _ip_allowed(request: web.Request) -> bool:
 
 def _expected_amount(item_type: str) -> int | None:
     if item_type == "basic":
-        return BASIC_PRICE
+        return get_price_basic()
     if item_type == "premium":
-        return PREMIUM_PRICE
+        return get_price_premium()
     if item_type == "express":
-        return EXPRESS_PRICE
+        return get_price_express()
     if item_type.startswith("mode:"):
-        return MODE_PRICE
+        return get_price_mode()
     return None
 
 
@@ -4825,6 +5692,25 @@ async def yookassa_webhook(request: web.Request):
             except Exception as send_err:  # noqa: BLE001
                 logger.error("Не удалось уведомить пользователя %s об оплате: %s", user_id, send_err)
 
+            # Уведомление владельцу о новой покупке (если включено).
+            if get_bool_setting("flag_notify_payment", True):
+                try:
+                    it_name = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс"}.get(item_type, item_type)
+                    who = (user.get("first_name") or f"`{user_id}`")
+                    uname = f" (@{user.get('username')})" if user.get("username") else ""
+                    await bot.send_message(
+                        user_id=ADMIN_ID,
+                        text=(
+                            f"💰 **Новая покупка в {BOT_NAME}!**\n"
+                            f"• Кто: **{who}**{uname}\n"
+                            f"• ID: `{user_id}`\n"
+                            f"• Тариф: **{it_name}**\n"
+                            f"• Сумма: **{paid_amount} ₽**"
+                        ),
+                    )
+                except Exception as notify_err:  # noqa: BLE001
+                    logger.debug("Не удалось уведомить админа о покупке: %s", notify_err)
+
     except Exception as e:  # noqa: BLE001
         logger.error("Ошибка webhook ЮKassa: %s", e)
         return web.Response(status=500, text="error")
@@ -4860,6 +5746,7 @@ BOT_COMMANDS = [
 # остановка выполняется в finally функции main() и через app.on_cleanup.
 async def main():
     init_db()
+    seed_default_settings()
     logger.info("БД инициализирована: %s", DB_PATH)
 
     if not YOOKASSA_IP_ALLOWLIST:
