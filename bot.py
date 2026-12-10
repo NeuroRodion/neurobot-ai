@@ -338,50 +338,8 @@ DEFAULT_MODE = "psychologist"
 # не соврала про выгоду, когда ролей станет больше или меньше.
 PRO_MODE_COUNT = sum(1 for v in CHARACTERS.values() if v["is_pro"])
 
-# Отзывы для витрины. Тексты — образец: замените их настоящими отзывами из
-# переписки, имена и детали лучше брать реальные.
-REVIEWS = [
-    {
-        "name": "Марина, дизайнер",
-        "stars": "★★★★★",
-        "text": (
-            "Взяла роль „Для соцсетей“, чтобы расписать рубрику на месяц. "
-            "Впервые не села в ступор перед пустой лентой — план получился за вечер."
-        ),
-    },
-    {
-        "name": "Артём, ИП (автотовары)",
-        "stars": "★★★★★",
-        "text": (
-            "Переписал вместе с „Авито“ пять объявлений. Откликов стало больше, "
-            "и главное — перестал тратить вечера на тексты."
-        ),
-    },
-    {
-        "name": "Ольга, 41 год",
-        "stars": "★★★★★",
-        "text": (
-            "Мне не с кем поговорить поздно вечером. Пишу „Бабушке“ — "
-            "выслушает, пошутит, и тревожность отпускает."
-        ),
-    },
-    {
-        "name": "Данил, студент",
-        "stars": "★★★★☆",
-        "text": (
-            "„Лектор“ объяснил сопромат проще, чем преподаватель. Хвост закрыл, "
-            "теперь готовлюсь к экзамену только так."
-        ),
-    },
-    {
-        "name": "Катя, нутрициолог",
-        "stars": "★★★★★",
-        "text": (
-            "Прошу „Кулинара“ собрать меню из того, что лежит в холодильнике, "
-            "и сразу прошу картинку — рецепты уходят клиентам как есть."
-        ),
-    },
-]
+# Выдуманных отзывов в коде нет: раздел «Отзывы» наполняют только настоящие
+# сообщения пользователей (таблица feedback). Так витрина никого не обманывает.
 
 
 
@@ -434,6 +392,8 @@ def init_db():
             "awaiting_review INTEGER DEFAULT 0",
             "feedback_requested_at TEXT",
             "review_asked_at TEXT",
+            # Напоминание о конце пробного периода — не чаще раза в сутки.
+            "trial_nudge_date TEXT",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -493,6 +453,125 @@ def get_trial_status_text(user: dict) -> str:
     if days > 0:
         return f"действует до **{end_str}** (осталось {days} дн. {hours} ч.)"
     return f"действует до **{end_str}** (осталось меньше суток — {hours} ч.!)"
+
+
+# За сколько часов до конца триала начинаем мягко подсказывать о подписке.
+TRIAL_SOON_HOURS = 48
+# Сколько сообщений дневного лимита ещё осталось, чтобы напомнить о тарифе.
+TRIAL_NUDGE_MESSAGES = 3
+
+
+def trial_countdown(user: dict) -> dict:
+    """Точный счётчик пробного периода: сколько осталось и пора ли в витрину.
+
+    Возвращает {"active", "expired", "days", "hours", "minutes", "total_hours",
+    "soon", "text", "ends"}. Для пользователя вне триала active=False.
+    """
+    out = {"active": False, "expired": False, "days": 0, "hours": 0, "minutes": 0,
+           "total_hours": 0, "soon": False, "text": "", "ends": ""}
+    if user.get("plan") != "trial" or not user.get("trial_until"):
+        out["expired"] = bool(user.get("trial_until")) and user.get("plan") == "free"
+        return out
+
+    end_dt = datetime.fromisoformat(user["trial_until"])
+    left = end_dt - datetime.now()
+    out["ends"] = end_dt.strftime("%d.%m.%Y в %H:%M")
+    if left.total_seconds() <= 0:
+        out["expired"] = True
+        out["text"] = "пробный период завершён"
+        return out
+
+    total_min = int(left.total_seconds() // 60)
+    out.update(
+        active=True,
+        days=left.days,
+        hours=left.seconds // 3600,
+        minutes=(left.seconds % 3600) // 60,
+        total_hours=total_min // 60,
+    )
+    out["soon"] = out["total_hours"] <= TRIAL_SOON_HOURS
+
+    if out["days"] > 0:
+        out["text"] = f"**{out['days']} дн. {out['hours']} ч.**"
+    else:
+        out["text"] = f"**{out['hours']} ч. {out['minutes']} мин.**"
+    return out
+
+
+def trial_counter_line(user: dict) -> str:
+    """Строка-счётчик для профиля, меню и витрины + подсказка о подписке."""
+    if is_admin(user["user_id"]):
+        return "👑 Пробный период не ограничен — у тебя полный доступ"
+    cd = trial_countdown(user)
+    if cd["expired"]:
+        return (
+            f"⌛ Пробный период закончился {format_dt_ru(user.get('trial_until'))} — "
+            "действует бесплатный лимит. Пора выбрать тариф, чтобы вернуть все PRO-роли!"
+        )
+    if not cd["active"]:
+        return "⌛ Пробный период уже использован — доступен бесплатный лимит и платные тарифы"
+
+    left_msgs = max(TRIAL_DAILY_LIMIT - int(user.get("daily_used") or 0), 0)
+    line = f"⌛ До конца пробного периода: {cd['text']} (до {cd['ends']})"
+    if cd["soon"]:
+        line += (
+            f"\n🔥 Триал почти закончился, а сегодня осталось ещё {left_msgs} сообщений. "
+            "Оформи тариф заранее — и лимиты, PRO-роли и картинки не пропадут."
+        )
+    elif left_msgs <= 5:
+        line += (
+            f"\n⚠️ На сегодня осталось {left_msgs} сообщений: бонус за вход или тариф "
+            "помогут продолжить без паузы."
+        )
+    return line
+
+
+def trial_progress_line(user: dict) -> str:
+    """Наглядная шкала триала: день N из 7 и сколько осталось."""
+    if is_admin(user["user_id"]):
+        return "• Пробный период: 👑 не ограничен"
+    cd = trial_countdown(user)
+    if not cd["active"]:
+        used = "завершён" if cd["expired"] else "не активен"
+        return f"• Пробный период: {used} · доступен бесплатный лимит {FREE_AFTER_TRIAL_LIMIT} сообщ./день"
+    spent_days = max(TRIAL_DAYS - cd["total_hours"] // 24, 0)
+    day_no = min(TRIAL_DAYS - spent_days, TRIAL_DAYS)
+    filled = min(max(day_no, 0), TRIAL_DAYS)
+    bar = "▓" * filled + "░" * (TRIAL_DAYS - filled)
+    return (
+        f"• Пробный период: день {day_no} из {TRIAL_DAYS} · {bar} · "
+        f"осталось {cd['text']}"
+    )
+
+
+def trial_purchase_nudge(user_id: int) -> str:
+    """Мягкое напоминание о тарифе, пока триал идёт.
+
+    Показываем не чаще раза в сутки и только когда времени или дневного лимита
+    действительно мало: пользователь успевает оформить подписку, а не упирается
+    в стену «лимит исчерпан». Пустая строка — напоминать не нужно.
+    """
+    if is_admin(user_id):
+        return ""
+    user = get_user_by_id(user_id)
+    if not user:
+        return ""
+    cd = trial_countdown(user)
+    if not cd["active"]:
+        return ""
+    left_msgs = max(TRIAL_DAILY_LIMIT - int(user.get("daily_used") or 0), 0)
+    if not (cd["soon"] or left_msgs <= TRIAL_NUDGE_MESSAGES):
+        return ""
+    today = datetime.now().strftime("%Y-%m-%d")
+    if (user.get("trial_nudge_date") or "") == today:
+        return ""
+    with db() as conn:
+        conn.execute("UPDATE users SET trial_nudge_date = ? WHERE user_id = ?", (today, user_id))
+    return (
+        f"⌛ Пробный период закончится **{cd['ends']}** — осталось {cd['text']}.\n"
+        f"Сегодня тебе доступно ещё **{left_msgs}** сообщ.\n"
+        "Оформи тариф заранее: лимиты, PRO-роли и картинки останутся с тобой. 🌸"
+    )
 
 
 def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first_name: str = "") -> dict:
@@ -587,9 +666,12 @@ def delivery_target(user: dict) -> dict:
 
 
 def get_admin_stats_report() -> str:
+    """Сводка для владельца: кто заходил, сколько купили, что с пробным периодом."""
     now = datetime.now()
     today_prefix = now.strftime("%Y-%m-%d")
+    week_prefix = (now - timedelta(days=6)).strftime("%Y-%m-%d")
     day_ago_iso = (now - timedelta(hours=24)).isoformat()
+    soon_iso = (now + timedelta(days=3)).isoformat()
 
     with db() as conn:
         c = conn.cursor()
@@ -597,6 +679,9 @@ def get_admin_stats_report() -> str:
         total_users = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         new_today = c.execute(
             "SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{today_prefix}%",)
+        ).fetchone()[0]
+        new_week = c.execute(
+            "SELECT COUNT(*) FROM users WHERE substr(created_at, 1, 10) >= ?", (week_prefix,)
         ).fetchone()[0]
         active_24h = c.execute(
             "SELECT COUNT(*) FROM users WHERE last_active_at >= ?", (day_ago_iso,)
@@ -606,39 +691,234 @@ def get_admin_stats_report() -> str:
             "SELECT plan, COUNT(*) as cnt FROM users GROUP BY plan"
         ).fetchall()}
 
+        # Пробный период: сколько сидит, сколько вот-вот закончится, сколько ушло без покупки
+        on_trial = plans_map.get("trial", 0)
+        trial_ending = c.execute(
+            "SELECT COUNT(*) FROM users WHERE plan = 'trial' AND trial_until IS NOT NULL "
+            "AND trial_until <= ? AND trial_until > ?",
+            (soon_iso, now.isoformat()),
+        ).fetchone()[0]
+        trial_done_free = c.execute(
+            "SELECT COUNT(*) FROM users WHERE plan = 'free' AND trial_until IS NOT NULL"
+        ).fetchone()[0]
+
+        # Покупки: деньги и люди считаются по успешным платежам
         pay_row = c.execute(
-            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM payments WHERE status = 'succeeded'"
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0), COUNT(DISTINCT user_id) "
+            "FROM payments WHERE status = 'succeeded'"
         ).fetchone()
-        paid_count, total_revenue = pay_row[0], pay_row[1]
+        paid_count, total_revenue, paid_users = pay_row[0], pay_row[1], pay_row[2]
+        revenue_today = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments "
+            "WHERE status = 'succeeded' AND created_at LIKE ?",
+            (f"{today_prefix}%",),
+        ).fetchone()[0]
+        revenue_month = c.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments "
+            "WHERE status = 'succeeded' AND substr(created_at, 1, 10) >= ?",
+            (week_prefix,),
+        ).fetchone()[0]
+        sold_items = [dict(r) for r in c.execute(
+            "SELECT item_type, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS sum "
+            "FROM payments WHERE status = 'succeeded' GROUP BY item_type ORDER BY sum DESC"
+        ).fetchall()]
+        recent_payments = [dict(r) for r in c.execute(
+            "SELECT p.payment_id, p.item_type, p.amount, p.created_at, u.first_name, u.username "
+            "FROM payments p LEFT JOIN users u ON u.user_id = p.user_id "
+            "WHERE p.status = 'succeeded' ORDER BY p.created_at DESC LIMIT 5"
+        ).fetchall()]
+
+        payers = paid_users + plans_map.get("basic", 0) + plans_map.get("premium", 0)
+        conversion = round(100 * payers / total_users, 1) if total_users else 0.0
+
+        total_msgs = c.execute(
+            "SELECT COUNT(*) FROM history WHERE role = 'user'"
+        ).fetchone()[0] if _table_exists("history") else 0
+        fb_total, fb_good, fb_bad = c.execute(
+            "SELECT COUNT(*), "
+            "COALESCE(SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END), 0), "
+            "COALESCE(SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END), 0) FROM feedback"
+        ).fetchone()
 
         recent_users = [dict(r) for r in c.execute(
             "SELECT user_id, first_name, username, plan, created_at, last_active_at "
             "FROM users ORDER BY created_at DESC LIMIT 10"
         ).fetchall()]
 
+    item_names = {"basic": "⭐ Basic", "premium": "💎 Premium"}
     lines = [
-        f"🔐 **Закрытая статистика {BOT_NAME} (только для {DEVELOPER_NAME})**\n",
-        f"👥 **Всего зашло пользователей:** {total_users}",
-        f"🆕 **Новых за сегодня:** {new_today}",
-        f"⚡ **Активных за последние 24 часа:** {active_24h}\n",
-        "📊 **Распределение по тарифам:**",
-        f"• 🎁 На пробном периоде (Trial): **{plans_map.get('trial', 0)}**",
-        f"• 🆓 На бесплатном (Free): **{plans_map.get('free', 0)}**",
-        f"• ⭐ Тариф Basic: **{plans_map.get('basic', 0)}**",
-        f"• 💎 Тариф Premium: **{plans_map.get('premium', 0)}**\n",
-        f"💰 **Успешных оплат:** {paid_count} на сумму **{total_revenue} ₽**\n",
-        "🕒 **Последние 10 зашедших пользователей:**"
+        f"🔐 **Админ-панель {BOT_NAME}** — только для {DEVELOPER_NAME}",
+        f"🗓 {now.strftime('%d.%m.%Y %H:%M')}",
+        "",
+        "🚪 **Кто заходил**",
+        f"• Всего пользователей: **{total_users}**",
+        f"• Зашло сегодня: **{new_today}** · за 7 дней: **{new_week}**",
+        f"• Активных за 24 часа: **{active_24h}**",
+        "",
+        "🎁 **Пробный период**",
+        f"• Сейчас на пробном: **{on_trial}**",
+        f"• Заканчивается в ближайшие 3 дня: **{trial_ending}** — им стоит предложить тариф",
+        f"• Пробное уже посидели и перешли на бесплатное: **{trial_done_free}**",
+        "",
+        "💰 **Покупки и подписчики**",
+        f"• Успешных оплат: **{paid_count}**, платящих людей: **{paid_users}**",
+        f"• Выручка: всего **{total_revenue} ₽**, сегодня **{revenue_today} ₽**, за 7 дней **{revenue_month} ₽**",
+        f"• Конверсия из посетителей в платящих: **{conversion}%**",
     ]
 
+    if sold_items:
+        lines.append("• Что покупали:")
+        for item in sold_items:
+            label = item_names.get(item["item_type"], item["item_type"])
+            lines.append(f"  – {label}: **{item['cnt']}** на {item['sum']} ₽")
+    else:
+        lines.append("• Продаж пока не было — расскажи о боте друзьям и добавь отзывы.")
+
+    lines += ["", "📊 **Тарифы сейчас**"]
+    if total_msgs:
+        lines.append(f"• Сообщений в переписках: **{total_msgs}**")
+    lines += [
+        f"• 🎁 Пробный: **{on_trial}** · 🆓 Бесплатный: **{plans_map.get('free', 0)}**",
+        f"• ⭐ Basic: **{plans_map.get('basic', 0)}** · 💎 Premium: **{plans_map.get('premium', 0)}**",
+        f"• Оценок ответов: **{fb_total}** (👍 {fb_good} / 👎 {fb_bad})",
+        "",
+        "🧾 **Последние оплаты**",
+    ]
+    if not recent_payments:
+        lines.append("• Пока пусто.")
+    else:
+        for p in recent_payments:
+            who = p.get("first_name") or str(p.get("payment_id", ""))[:8]
+            uname = f" (@{p['username']})" if p.get("username") else ""
+            lines.append(
+                f"• {who}{uname} — {item_names.get(p['item_type'], p['item_type'])} · "
+                f"{p['amount']} ₽ · {format_dt_ru(p.get('created_at'))}"
+            )
+
+    lines += ["", "🚪 **Кто заходил последним**"]
     if not recent_users:
-        lines.append("• Пока никого нет.")
+        lines.append("• Пока никто не заходил.")
     else:
         for idx, u in enumerate(recent_users, 1):
             name = u.get("first_name") or "Без имени"
             uname = f" (@{u['username']})" if u.get("username") else ""
-            joined = format_dt_ru(u.get("created_at"))
-            lines.append(f"{idx}. **{name}**{uname} | ID: `{u['user_id']}` | {u['plan'].upper()} | зашёл {joined}")
+            lines.append(
+                f"{idx}. **{name}**{uname} · `{u['user_id']}` · {u['plan'].upper()} · "
+                f"зашёл {format_dt_ru(u.get('created_at'))}"
+            )
 
+    return "\n".join(lines)
+
+
+def _table_exists(name: str) -> bool:
+    with db() as conn:
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone() is not None
+
+
+def build_admin_panel_attachment(user_id: int = 0):
+    """Панель владельца: быстрые действия, доступные только ADMIN_ID."""
+    rows = [
+        [
+            CallbackButton(text="📊 Статистика", payload="admin_stats", intent=Intent.POSITIVE),
+            CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
+        ],
+        [
+            CallbackButton(text="💰 Продажи", payload="admin_sales"),
+            CallbackButton(text="📊 Отзывы", payload="admin_feedback"),
+        ],
+        [
+            CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
+            CallbackButton(text="💎 Витрина", payload="open_tariffs"),
+        ],
+        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
+    ]
+    return ButtonsPayload(buttons=rows).pack()
+
+
+def get_admin_visits_report(limit: int = 25) -> str:
+    """Кто заходил: свежие посетители с датой входа и последней активностью."""
+    now = datetime.now()
+    today_prefix = now.strftime("%Y-%m-%d")
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT user_id, first_name, username, plan, created_at, last_active_at, "
+            "daily_used, ref_by FROM users ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()]
+        new_today = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{today_prefix}%",)
+        ).fetchone()[0]
+        active_today = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE last_active_at LIKE ?", (f"{today_prefix}%",)
+        ).fetchone()[0]
+
+    lines = [
+        "🚪 **Кто заходил в бот**",
+        f"• Сегодня зашло: **{new_today}** · открывали бот сегодня: **{active_today}**",
+        "",
+    ]
+    if not rows:
+        lines.append("• Пока никто не заходил.")
+    for idx, u in enumerate(rows, 1):
+        name = u.get("first_name") or "Без имени"
+        uname = f" (@{u['username']})" if u.get("username") else ""
+        ref = " · 👥 по ссылке" if u.get("ref_by") else ""
+        lines.append(
+            f"{idx}. **{name}**{uname} · `{u['user_id']}` · {u['plan'].upper()} · "
+            f"всего сообщений: {u.get('daily_used') or 0}{ref}\n"
+            f"   зашёл {format_dt_ru(u.get('created_at'))} · "
+            f"последний визит {format_dt_ru(u.get('last_active_at'))}"
+        )
+    return "\n".join(lines)
+
+
+def get_admin_sales_report(limit: int = 15) -> str:
+    """Продажи подробно: суммы, позиции и последние платежи со статусами."""
+    with db() as conn:
+        total_row = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0), COUNT(DISTINCT user_id) "
+            "FROM payments WHERE status = 'succeeded'"
+        ).fetchone()
+        pending = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM payments WHERE status = 'pending'"
+        ).fetchone()
+        items = [dict(r) for r in conn.execute(
+            "SELECT item_type, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS sum "
+            "FROM payments WHERE status = 'succeeded' GROUP BY item_type ORDER BY sum DESC"
+        ).fetchall()]
+        recent = [dict(r) for r in conn.execute(
+            "SELECT p.payment_id, p.user_id, p.item_type, p.amount, p.status, p.created_at, "
+            "u.first_name, u.username FROM payments p LEFT JOIN users u ON u.user_id = p.user_id "
+            "ORDER BY p.created_at DESC LIMIT ?", (limit,)
+        ).fetchall()]
+
+    paid_count, revenue, payers = total_row[0], total_row[1], total_row[2]
+    avg = round(revenue / paid_count, 2) if paid_count else 0
+    lines = [
+        "💰 **Продажи и подписки**",
+        f"• Успешных оплат: **{paid_count}** на **{revenue} ₽**",
+        f"• Платящих людей: **{payers}** · средний чек: **{avg} ₽**",
+        f"• Счетов создано, но не оплачено: **{pending[0]}** на {pending[1]} ₽",
+        "",
+        "📦 **По позициям**",
+    ]
+    if not items:
+        lines.append("• Продаж ещё не было.")
+    for item in items:
+        lines.append(f"• {item['item_type']}: **{item['cnt']}** шт. на {item['sum']} ₽")
+
+    lines += ["", "🧾 **Последние счета**"]
+    if not recent:
+        lines.append("• Счетов пока нет.")
+    mark = {"succeeded": "✅", "pending": "⏳", "canceled": "❌"}
+    for p in recent:
+        who = p.get("first_name") or f"`{p['user_id']}`"
+        uname = f" (@{p['username']})" if p.get("username") else ""
+        lines.append(
+            f"{mark.get(p['status'], '❔')} {who}{uname} · {p['item_type']} · {p['amount']} ₽ · "
+            f"{format_dt_ru(p.get('created_at'))}"
+        )
     return "\n".join(lines)
 
 
@@ -1305,10 +1585,18 @@ def build_main_menu_attachment(user_id: int = 0):
         [
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
             CallbackButton(text="🌿 Очистить", payload="clear_history", intent=Intent.NEGATIVE)
+        ],
+        [
+            CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
+            CallbackButton(text="📝 Оставить отзыв", payload="review:ask"),
         ]
     ]
     if is_admin(user_id):
-        buttons.append([CallbackButton(text="🔐 Статистика", payload="admin_stats")])
+        buttons.append([
+            CallbackButton(text="🔐 Сводка", payload="admin_stats"),
+            CallbackButton(text="👥 Кто заходил", payload="admin_visits"),
+            CallbackButton(text="💰 Продажи", payload="admin_sales"),
+        ])
 
     return ButtonsPayload(buttons=buttons).pack()
 
@@ -1380,54 +1668,70 @@ def _plan_days() -> int:
 
 
 def get_tariffs_showcase(user: dict) -> str:
-    trial_detail = get_trial_status_text(user)
-    expired_str = format_dt_ru(user.get("trial_until"))
-    plan_names = {
-        "trial": f"🎁 Пробный период ({trial_detail}, по {TRIAL_DAILY_LIMIT} сообщ./день, ВСЕ PRO-роли открыты!)",
-        "free": (
-            f"🆓 Базовый бесплатный ({FREE_AFTER_TRIAL_LIMIT} сообщ./день"
-            + (f"; пробный период закончился {expired_str})" if expired_str else ")")
-        ),
-        "basic": f"⭐ Basic ({BASIC_MONTHLY_LIMIT} сообщ./мес, до {format_dt_ru(user.get('plan_until'))})",
-        "premium": f"💎 Premium (Безлимит + все PRO-роли, до {format_dt_ru(user.get('plan_until'))})"
-    }
-    current_plan = "👑 Владелец (Полный безлимит)" if is_admin(user["user_id"]) else plan_names.get(user["plan"], user["plan"])
-
+    """Витрина тарифов: карточки с честными цифрами и живым счётчиком триала."""
     days = _plan_days()
     basic_mode_count = sum(1 for v in CHARACTERS.values() if not v["is_pro"])
     free_monthly = FREE_AFTER_TRIAL_LIMIT * days
-    # Считаем выгоды из цен, а не пишем их словами: иначе витрина начнёт
-    # расходиться с реальным счётом в ЮKassa при первой же правке прайса.
+    # Выгоду считаем из цен, а не пишем словами: витрина не разойдётся с ЮKassa.
     basic_per_day = _rub(BASIC_PRICE / days)
     basic_per_msg = _rub(BASIC_PRICE / BASIC_MONTHLY_LIMIT)
     premium_per_day = _rub(PREMIUM_PRICE / days)
     pro_all_at_once = PRO_MODE_COUNT * MODE_PRICE
     growth = BASIC_MONTHLY_LIMIT // free_monthly if free_monthly else 0
 
-    return (
-        f"✨ **Витрина тарифов {BOT_NAME}** ✨\n"
-        f"Разработчик: **{DEVELOPER_NAME}**\n\n"
-        f"Ваш текущий статус: {current_plan}\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"🎁 **Пробный период — бесплатно {TRIAL_DAYS} дней**\n"
-        "• включается сам при первом входе, активировать не нужно\n"
-        f"• до {TRIAL_DAILY_LIMIT} сообщений в день и тест-драйв всех {PRO_MODE_COUNT} PRO-ролей\n\n"
-        f"⭐ **Basic — {BASIC_PRICE} ₽ / {days} дней**\n"
-        f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц — примерно в {growth} раз больше бесплатного лимита\n"
-        f"• выходит {basic_per_day} ₽ в день, или {basic_per_msg} ₽ за одно сообщение\n"
-        f"• все {basic_mode_count} базовых собеседников и картинки по запросу\n\n"
-        f"💎 **Premium — {PREMIUM_PRICE} ₽ / {days} дней**\n"
-        f"• безлимит сообщений 24/7 — считаешь не лимит, а результат\n"
-        f"• сразу все {PRO_MODE_COUNT} PRO-ролей: Бизнес, Соцсети, Авито, TikTok, Маркетолог, Репетитор, Резюме, Код\n"
-        f"• приоритетная скорость ответов\n"
-        f"• выходит {premium_per_day} ₽ в день\n\n"
-        f"💼 **Одна PRO-роль навсегда — {MODE_PRICE} ₽**\n"
-        "• разовый платёж, доступ остаётся и после окончания подписки\n"
-        f"• подходит, если нужен только один специалист; все {PRO_MODE_COUNT} ролей по отдельности — {pro_all_at_once} ₽, в Premium они уже включены\n"
-        "• важно: дневной лимит сообщений при этом остаётся бесплатным\n\n"
-        "🌟 **Что говорят пользователи — кнопка «Отзывы» ниже**\n\n"
-        "👇 **Нажмите кнопку, чтобы выбрать и оплатить тариф:**"
+    plan_names = {
+        "trial": f"🎁 Пробный период · {TRIAL_DAILY_LIMIT} сообщ./день · все PRO-роли",
+        "free": f"🆓 Бесплатный режим · {FREE_AFTER_TRIAL_LIMIT} сообщ./день",
+        "basic": f"⭐ Basic · до {format_dt_ru(user.get('plan_until'))}",
+        "premium": f"💎 Premium · до {format_dt_ru(user.get('plan_until'))}",
+    }
+    current_plan = (
+        "👑 Владелец · полный безлимит"
+        if is_admin(user["user_id"])
+        else plan_names.get(user["plan"], user["plan"])
     )
+
+    rule = "━" * 22
+    lines = [
+        f"✨ **{BOT_NAME} · витрина тарифов**",
+        rule,
+        f"Твой статус: {current_plan}",
+        trial_counter_line(user),
+        rule,
+        "",
+        f"🎁 **ПРОБНЫЙ — 0 ₽ на {TRIAL_DAYS} дней**",
+        f"• до {TRIAL_DAILY_LIMIT} сообщений в день",
+        f"• все {PRO_MODE_COUNT} PRO-ролей открыты сразу",
+        "• картинки по описанию и распознавание голосовых",
+        "• включается сам при первом входе — активировать не нужно",
+        "",
+        f"⭐ **BASIC — {BASIC_PRICE} ₽ за {days} дней**",
+        f"• {BASIC_MONTHLY_LIMIT} сообщений в месяц — примерно в {growth} раз больше бесплатного",
+        f"• выходит {basic_per_day} ₽ в день, или {basic_per_msg} ₽ за сообщение",
+        f"• {basic_mode_count} базовых собеседников, картинки и голосовые",
+        "• подходит, если пишешь каждый день по чуть-чуть",
+        "",
+        f"💎 **PREMIUM — {PREMIUM_PRICE} ₽ за {days} дней**",
+        "• сообщений без лимита — хоть ночью, хоть каждый день",
+        f"• все {PRO_MODE_COUNT} PRO-ролей: Бизнес, Соцсети, Авито, TikTok,",
+        "  Маркетолог, Репетитор, Резюме, Код",
+        "• картинки и голосовые сообщения без дневных пауз",
+        f"• это {premium_per_day} ₽ в день",
+        "",
+        f"🧩 **Одна PRO-роль — {MODE_PRICE} ₽ навсегда**",
+        "• разовый платёж, доступ остаётся даже после конца подписки",
+        "• если нужен только один узкий специалист",
+        f"• все {PRO_MODE_COUNT} ролей по отдельности — {pro_all_at_once} ₽,",
+        "  в Premium они уже включены",
+        "",
+        rule,
+        "💳 Оплата через ЮKassa: карта, СБП или кошелёк — счёт приходит в этот чат.",
+        "🔁 Продление суммирует дни, ничего не сгорает.",
+        "🌸 Бонус за вход и сообщения от приглашённых друзей работают на любом тарифе.",
+        "",
+        "👇 Нажми кнопку — счёт придёт сразу:",
+    ]
+    return "\n".join(lines)
 
 
 # === СБОР ОБРАТНОЙ СВЯЗИ ===
@@ -1454,16 +1758,33 @@ def set_awaiting_review(user_id: int, waiting: bool) -> None:
 
 
 def get_published_reviews(limit: int = 6) -> list[dict]:
-    """Живые отзывы из базы: они показываются в разделе наряду с образцами."""
+    """Настоящие отзывы пользователей из базы — других в разделе нет."""
     with db() as conn:
         rows = conn.execute(
-            "SELECT f.id, f.user_id, f.text, f.created_at, u.first_name, u.username "
+            "SELECT f.id, f.user_id, f.rating, f.text, f.created_at, u.first_name, u.username "
             "FROM feedback f LEFT JOIN users u ON u.user_id = f.user_id "
             "WHERE f.published = 1 AND LENGTH(TRIM(f.text)) >= ? "
             "ORDER BY f.id DESC LIMIT ?",
             (FEEDBACK_MIN_LENGTH, limit),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def count_published_reviews() -> int:
+    with db() as conn:
+        return int(conn.execute(
+            "SELECT COUNT(*) FROM feedback WHERE published = 1 AND LENGTH(TRIM(text)) >= ?",
+            (FEEDBACK_MIN_LENGTH,),
+        ).fetchone()[0])
+
+
+def stars_for(rating) -> str:
+    """Звёзды по оценке пользователя; без оценки — без звёзд, чтобы не выдумывать."""
+    if rating == 1:
+        return "★★★★★"
+    if rating == -1:
+        return "★★☆☆☆"
+    return "💬"
 
 
 def feedback_stats() -> str:
@@ -1568,23 +1889,35 @@ def build_review_ask_cta_attachment():
 
 
 def get_reviews_text(user: dict) -> str:
-    lines = [
-        f"🌟 **Отзывы пользователей {BOT_NAME}**",
-        "",
-    ]
+    """Раздел «Отзывы»: только настоящие отзывы пользователей, без образцов из кода."""
     live = get_published_reviews()
-    for item in live:
-        name = (item.get("first_name") or "").strip()[:40] or "Аноним"
-        lines.append(f"★★★★★ **{name}**")
-        lines.append(f"«{item['text'].strip()}»")
-        lines.append("")
-    shown = len(live)
-    for item in REVIEWS[: max(0, 5 - shown)]:
-        lines.append(f"{item['stars']} **{item['name']}**")
-        lines.append(f"«{item['text']}»")
-        lines.append("")
-    lines.append("Хочешь так же? Просто напиши боту — а потом расскажи, как тебе. 🌸")
+    total = count_published_reviews()
+    lines = [f"🌟 **Отзывы пользователей {BOT_NAME}**", ""]
+
+    if not live:
+        lines += [
+            "Здесь пока пусто — и ты можешь стать первым. 🌱",
+            "",
+            "Напиши пару слов о том, как прошёл разговор: что помогло, что понравилось,",
+            "а чего не хватило. Текст появится в этом разделе, и создатель бота его прочитает.",
+            "",
+            "Это займёт минуту, а кому-то поможет решиться начать общение. 🌸",
+        ]
+    else:
+        for item in live:
+            name = (item.get("first_name") or "").strip()[:40] or "Аноним"
+            lines.append(f"{stars_for(item.get('rating'))} **{name}**")
+            lines.append(f"«{item['text'].strip()}»")
+            lines.append("")
+        if total > len(live):
+            lines.append(f"…и ещё {total - len(live)} отзывов в базе.")
+        lines.append(
+            "Хочешь добавить свой? Нажми «🌟 Написать свой отзыв» и расскажи своими словами — "
+            "без цензуры и шаблонов. 🌸"
+        )
+
     if not is_admin(user["user_id"]) and user["plan"] not in ("basic", "premium"):
+        lines.append("")
         lines.append("Полный доступ ко всем ролям — на витрине тарифов ниже.")
     return "\n".join(lines).strip()
 
@@ -1650,6 +1983,8 @@ def get_profile_text(user: dict) -> str:
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
         f"• Ваш цифровой ID: `{user['user_id']}`\n"
         f"• Статус подписки: {status_line}\n"
+        f"{trial_progress_line(user)}\n"
+        f"{trial_counter_line(user)}\n"
         f"• Текущая роль: **{CHARACTERS[user['active_mode']]['name']}**\n"
         f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
         f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
@@ -2235,7 +2570,24 @@ async def on_callback(event: MessageCallback):
     if payload == "admin_stats":
         if not is_admin(user_id):
             return
-        await edit_or_send(event, target, get_admin_stats_report(), build_main_menu_attachment(user_id))
+        await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
+    elif payload == "admin_visits":
+        if not is_admin(user_id):
+            return
+        await edit_or_send(event, target, get_admin_visits_report(), build_admin_panel_attachment(user_id))
+    elif payload == "admin_sales":
+        if not is_admin(user_id):
+            return
+        await edit_or_send(event, target, get_admin_sales_report(), build_admin_panel_attachment(user_id))
+    elif payload == "draw_hint":
+        await edit_or_send(
+            event, target,
+            "🎨 Опиши словами, что нарисовать, — я сделаю картинку за минуту.\n\n"
+            "Например: «нарисуй кота-космонавта в неоновом космосе» или "
+            "«тёплая иллюстрация: девушка с ноутбуком в кофейне».\n"
+            "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸",
+            build_main_menu_attachment(user_id),
+        )
     elif payload == "main_menu":
         await edit_or_send(
             event, target,
@@ -2416,6 +2768,40 @@ SMM_TRIGGERS = (
 MENU_TRIGGERS = ("меню", "главное меню", "помощь", "старт", "/start", "/help")
 PROFILE_TRIGGERS = ("профиль", "мой профиль", "лимиты", "остаток", "/profile")
 CLEAR_TRIGGERS = ("очистить диалог", "очистить память", "забудь", "новый диалог", "/clear")
+ADMIN_STATS_TRIGGERS = (
+    "статистика", "стата", "админка", "админ панель", "админ-панель", "панель",
+    "сколько людей", "сколько пользователей", "пробный период статистика",
+    "/stats", "/admin",
+)
+# Отдельные отчёты админ-панели: посетители и продажи.
+ADMIN_VISITS_TRIGGERS = (
+    "кто заходил", "кто зашёл", "кто приходил", "кто пришёл", "посетители",
+    "новые пользователи", "новички", "/visits",
+)
+ADMIN_SALES_TRIGGERS = (
+    "продажи", "продаж", "выручка", "покупки", "кто купил", "сколько купили",
+    "платежи", "/sales",
+)
+
+# Просьбу нарисовать определяем по тексту сами. Раньше картинка зависела только
+# от метки "DRAW:", которую модель возвращает далеко не всегда, и пользователь
+# оставался без картинки. Regex намеренно требует именно просьбу изображать,
+# чтобы не рисовать на каждом сообщении со словом «картинка».
+DRAW_REQUEST_RE = re.compile(
+    r"(?:нарис\w*|изобраз\w*|сгенерир\w*|отрис\w*|визуализ\w*"
+    r"|(?:сделай|создай|пришли|покажи|хочу|дай|сгенерируй)\s+(?:мне\s+|нам\s+)?(?:пожалуйста\s+,?\s*)?"
+    r"(?:красив\w*\s+|классн\w*\s+|новую\s+|реалистичн\w*\s+)*"
+    r"(?:картинк\w*|изображени\w*|иллюстрац\w*|постер|обои|логотип|плакат|аватар\w*|обложк\w*))",
+    re.IGNORECASE,
+)
+
+
+def detect_draw_request(text: str) -> str:
+    """Возвращает запрос для генератора, если пользователь просит картинку."""
+    clean = (text or "").strip()
+    if not clean or len(clean) > 400:
+        return ""
+    return clean if DRAW_REQUEST_RE.search(clean) else ""
 
 
 def _match(lower_text: str, phrases: tuple[str, ...], *, max_len: int = 40) -> bool:
@@ -2565,8 +2951,16 @@ async def on_message(event: MessageCreated):
         )
         return
 
-    if is_admin(user_id) and lower_text in ("статистика", "стата", "админка", "сколько людей", "сколько пользователей", "/stats", "/admin"):
-        await send_text(target, get_admin_stats_report(), [build_main_menu_attachment(user_id)])
+    if is_admin(user_id) and _match(lower_text, ADMIN_STATS_TRIGGERS):
+        await send_text(target, get_admin_stats_report(), [build_admin_panel_attachment(user_id)])
+        return
+
+    if is_admin(user_id) and _match(lower_text, ADMIN_VISITS_TRIGGERS):
+        await send_text(target, get_admin_visits_report(), [build_admin_panel_attachment(user_id)])
+        return
+
+    if is_admin(user_id) and _match(lower_text, ADMIN_SALES_TRIGGERS):
+        await send_text(target, get_admin_sales_report(), [build_admin_panel_attachment(user_id)])
         return
 
     if _match(lower_text, TRIAL_ASK_TRIGGERS):
@@ -2675,14 +3069,19 @@ async def on_message(event: MessageCreated):
 
     char_info = CHARACTERS.get(user["active_mode"], CHARACTERS[DEFAULT_MODE])
 
+    # Просьбу «нарисуй…» распознаём сами и идём в генератор сразу: иначе всё
+    # зависело от того, соизволит ли модель вернуть метку DRAW:, и картинки
+    # появлялись через раз.
+    draw_prompt = detect_draw_request(text)
+
     stop_typing = asyncio.Event()
     typing_task = asyncio.create_task(typing_loop(chat_id, stop_typing))
 
     try:
-        reply = await ask_gigachat(user_id, char_info["prompt"], text)
+        reply = "" if draw_prompt else await ask_gigachat(user_id, char_info["prompt"], text)
 
-        if reply.startswith("DRAW:"):
-            prompt_en = reply.replace("DRAW:", "").strip()
+        if draw_prompt or reply.startswith("DRAW:"):
+            prompt_en = draw_prompt or reply.replace("DRAW:", "").strip()
             save_history(user_id, "assistant", f"[запрос картинки: {prompt_en}]")
             drawn = await send_generated_image(target, prompt_en)
             # Лимит не возвращаем: GigaChat на ответ уже потратился, иначе
@@ -2708,6 +3107,11 @@ async def on_message(event: MessageCreated):
                 balance_markdown(reply),
                 [build_feedback_attachment()] if asked else None,
             )
+            # Счётчик триала: показываем, сколько осталось, и не даём упёрнуться
+            # в лимит без подписки (не чаще раза в сутки).
+            nudge = trial_purchase_nudge(user_id)
+            if nudge:
+                await send_text(target, nudge, [build_tariffs_attachment(user_id)])
     except Exception as e:  # noqa: BLE001
         logger.error("Ошибка при ответе пользователю %s: %s", user_id, e)
         refund_message(user_id, source)
