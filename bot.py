@@ -541,10 +541,10 @@ def trial_countdown(user: dict) -> dict:
     """Точный счётчик пробного периода: сколько осталось и пора ли в витрину.
 
     Возвращает {"active", "expired", "days", "hours", "minutes", "total_hours",
-    "soon", "text", "ends"}. Для пользователя вне триала active=False.
+    "soon", "text", "ends", "bar"}. Для пользователя вне триала active=False.
     """
     out = {"active": False, "expired": False, "days": 0, "hours": 0, "minutes": 0,
-           "total_hours": 0, "soon": False, "text": "", "ends": ""}
+           "total_hours": 0, "soon": False, "text": "", "ends": "", "bar": ""}
     if user.get("plan") != "trial" or not user.get("trial_until"):
         out["expired"] = bool(user.get("trial_until")) and user.get("plan") == "free"
         return out
@@ -558,19 +558,34 @@ def trial_countdown(user: dict) -> dict:
         return out
 
     total_min = int(left.total_seconds() // 60)
+    days = left.days
+    hours = left.seconds // 3600
+    minutes = (left.seconds % 3600) // 60
     out.update(
         active=True,
-        days=left.days,
-        hours=left.seconds // 3600,
-        minutes=(left.seconds % 3600) // 60,
+        days=days,
+        hours=hours,
+        minutes=minutes,
         total_hours=total_min // 60,
     )
     out["soon"] = out["total_hours"] <= TRIAL_SOON_HOURS
 
-    if out["days"] > 0:
-        out["text"] = f"**{out['days']} дн. {out['hours']} ч.**"
+    # Точный таймер: «6 дн. 23 ч. 45 мин.», «4 ч. 12 мин.», «осталось меньше минуты».
+    if days > 0:
+        out["text"] = f"**{days} дн. {hours} ч. {minutes} мин.**"
+    elif hours > 0:
+        out["text"] = f"**{hours} ч. {minutes} мин.**"
+    elif minutes > 0:
+        out["text"] = f"**{minutes} мин.**"
     else:
-        out["text"] = f"**{out['hours']} ч. {out['minutes']} мин.**"
+        out["text"] = "**меньше минуты**"
+
+    # Визуальная шкала прогресса из эмодзи: 7 клеток. Зелёные 🟩 = оставшиеся
+    # дни (чем больше времени, тем зеленее), белые ⬜ = уже пройденные дни.
+    remaining_days = (out["total_hours"] + 23) // 24  # ceil(total_hours/24)
+    remaining_days = max(0, min(TRIAL_DAYS, remaining_days))
+    used_cells = TRIAL_DAYS - remaining_days
+    out["bar"] = "🟩" * remaining_days + "⬜" * used_cells
     return out
 
 
@@ -588,7 +603,10 @@ def trial_counter_line(user: dict) -> str:
         return "⌛ Пробный период уже использован — доступен бесплатный лимит и платные тарифы"
 
     left_msgs = max(TRIAL_DAILY_LIMIT - int(user.get("daily_used") or 0), 0)
-    line = f"⌛ До конца пробного периода: {cd['text']} (до {cd['ends']})"
+    line = (
+        f"⏳ Пробный тариф: осталось {cd['text']} (до {cd['ends']})\n"
+        f"   {cd['bar']}"
+    )
     if cd["soon"]:
         line += (
             f"\n🔥 Триал почти закончился, а сегодня осталось ещё {left_msgs} сообщений. "
@@ -603,7 +621,7 @@ def trial_counter_line(user: dict) -> str:
 
 
 def trial_progress_line(user: dict) -> str:
-    """Наглядная шкала триала: день N из 7 и сколько осталось."""
+    """Наглядная шкала триала: день N из 7 и сколько осталось (с эмодзи-шкалой)."""
     if is_admin(user["user_id"]):
         return "• Пробный период: 👑 не ограничен"
     cd = trial_countdown(user)
@@ -612,21 +630,14 @@ def trial_progress_line(user: dict) -> str:
         return f"• Пробный период: {used} · доступен бесплатный лимит {FREE_AFTER_TRIAL_LIMIT} сообщ./день"
     spent_days = max(TRIAL_DAYS - cd["total_hours"] // 24, 0)
     day_no = min(TRIAL_DAYS - spent_days, TRIAL_DAYS)
-    filled = min(max(day_no, 0), TRIAL_DAYS)
-    bar = "▓" * filled + "░" * (TRIAL_DAYS - filled)
     return (
-        f"• Пробный период: день {day_no} из {TRIAL_DAYS} · {bar} · "
+        f"• Пробный тариф: день {day_no} из {TRIAL_DAYS} · {cd['bar']} · "
         f"осталось {cd['text']}"
     )
 
 
 def trial_purchase_nudge(user_id: int) -> str:
-    """Мягкое напоминание о тарифе, пока триал идёт.
-
-    Показываем не чаще раза в сутки и только когда времени или дневного лимита
-    действительно мало: пользователь успевает оформить подписку, а не упирается
-    в стену «лимит исчерпан». Пустая строка — напоминать не нужно.
-    """
+    """Мягкое напоминание о тарифе, пока триал идёт."""
     if is_admin(user_id):
         return ""
     user = get_user_by_id(user_id)
@@ -648,6 +659,48 @@ def trial_purchase_nudge(user_id: int) -> str:
         f"Сегодня тебе доступно ещё **{left_msgs}** сообщ.\n"
         "Оформи тариф заранее: лимиты, PRO-роли и картинки останутся с тобой. 🌸"
     )
+
+
+def get_trial_status_view(user: dict) -> str:
+    """Развёрнутая карточка статуса пробного тарифа по кнопке «⏳ Остаток триала»."""
+    if is_admin(user["user_id"]):
+        return (
+            f"👑 Привет, {DEVELOPER_NAME}! У тебя владельческий доступ — "
+            "пробный период для тебя не ограничен, все функции открыты."
+        )
+    cd = trial_countdown(user)
+    lines = [f"⏳ **Пробный тариф в {BOT_NAME}**"]
+    if cd["expired"]:
+        lines += [
+            "",
+            f"Твой 7-дневный пробный период завершился {format_dt_ru(user.get('trial_until'))}.",
+            f"Сейчас действует бесплатный лимит — {FREE_AFTER_TRIAL_LIMIT} сообщений в день.",
+            "",
+            "Выбрать тариф и продолжить без пауз можно на витрине ниже.",
+        ]
+    elif not cd["active"]:
+        lines += ["", "Пробный период уже использован — доступен бесплатный лимит и платные тарифы."]
+    else:
+        lines += [
+            "",
+            f"⏳ Пробный тариф: осталось **{cd['text']}**",
+            f"📅 Активен до **{cd['ends']}**",
+            f"Шкала прогресса: {cd['bar']}",
+            f"🆓 Дневной лимит: использовано **{user.get('daily_used')}** из **{TRIAL_DAILY_LIMIT}** сообщений.",
+            "",
+            "Когда таймер дойдёт до нуля — PRO-роли закроются, но тариф можно оформить в любой момент.",
+        ]
+    return "\n".join(lines)
+
+
+def build_trial_attachment():
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="💎 Оформить подписку", payload="open_tariffs", intent=Intent.POSITIVE),
+            CallbackButton(text="👤 Профиль", payload="open_profile"),
+        ],
+        [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
+    ]).pack()
 
 
 def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first_name: str = "") -> dict:
@@ -1964,6 +2017,9 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
             CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
         ],
+        [
+            CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
+        ],
     ]
     if is_admin(user_id):
         buttons.append([
@@ -3210,12 +3266,21 @@ async def typing_loop(chat_id: int | None, stop_event: asyncio.Event):
             continue
 
 
-async def send_trial_warning_msg(target: dict, trial_until_iso: str):
+async def send_trial_warning_msg(target: dict, trial_until_iso: str, user: dict | None = None):
     end_str = format_dt_ru(trial_until_iso)
+    cd_text = ""
+    bar_line = ""
+    if user:
+        cd = trial_countdown(user)
+        if cd["active"] or cd["expired"]:
+            cd_text = f"\n⏳ Осталось: **{cd['text']}** (до {cd['ends']})."
+            if cd["bar"]:
+                bar_line = f"\n   {cd['bar']}"
     await send_text(
         target,
         (
-            f"⏰ Напоминаю с заботой: твой бесплатный пробный период в **{BOT_NAME}** закончится **{end_str}** (осталось меньше суток).\n"
+            f"⏰ Напоминаю с заботой: твой бесплатный пробный период в **{BOT_NAME}** заканчивается через 24 часа ({end_str}).{cd_text}{bar_line}\n"
+            "Успей протестировать все функции или продлить подписку! "
             "После этого останутся 5 бесплатных сообщений в день, а PRO-роли (Бизнес, Соцсети и др.) закроются. "
             "Выбрать тариф заранее можно на витрине ниже! 🌸"
         ),
@@ -3224,14 +3289,14 @@ async def send_trial_warning_msg(target: dict, trial_until_iso: str):
     )
 
 
-async def send_trial_expired_msg(target: dict):
+async def send_trial_expired_msg(target: dict, user: dict | None = None):
     await send_text(
         target,
         (
             f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n"
             f"Теперь действует базовый бесплатный режим ({FREE_AFTER_TRIAL_LIMIT} сообщений в день с базовыми ролями).\n\n"
             "Если тебе понравилось общаться, работать с документами или вести соцсети вместе со мной — "
-            "ты можешь в любой момент выбрать подходящий тариф на витрине ниже! 💎"
+            "оформи полную подписку на витрине ниже: счёт придёт сразу, оплата через ЮKassa! 💎"
         ),
         [build_tariffs_attachment()],
         notify=False,
@@ -3243,10 +3308,10 @@ async def notify_trial_milestones(target: dict, user: dict):
         return
     if user.get("_just_expired_trial"):
         user["_just_expired_trial"] = False
-        await send_trial_expired_msg(target)
+        await send_trial_expired_msg(target, user)
     elif user.get("_warn_last_day_trial"):
         user["_warn_last_day_trial"] = False
-        await send_trial_warning_msg(target, user.get("trial_until", ""))
+        await send_trial_warning_msg(target, user.get("trial_until", ""), user)
 
 
 async def background_trial_watcher():
@@ -3275,7 +3340,7 @@ async def background_trial_watcher():
                             "WHERE user_id = ? AND plan = 'trial'", (user_id,)
                         )
                     try:
-                        await send_trial_expired_msg(target)
+                        await send_trial_expired_msg(target, u)
                     except Exception as send_err:  # noqa: BLE001
                         logger.error("Ошибка уведомления об окончании триала %s: %s", user_id, send_err)
 
@@ -3283,7 +3348,7 @@ async def background_trial_watcher():
                     with db() as conn:
                         conn.execute("UPDATE users SET trial_warned = 1 WHERE user_id = ?", (user_id,))
                     try:
-                        await send_trial_warning_msg(target, u["trial_until"])
+                        await send_trial_warning_msg(target, u["trial_until"], u)
                     except Exception as send_err:  # noqa: BLE001
                         logger.error("Ошибка предупреждения о триале %s: %s", user_id, send_err)
 
@@ -3335,6 +3400,8 @@ async def on_bot_started(event: BotStarted):
 
     trial_end_str = format_dt_ru(user.get("trial_until"))
     trial_hours = TRIAL_DAILY_LIMIT
+    trial_cd = trial_countdown(user)
+    trial_bar = f"\n   Шкала: {trial_cd['bar']}" if trial_cd.get("bar") else ""
     welcome = (
         f"Добро пожаловать в **{BOT_NAME}**! 🌸\n"
         f"Меня с душой и мудростью создал разработчик **{DEVELOPER_NAME}**, чтобы я стал для тебя тёплой опорой, "
@@ -3349,8 +3416,9 @@ async def on_bot_started(event: BotStarted):
         "• 👥 **Приглашать друзей** — за каждого друга подарок ОБОИМ: тебе и другу\n"
         "• 🏆 **Топ-10 лидеров** и 🧩 **карточка «Кто мы в игре»** для совместных фото\n"
         "• 🌟 **Слушать твою обратную связь** — оценка и отзыв помогают мне становиться лучше\n\n"
-        f"🎁 **Тебе сразу включён бесплатный пробный период на {TRIAL_DAYS} дней** ({trial_hours} сообщений в день, все PRO-роли открыты)!\n"
-        f"📅 Он действует до **{trial_end_str}** — я напомню заранее и скажу, когда он подойдёт к концу.\n\n"
+        f"🎁 **Тебе сразу включён бесплатный пробный тариф на {TRIAL_DAYS} дней** ({trial_hours} сообщений в день, все PRO-роли открыты)!\n"
+        f"⏳ Осталось: {trial_cd['text']} (до **{trial_end_str}**){trial_bar}\n"
+        "Я напомню за 24 часа до конца и подскажу, когда он подойдёт. Кнопка «⏳ Остаток триала» в любом меню покажет точный счётчик.\n\n"
         "👇 **Выбери нужное направление кнопками ниже или просто напиши свой вопрос:**"
     )
     await send_text({"chat_id": event.chat_id}, welcome, [build_main_menu_attachment(u.user_id)])
@@ -3624,6 +3692,8 @@ async def on_callback(event: MessageCallback):
             f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
             build_main_menu_attachment(user_id),
         )
+    elif payload == "trial_status":
+        await edit_or_send(event, target, get_trial_status_view(user), build_trial_attachment())
     elif payload == "open_tariffs":
         await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
     elif payload == "open_reviews":
@@ -3769,6 +3839,8 @@ async def on_callback(event: MessageCallback):
 TRIAL_ASK_TRIGGERS = (
     "когда заканчивается пробный", "когда закончится пробный", "сколько осталось пробного",
     "сколько дней пробного", "до какого пробный", "конец пробного", "остаток пробного",
+    "остаток триала", "осталось триала", "сколько осталось триала", "пробный тариф",
+    "мой триал", "статус триала", "счётчик триала", "таймер пробного",
     "когда заканчивается пробный период", "сколько осталось пробного периода",
     "кончился пробный период",
 )
@@ -4148,21 +4220,7 @@ async def on_message(event: MessageCreated):
         return
 
     if _match(lower_text, TRIAL_ASK_TRIGGERS):
-        if user["plan"] == "trial":
-            reply_trial = (
-                f"🎁 Твой бесплатный пробный период в **{BOT_NAME}** {get_trial_status_text(user)}.\n"
-                f"Сейчас тебе доступно до **{TRIAL_DAILY_LIMIT} сообщений в день** и все PRO-роли (Бизнес, Соцсети и др.)! 🌸"
-            )
-        elif user["plan"] == "free":
-            exp = format_dt_ru(user.get("trial_until"))
-            reply_trial = (
-                f"🌸 Твой 7-дневный пробный период уже завершился **{exp}**.\n"
-                f"Сейчас действует базовый бесплатный режим ({FREE_AFTER_TRIAL_LIMIT} сообщений в день). Посмотреть тарифы можно на витрине ниже!"
-            )
-        else:
-            exp = format_dt_ru(user.get("plan_until"))
-            reply_trial = f"💎 У тебя уже подключён платный тариф **{user['plan'].upper()}** (активен до **{exp}**)."
-        await send_text(target, reply_trial, [build_tariffs_attachment(user_id)])
+        await send_text(target, get_trial_status_view(user), [build_trial_attachment()])
         return
 
     if _match(lower_text, TARIFF_TRIGGERS, max_len=30) or lower_text in ("/tariffs", "/buy"):
