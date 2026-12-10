@@ -1,5 +1,13 @@
+# Мессенджер MAX (webhook + long polling, прокси, файловые аттачменты)
 maxapi==1.2.4
+# HTTP-клиент для GigaChat (текст, Kandinsky-картинки, распознавание аудио)
 httpx
+# aiohttp-сервер: вебхук MAX + вебхук ЮKassa
 aiohttp
+# Выставление счетов и проверка webhook ЮKassa
 yookassa
+# Загрузка переменных окружения из .env
 python-dotenv
+# Google Таблицы (заявки и отзывы). Нужно ТОЛЬКО если задан GOOGLE_SERVICE_ACCOUNT_JSON;
+# без ключей и без этого пакета бот работает штатно — интеграция сама отключается.
+google-auth

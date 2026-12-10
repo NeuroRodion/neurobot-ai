@@ -4,6 +4,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import sqlite3
 import ssl
 import time
@@ -30,6 +31,7 @@ from maxapi.types.attachments.buttons import (
 )
 from maxapi.types.command import BotCommand
 from maxapi.types.input_media import InputMediaBuffer
+from maxapi.utils.deep_linking import create_start_link, decode_payload
 from maxapi.webhook.aiohttp import AiohttpMaxWebhook
 
 load_dotenv()
@@ -123,6 +125,53 @@ _IMAGE_SIGNATURES = (
     (b"GIF89a", "image/gif"),
     (b"BM", "image/bmp"),
 )
+
+# --- GigaChat: картинки (Kandinsky) и распознавание голоса ---
+# Чат, хранилище файлов и генерация живут на одном хосте, поэтому базовый URL
+# один: при смене окружения достаточно поменять GIGACHAT_API_BASE.
+GIGACHAT_AUTH_URL = os.getenv("GIGACHAT_AUTH_URL", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth").strip()
+GIGACHAT_API_BASE = os.getenv("GIGACHAT_API_BASE", "https://gigachat.devices.sberbank.ru/api/v1").rstrip("/")
+GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
+GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
+
+# Картинки: Kandinsky через GigaChat, Pollinations — запасной вариант.
+# gigachat | pollinations
+IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "gigachat").strip().lower()
+IMAGE_FALLBACK = os.getenv("IMAGE_FALLBACK", "1").strip() == "1"
+
+# Голосовые: GigaChat распознаёт ogg/opus/mp3/m4a/wav/webm, до 35 Мб на файл.
+VOICE_ENABLED = os.getenv("VOICE_ENABLED", "1").strip() == "1"
+VOICE_MAX_BYTES = int(float(os.getenv("VOICE_MAX_MB", "30")) * 1024 * 1024)
+VOICE_TIMEOUT = float(os.getenv("VOICE_TIMEOUT", "120"))
+# MAX сам умеет отдавать готовую транскрипцию голосового — ей пользуемся
+# в первую очередь: это быстрее GigaChat и не расходует токены.
+VOICE_USE_MAX_TRANSCRIPTION = os.getenv("VOICE_USE_MAX_TRANSCRIPTION", "1").strip() == "1"
+
+# --- Ежедневный бонус и рефералы ---
+BONUS_BASE_MESSAGES = int(os.getenv("BONUS_BASE_MESSAGES", "5"))
+# Растущая серия: за каждый подряд идущий день +1, но не больше потолка.
+BONUS_STREAK_STEP = int(os.getenv("BONUS_STREAK_STEP", "1"))
+BONUS_MAX_MESSAGES = int(os.getenv("BONUS_MAX_MESSAGES", "15"))
+# Сообщения к месячной квоте за каждого приглашённого друга.
+REF_BONUS_MESSAGES = int(os.getenv("REF_BONUS_MESSAGES", "50"))
+REF_BONUS_CAP = int(os.getenv("REF_BONUS_CAP", "10"))
+
+# --- Обратная связь ---
+# После скольких ответов бота просить оценку (0 — никогда не просить).
+FEEDBACK_EVERY = int(os.getenv("FEEDBACK_EVERY", "4"))
+# Минимальная длина текста, чтобы отзыв попал в публичный раздел.
+FEEDBACK_MIN_LENGTH = int(os.getenv("FEEDBACK_MIN_LENGTH", "20"))
+# Как часто владельцу разрешено рассылать просьбу об отзыве.
+REVIEW_ASK_COOLDOWN_DAYS = int(os.getenv("REVIEW_ASK_COOLDOWN_DAYS", "14"))
+REVIEW_ASK_LIMIT = int(os.getenv("REVIEW_ASK_LIMIT", "200"))
+
+# --- Google Таблицы (необязательно) ---
+# Без этих переменных бот работает штатно: логирование просто выключено.
+GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "").strip()
+GOOGLE_SERVICE_ACCOUNT_JSON = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+GOOGLE_TAB_PAYMENTS = os.getenv("GOOGLE_TAB_PAYMENTS", "Заявки").strip()
+GOOGLE_TAB_REVIEWS = os.getenv("GOOGLE_TAB_REVIEWS", "Отзывы").strip()
+GOOGLE_SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("AICompanionBot")
@@ -371,7 +420,20 @@ def init_db():
         for col_def in (
             "trial_warned INTEGER DEFAULT 0",
             "trial_expired_notified INTEGER DEFAULT 0",
-            "last_active_at TEXT"
+            "last_active_at TEXT",
+            # Ежедневный бонус: дата последней выдачи, серия и остаток на сегодня.
+            "bonus_date TEXT",
+            "bonus_streak INTEGER DEFAULT 0",
+            "bonus_extra INTEGER DEFAULT 0",
+            "answers_count INTEGER DEFAULT 0",
+            # Реферальная система.
+            "ref_by INTEGER",
+            "ref_count INTEGER DEFAULT 0",
+            "ref_extra INTEGER DEFAULT 0",
+            # Сбор обратной связи.
+            "awaiting_review INTEGER DEFAULT 0",
+            "feedback_requested_at TEXT",
+            "review_asked_at TEXT",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -386,11 +448,25 @@ def init_db():
             "payment_id TEXT PRIMARY KEY, user_id INTEGER, item_type TEXT, "
             "amount INTEGER, status TEXT DEFAULT 'pending', created_at TEXT)"
         )
+        # Оценки (rating) и текстовые отзывы (text) живут в одной таблице.
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS feedback ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, rating INTEGER, "
+            "text TEXT, source TEXT, published INTEGER DEFAULT 0, created_at TEXT)"
+        )
+        # Один приглашённый засчитывается один раз: UNIQUE по invitee_id.
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS referrals ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, inviter_id INTEGER, "
+            "invitee_id INTEGER UNIQUE, rewarded INTEGER DEFAULT 0, created_at TEXT)"
+        )
         # Индексы: без них выборки истории и статистика деградируют с ростом базы.
         c.execute("CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_active ON users(last_active_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_feedback_published ON feedback(published, id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_referrals_inviter ON referrals(inviter_id)")
 
 
 def format_dt_ru(iso_str: str) -> str:
@@ -460,6 +536,8 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
         if user["daily_reset_date"] != today_str:
             updates["daily_used"] = 0
             updates["daily_reset_date"] = today_str
+            # Вчерашний бонус сгорает вместе с дневным лимитом.
+            updates["bonus_extra"] = 0
         if user["monthly_reset_month"] != month_str:
             updates["monthly_used"] = 0
             updates["monthly_reset_month"] = month_str
@@ -587,19 +665,22 @@ def check_user_access(user: dict) -> tuple[bool, str]:
 
     if plan == "premium":
         return True, ""
+
+    extra = extra_quota(user)
+
     if plan == "basic":
-        if user["monthly_used"] < BASIC_MONTHLY_LIMIT:
+        if user["monthly_used"] < BASIC_MONTHLY_LIMIT or extra > 0:
             return True, ""
         return False, f"⏳ Месячный лимит тарифа Basic ({BASIC_MONTHLY_LIMIT} сообщ.) исчерпан. Выберите тариф на витрине ниже:"
     if plan == "trial":
-        if user["daily_used"] < TRIAL_DAILY_LIMIT:
+        if user["daily_used"] < TRIAL_DAILY_LIMIT or extra > 0:
             return True, ""
         return False, (
             f"⏳ Дневной лимит пробного периода ({TRIAL_DAILY_LIMIT} сообщ.) на сегодня исчерпан.\n"
             f"Ваш пробный период {get_trial_status_text(user)}. Выберите тариф на витрине ниже:"
         )
 
-    if user["daily_used"] < FREE_AFTER_TRIAL_LIMIT:
+    if user["daily_used"] < FREE_AFTER_TRIAL_LIMIT or extra > 0:
         return True, ""
     return False, (
         f"⏳ Бесплатный лимит ({FREE_AFTER_TRIAL_LIMIT} сообщ./день) на сегодня закончился.\n"
@@ -619,40 +700,183 @@ def quota_rule(plan: str) -> tuple[str, int] | None:
     return None
 
 
-def reserve_message(user: dict) -> bool:
+def reserve_message(user: dict) -> str:
     """Атомарно списывает сообщение ДО запроса к модели.
 
     Условие в UPDATE закрывает гонку: два параллельных сообщения не смогут
     оба пройти проверку лимита, как при отдельном SELECT + UPDATE.
+
+    Возвращает источник списания: "unlimited", "base", "bonus", "ref" или ""
+    (отказ). Пустая строка ложна, поэтому старые проверки `if not ...`
+    продолжают работать без изменений.
     """
-    if is_admin(user["user_id"]) or user["plan"] == "premium":
+    user_id = user["user_id"]
+    if is_admin(user_id) or user["plan"] == "premium":
         with db() as conn:
             conn.execute(
                 "UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 "
-                "WHERE user_id = ?", (user["user_id"],)
+                "WHERE user_id = ?", (user_id,)
             )
-        return True
+        return "unlimited"
 
     rule = quota_rule(user["plan"])
     if not rule:
-        return True
+        return "unlimited"
     field, limit = rule
+    counters = "daily_used = daily_used + 1, monthly_used = monthly_used + 1"
     with db() as conn:
         cur = conn.execute(
-            f"UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 "
-            f"WHERE user_id = ? AND {field} < ?",
-            (user["user_id"], limit)
+            f"UPDATE users SET {counters} WHERE user_id = ? AND {field} < ?",
+            (user_id, limit)
         )
-        return cur.rowcount == 1
+        if cur.rowcount == 1:
+            return "base"
+        # Основной лимит выбран — расходуем бонус за вход, затем реферальный.
+        cur = conn.execute(
+            f"UPDATE users SET bonus_extra = bonus_extra - 1, {counters} "
+            "WHERE user_id = ? AND bonus_extra > 0",
+            (user_id,),
+        )
+        if cur.rowcount == 1:
+            return "bonus"
+        cur = conn.execute(
+            f"UPDATE users SET ref_extra = ref_extra - 1, {counters} "
+            "WHERE user_id = ? AND ref_extra > 0",
+            (user_id,),
+        )
+        if cur.rowcount == 1:
+            return "ref"
+    return ""
 
 
-def refund_message(user_id: int):
+def refund_message(user_id: int, source: str = "base"):
     """Возвращает списанное сообщение, если модель так и не ответила."""
+    counters = ("daily_used = MAX(daily_used - 1, 0), "
+                "monthly_used = MAX(monthly_used - 1, 0)")
+    column = {"bonus": "bonus_extra", "ref": "ref_extra"}.get(source)
+    if column:
+        with db() as conn:
+            conn.execute(
+                f"UPDATE users SET {column} = {column} + 1, {counters} WHERE user_id = ?",
+                (user_id,),
+            )
+        return
     with db() as conn:
-        conn.execute(
-            "UPDATE users SET daily_used = MAX(daily_used - 1, 0), "
-            "monthly_used = MAX(monthly_used - 1, 0) WHERE user_id = ?", (user_id,)
+        conn.execute(f"UPDATE users SET {counters} WHERE user_id = ?", (user_id,))
+
+
+# === БОНУС ЗА ВХОД И РЕФЕРАЛЫ ===
+def extra_quota(user: dict) -> int:
+    """Сколько сообщений сверх лимита есть у пользователя в запасе."""
+    return int(user.get("bonus_extra") or 0) + int(user.get("ref_extra") or 0)
+
+
+def daily_bonus_status(user: dict) -> tuple[bool, int, int]:
+    """(доступен сегодня, серия, сколько добавится)."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    streak = int(user.get("bonus_streak") or 0)
+    if user.get("bonus_date") == today:
+        return False, streak, 0
+    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    # Серия продолжается, если вчерашний бонус взят вчера, а не тремя днями ранее.
+    next_streak = streak + 1 if user.get("bonus_date") == yesterday else 1
+    amount = min(BONUS_BASE_MESSAGES + BONUS_STREAK_STEP * (next_streak - 1), BONUS_MAX_MESSAGES)
+    return True, next_streak, amount
+
+
+def claim_daily_bonus(user_id: int) -> tuple[int, int] | None:
+    """Атомарно выдаёт бонус. None, если сегодня бонус уже забран.
+
+    Условие `bonus_date <> today` в UPDATE не даёт выдать бонус дважды, если
+    пользователь нажал кнопку два раза одновременно.
+    """
+    now = datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    with db() as conn:
+        row = conn.execute("SELECT bonus_date, bonus_streak FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        if not row or row["bonus_date"] == today:
+            return None
+        next_streak = (int(row["bonus_streak"] or 0) + 1) if row["bonus_date"] == yesterday else 1
+        amount = min(BONUS_BASE_MESSAGES + BONUS_STREAK_STEP * (next_streak - 1), BONUS_MAX_MESSAGES)
+        cur = conn.execute(
+            "UPDATE users SET bonus_date = ?, bonus_streak = ?, "
+            "bonus_extra = MAX(COALESCE(bonus_extra, 0), 0) + ? "
+            "WHERE user_id = ? AND COALESCE(bonus_date, '') <> ?",
+            (today, next_streak, amount, user_id, today),
         )
+        if cur.rowcount != 1:
+            return None
+    return next_streak, amount
+
+
+def referral_link(user_id: int) -> str:
+    """Ссылка приглашения: MAX передаст payload при первом запуске бота другом."""
+    username = _bot_username()
+    if not username:
+        return ""
+    try:
+        return create_start_link(username, f"ref_{user_id}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось собрать реферальную ссылку: %s", exc)
+        return ""
+
+
+def _bot_username() -> str:
+    global _bot_username_cache
+    if _bot_username_cache is None:
+        try:
+            _bot_username_cache = (getattr(bot.me, "username", "") or "").strip() if bot.me else ""
+        except Exception:  # noqa: BLE001
+            _bot_username_cache = ""
+    return _bot_username_cache
+
+
+def _extract_ref_id(payload: str | None) -> int | None:
+    """Достаёт ID пригласившего из payload deep-ссылки."""
+    if not payload:
+        return None
+    candidates = [payload]
+    try:
+        candidates.append(decode_payload(payload))
+    except Exception:  # noqa: BLE001
+        pass
+    for item in candidates:
+        match = re.search(r"ref[_-](\d{3,20})", item or "")
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def register_referral(invitee_id: int, inviter_id: int) -> bool:
+    """Привязывает приглашённого и начисляет награду пригласившему.
+
+    Возвращает True, если приглашение засчитано впервые.
+    """
+    if not inviter_id or inviter_id == invitee_id:
+        return False
+    now_iso = datetime.now().isoformat()
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM users WHERE user_id = ?", (inviter_id,)).fetchone():
+            return False
+        exists = conn.execute("SELECT 1 FROM referrals WHERE invitee_id = ?", (invitee_id,)).fetchone()
+        if exists:
+            return False
+        try:
+            conn.execute(
+                "INSERT INTO referrals (inviter_id, invitee_id, rewarded, created_at) VALUES (?, ?, 1, ?)",
+                (inviter_id, invitee_id, now_iso),
+            )
+        except sqlite3.IntegrityError:
+            return False
+        conn.execute("UPDATE users SET ref_by = ? WHERE user_id = ? AND ref_by IS NULL", (inviter_id, invitee_id))
+        conn.execute(
+            "UPDATE users SET ref_count = COALESCE(ref_count, 0) + 1, "
+            "ref_extra = COALESCE(ref_extra, 0) + ? "
+            "WHERE user_id = ? AND COALESCE(ref_count, 0) < ?",
+            (REF_BONUS_MESSAGES, inviter_id, REF_BONUS_CAP),
+        )
+    return True
 
 
 def save_history(user_id: int, role: str, content: str):
@@ -680,6 +904,7 @@ def get_history(user_id: int) -> list[dict]:
 # === ЧАСТЬ 3: ИНТЕГРАЦИЯ С GIGACHAT И ЮKASSA ===
 _gigachat_token = None
 _gigachat_token_expires = datetime.min
+_bot_username_cache: str | None = None
 
 
 async def get_gigachat_token() -> str:
@@ -687,7 +912,7 @@ async def get_gigachat_token() -> str:
     if _gigachat_token and datetime.now() < _gigachat_token_expires:
         return _gigachat_token
 
-    url = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+    url = GIGACHAT_AUTH_URL
     headers = {
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
@@ -695,7 +920,7 @@ async def get_gigachat_token() -> str:
         "Authorization": f"Basic {GIGACHAT_CREDENTIALS}"
     }
     async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
-        resp = await client.post(url, headers=headers, data={"scope": "GIGACHAT_API_PERS"})
+        resp = await client.post(url, headers=headers, data={"scope": GIGACHAT_SCOPE})
         resp.raise_for_status()
         data = resp.json()
         _gigachat_token = data["access_token"]
@@ -708,14 +933,14 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     history = get_history(user_id)
     messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": user_text}]
 
-    url = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
+    url = f"{GIGACHAT_API_BASE}/chat/completions"
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
         "Authorization": f"Bearer {token}"
     }
     payload = {
-        "model": "GigaChat",
+        "model": GIGACHAT_MODEL,
         "messages": messages,
         "temperature": 0.75
     }
@@ -728,6 +953,293 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     if not reply.startswith("DRAW:"):
         save_history(user_id, "assistant", reply)
     return reply
+
+
+async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
+                        timeout: float = 60.0) -> str:
+    """Низкоуровневый запрос к GigaChat: возвращает содержимое ответа модели."""
+    token = await get_gigachat_token()
+    payload: dict = {"model": GIGACHAT_MODEL, "messages": messages}
+    if function_call:
+        # Без "auto" модель не вызывает встроенные text2image и работу с файлами.
+        payload["function_call"] = function_call
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Authorization": f"Bearer {token}",
+    }
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=timeout) as client:
+        resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
+        if resp.status_code >= 400:
+            # Тело ответа GigaChat содержит причину (квота, доступ к файлу и т. п.).
+            logger.error("GigaChat HTTP %s: %.200s", resp.status_code, resp.text)
+            resp.raise_for_status()
+        return (resp.json()["choices"][0]["message"]["content"] or "").strip()
+
+
+async def gigachat_upload_file(data: bytes, filename: str, mime: str) -> str:
+    """Загружает файл в хранилище GigaChat и возвращает его идентификатор."""
+    token = await get_gigachat_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    files = {"file": (filename, data, mime)}
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as client:
+        resp = await client.post(
+            f"{GIGACHAT_API_BASE}/files",
+            headers=headers,
+            files=files,
+            data={"purpose": "general"},
+        )
+        if resp.status_code != 200:
+            logger.error("GigaChat: загрузка файла не удалась, HTTP %s: %.200s", resp.status_code, resp.text)
+            return ""
+        return str(resp.json().get("id") or "")
+
+
+async def gigachat_delete_file(file_id: str) -> None:
+    """Удаляет файл из хранилища: без этого оно разрастается с каждым запросом."""
+    try:
+        token = await get_gigachat_token()
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
+            await client.post(
+                f"{GIGACHAT_API_BASE}/files/{file_id}/delete",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Не удалось удалить файл %s из хранилища GigaChat: %s", file_id, exc)
+
+
+# === КАРТИНКИ: KANDINSKY ЧЕРЕZ GIGACHAT ===
+KANDINSKY_STYLE = (
+    "Ты — художник-иллюстратор. Ты умеешь рисовать изображения по описанию. "
+    "Если просят нарисовать, вызывай встроенную функцию генерации изображения, "
+    "а словами описывай результат коротко и тепло. Детали стиля бери из описания."
+)
+
+
+async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
+    """Рисует картинку встроенной функцией text2image (Kandinsky).
+
+    GigaChat отвечает текстом с тегом <img src="uuid">, а сам JPG лежит в
+    хранилище файлов: его скачивают отдельным запросом.
+    Возвращает (байты | None, причина отказа).
+    """
+    try:
+        content = await gigachat_chat(
+            [
+                {"role": "system", "content": KANDINSKY_STYLE},
+                {"role": "user", "content": f"Нарисуй: {prompt_en}"},
+            ],
+            function_call="auto",
+            timeout=IMAGE_DOWNLOAD_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Kandinsky: генерация не удалась: %s", exc)
+        return None, "unavailable"
+
+    match = re.search(r"<img[^>]+src=[\"']([^\"']+)[\"']", content)
+    file_id = match.group(1) if match else ""
+    if not file_id:
+        # Модель ответила словами: функция генерации не вызвана (например,
+        # не входит в тариф или промпт не похож на просьбу рисовать).
+        logger.warning("Kandinsky: в ответе нет идентификатора изображения")
+        return None, "not_image"
+
+    try:
+        token = await get_gigachat_token()
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=IMAGE_DOWNLOAD_TIMEOUT) as client:
+            resp = await client.get(
+                f"{GIGACHAT_API_BASE}/files/{file_id}/content",
+                headers={"Accept": "application/jpg", "Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code != 200:
+                logger.error("Kandinsky: скачивание не удалось, HTTP %s", resp.status_code)
+                return None, "error"
+            data = resp.content
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Kandinsky: не удалось скачать изображение: %s", exc)
+        return None, "error"
+
+    if not detect_image_mime(data):
+        logger.error("Kandinsky: в ответе не изображение: %.120r", data[:120])
+        return None, "not_image"
+
+    await gigachat_delete_file(file_id)
+    return data, ""
+
+
+# === ГОЛОС: РАСПОЗНАВАНИЕ ЧЕРЕZ GIGACHAT ===
+_AUDIO_SIGNATURES = (
+    (b"OggS", "audio/ogg", "ogg"),
+    (b"fLaC", "audio/flac", "flac"),
+    (b"ID3", "audio/mp3", "mp3"),
+    (b"RIFF", "audio/x-wav", "wav"),
+    (b"\xff\xf3", "audio/mp3", "mp3"),
+    (b"\xff\xfb", "audio/mp3", "mp3"),
+    (b"\xff\xf1", "audio/mp3", "mp3"),
+)
+
+TRANSCRIBE_PROMPT = (
+    "Ниже — голосовое сообщение. Распознай речь и верни ТОЛЬКО её точный текст "
+    "без пояснений, переводов, оценок и продолжения разговора. "
+    "Если разобрать слова невозможно, верни одну фразу: НЕРАЗБОРЧИВО"
+)
+
+
+def detect_audio_mime(data: bytes) -> tuple[str, str]:
+    """(MIME, расширение) по сигнатуре. GigaChat принимает ogg/opus/mp3/m4a/wav/webm."""
+    for sig, mime, ext in _AUDIO_SIGNATURES:
+        if data.startswith(sig):
+            if mime == "audio/ogg":
+                # Внутри Ogg лежит и Opus, и Vorbis: судим по содержимому.
+                head = data[:200]
+                if b"opus" in head:
+                    return "audio/opus", "opus"
+                return "audio/ogg", "ogg"
+            if mime == "audio/x-wav" and data[8:12] != b"WAVE":
+                continue
+            return mime, ext
+    if data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if b"M4A" in brand or b"mp4" in brand:
+            return "audio/x-m4a", "m4a"
+        return "audio/mp4", "mp4"
+    if data[:4] == b"\x1a\x45\xdf\xa3":  # EBML — это Matroska/WebM
+        return "audio/webm", "webm"
+    # Без подписи отдаём ogg: голосовые в мессенджерах почти всегда Opus в Ogg.
+    return "audio/opus", "ogg"
+
+
+async def transcribe_gigachat(audio: bytes) -> tuple[str, str]:
+    """Распознаёт голосовое. Возвращает (текст, причина отказа)."""
+    mime, ext = detect_audio_mime(audio)
+    file_id = await gigachat_upload_file(audio, f"voice.{ext}", mime)
+    if not file_id:
+        return "", "upload"
+    try:
+        content = await gigachat_chat(
+            [{"role": "user", "content": TRANSCRIBE_PROMPT, "attachments": [file_id]}],
+            function_call="auto",
+            timeout=VOICE_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("GigaChat Audio: распознавание не удалось: %s", exc)
+        return "", "error"
+    finally:
+        await gigachat_delete_file(file_id)
+
+    text = re.sub(r"\s+", " ", content).strip()
+    if not text or "НЕРАЗБОРЧИВО" in text.upper():
+        return "", "empty"
+    return text[:3000], ""
+
+
+# === GOOGLE ТАБЛИЦЫ: ЖУРНАЛ ЗАЯВОК И ОТЗЫВОВ (НЕОБЯЗАТЕЛЬНО) ===
+_google_state: dict = {"creds": None, "token": "", "token_exp": datetime.min, "checked": False}
+# Ссылки на фоновые задачи: без них event loop может собрать их до завершения.
+_bg_tasks: set = set()
+
+
+def _spawn(coro) -> None:
+    """Запускает задачу из обработчика, не роняя его, если цикла нет (тесты)."""
+    try:
+        task = asyncio.create_task(coro)
+    except RuntimeError:
+        coro.close()
+        return
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
+
+
+def _google_credentials():
+    """Собирает credentials сервисного аккаунта. None, если Google не настроен.
+
+    Переменная GOOGLE_SERVICE_ACCOUNT_JSON принимает и путь к файлу, и сам JSON.
+    Отсутствие файла, ключа или библиотеки — не ошибка: бот работает без журнала.
+    """
+    if not GOOGLE_SHEET_ID or not GOOGLE_SERVICE_ACCOUNT_JSON:
+        return None
+    try:
+        from google.oauth2 import service_account
+    except ImportError:
+        if not _google_state["checked"]:
+            logger.info("Библиотека google-auth не установлена — журнал в Google Таблицы отключён")
+        return None
+
+    raw = GOOGLE_SERVICE_ACCOUNT_JSON
+    try:
+        if os.path.isfile(raw):
+            creds = service_account.Credentials.from_service_account_file(raw, scopes=[GOOGLE_SHEETS_SCOPE])
+        else:
+            info = json.loads(raw)
+            creds = service_account.Credentials.from_service_account_info(info, scopes=[GOOGLE_SHEETS_SCOPE])
+        return creds
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Google Таблицы: не удалось прочитать ключ сервисного аккаунта: %s", exc)
+        return None
+
+
+def _google_access_token() -> str:
+    """Обновляет Bearer-токен по мере истечения. Синхронная часть — в потоке."""
+    from google.auth.transport.requests import Request
+
+    if _google_state["creds"] is None:
+        _google_state["creds"] = _google_credentials()
+    creds = _google_state["creds"]
+    if creds is None:
+        return ""
+    if _google_state["token"] and datetime.now() < _google_state["token_exp"]:
+        return _google_state["token"]
+    try:
+        creds.refresh(Request())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Google Таблицы: токен не получен: %s", exc)
+        return ""
+    _google_state["token"] = creds.token
+    # Токены Google живут час; страхуемся запасом.
+    _google_state["token_exp"] = datetime.now() + timedelta(minutes=50)
+    return creds.token
+
+
+async def google_log(tab: str, row: list) -> bool:
+    """Добавляет строку в лист. Тихо ничего не делает, если Google не настроен."""
+    if not GOOGLE_SHEET_ID:
+        return False
+    token = await asyncio.to_thread(_google_access_token)
+    if not token:
+        return False
+    range_ref = urllib.parse.quote(f"{tab}!A1", safe="!:")
+    url = (
+        f"https://sheets.googleapis.com/v4/spreadsheets/{GOOGLE_SHEET_ID}"
+        f"/values/{range_ref}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS"
+    )
+    body = {"values": [["" if cell is None else str(cell) for cell in row]]}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, headers={"Authorization": f"Bearer {token}"}, json=body)
+            if resp.status_code not in (200, 201):
+                logger.warning("Google Таблицы: HTTP %s: %.180s", resp.status_code, resp.text)
+                return False
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Google Таблицы: строка не записана: %s", exc)
+        return False
+
+
+def log_payment_sheet(payment_id: str, user_id: int, item_type: str, amount: int, status: str) -> None:
+    """Фоновая запись заявки в Google: не должна влиять на ответ вебхуку."""
+    if not GOOGLE_SHEET_ID:
+        return
+    row = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), payment_id, user_id, item_type,
+           f"{amount} RUB", status, BOT_NAME]
+    _spawn(google_log(GOOGLE_TAB_PAYMENTS, row))
+
+
+def log_review_sheet(user_id: int, rating: int | None, text: str, source: str) -> None:
+    if not GOOGLE_SHEET_ID:
+        return
+    row = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id,
+           "" if rating is None else rating, text, source, BOT_NAME]
+    _spawn(google_log(GOOGLE_TAB_REVIEWS, row))
 
 
 async def create_yookassa_payment(user_id: int, item_type: str, amount: int, description: str) -> str:
@@ -785,6 +1297,10 @@ def build_main_menu_attachment(user_id: int = 0):
         [
             CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
             CallbackButton(text="👤 Профиль", payload="open_profile")
+        ],
+        [
+            CallbackButton(text="🎁 Забрать бонус", payload="daily_bonus"),
+            CallbackButton(text="👥 Пригласить друга", payload="open_refer"),
         ],
         [
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
@@ -914,12 +1430,156 @@ def get_tariffs_showcase(user: dict) -> str:
     )
 
 
+# === СБОР ОБРАТНОЙ СВЯЗИ ===
+def save_feedback(user_id: int, rating: int | None = None, text: str = "", source: str = "button") -> int:
+    """Сохраняет оценку или отзыв. Отзыв с достаточной длиной публикуется сразу."""
+    text = (text or "").strip()[:1000]
+    published = 1 if len(text) >= FEEDBACK_MIN_LENGTH else 0
+    with db() as conn:
+        cur = conn.execute(
+            "INSERT INTO feedback (user_id, rating, text, source, published, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, rating, text, source, published, datetime.now().isoformat()),
+        )
+        feedback_id = int(cur.lastrowid or 0)
+    if text:
+        logger.info("Отзыв сохранён: user_id=%s, длина=%d, опубликован=%s", user_id, len(text), published)
+        log_review_sheet(user_id, rating, text, source)
+    return feedback_id
+
+
+def set_awaiting_review(user_id: int, waiting: bool) -> None:
+    with db() as conn:
+        conn.execute("UPDATE users SET awaiting_review = ? WHERE user_id = ?", (1 if waiting else 0, user_id))
+
+
+def get_published_reviews(limit: int = 6) -> list[dict]:
+    """Живые отзывы из базы: они показываются в разделе наряду с образцами."""
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT f.id, f.user_id, f.text, f.created_at, u.first_name, u.username "
+            "FROM feedback f LEFT JOIN users u ON u.user_id = f.user_id "
+            "WHERE f.published = 1 AND LENGTH(TRIM(f.text)) >= ? "
+            "ORDER BY f.id DESC LIMIT ?",
+            (FEEDBACK_MIN_LENGTH, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def feedback_stats() -> str:
+    """Сводка по обратной связи для владельца."""
+    with db() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0]
+        good = conn.execute("SELECT COUNT(*) FROM feedback WHERE rating = 1").fetchone()[0]
+        bad = conn.execute("SELECT COUNT(*) FROM feedback WHERE rating = -1").fetchone()[0]
+        texts = conn.execute("SELECT COUNT(*) FROM feedback WHERE published = 1").fetchone()[0]
+        last = [dict(r) for r in conn.execute(
+            "SELECT f.user_id, f.text, f.created_at, u.first_name FROM feedback f "
+            "LEFT JOIN users u ON u.user_id = f.user_id "
+            "WHERE LENGTH(TRIM(COALESCE(f.text, ''))) > 0 ORDER BY f.id DESC LIMIT 5"
+        ).fetchall()]
+    lines = [
+        f"🌟 **Обратная связь {BOT_NAME}**\n",
+        f"• Оценок всего: **{total}** (👍 {good} / 👎 {bad})",
+        f"• Публикуемых отзывов: **{texts}**\n",
+        "📝 **Последние отзывы:**",
+    ]
+    if not last:
+        lines.append("• Пока никто не написал.")
+    for item in last:
+        when = format_dt_ru(item.get("created_at"))
+        name = item.get("first_name") or str(item.get("user_id"))
+        lines.append(f"• **{name}** ({when}): {item['text'][:180]}")
+    return "\n".join(lines)
+
+
+def build_feedback_attachment():
+    """Кнопки оценки под ответом бота."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="👍 Понравилось", payload="fb:good", intent=Intent.POSITIVE),
+            CallbackButton(text="👎 Не очень", payload="fb:bad", intent=Intent.NEGATIVE),
+        ],
+        [CallbackButton(text="🌟 Написать отзыв", payload="review:ask")],
+    ]).pack()
+
+
+def build_review_ask_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="🚫 Отмена", payload="review:skip")],
+        [CallbackButton(text="🌟 К отзывам", payload="open_reviews")],
+    ]).pack()
+
+
+def review_request_targets(limit: int = REVIEW_ASK_LIMIT) -> tuple[list[dict], int]:
+    """Активные пользователи, которым ещё не просили отзыв недавно."""
+    cutoff = (datetime.now() - timedelta(days=REVIEW_ASK_COOLDOWN_DAYS)).isoformat()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT user_id, chat_id FROM users "
+            "WHERE user_id <> ? AND (review_asked_at IS NULL OR review_asked_at < ?) "
+            "ORDER BY last_active_at DESC LIMIT ?",
+            (ADMIN_ID, cutoff, limit),
+        ).fetchall()
+        skipped = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE user_id <> ? AND "
+            "(review_asked_at IS NOT NULL AND review_asked_at >= ?)",
+            (ADMIN_ID, cutoff),
+        ).fetchone()[0]
+    return [dict(r) for r in rows], int(skipped or 0)
+
+
+async def broadcast_review_request() -> tuple[int, int]:
+    """Рассылка от владельца: просьба оставить отзыв.
+
+    Темп — не больше 2 сообщений в секунду на диалог, как требует MAX.
+    """
+    targets, skipped = review_request_targets()
+    text = (
+        f"⭐ **{BOT_NAME}: поделитесь, пожалуйста, отзывом**\n\n"
+        "Поставьте, пожалуйста, отзыв: что понравилось в боте и чего не хватает? "
+        "Пара фраз поможет сделать его лучше, а ваш отзыв появится в разделе «Отзывы».\n\n"
+        "Нажмите кнопку ниже и напишите пару слов — это займёт минуту. 🌸"
+    )
+    sent = 0
+    for item in targets:
+        target = {"chat_id": item["chat_id"]} if item.get("chat_id") else {"user_id": item["user_id"]}
+        try:
+            await send_text(target, text, [build_review_ask_cta_attachment()], notify=False)
+            with db() as conn:
+                conn.execute(
+                    "UPDATE users SET review_asked_at = ? WHERE user_id = ?",
+                    (datetime.now().isoformat(), item["user_id"]),
+                )
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Не удалось отправить просьбу об отзыве user_id=%s: %s", item["user_id"], exc)
+        # Уважаем лимит MAX: 2 сообщения в секунду в один диалог.
+        await asyncio.sleep(MESSAGE_RATE_DELAY)
+    logger.info("Рассылка просьбы об отзыве: отправлено %s, пропущено %s", sent, skipped)
+    return sent, skipped
+
+
+def build_review_ask_cta_attachment():
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="🌟 Написать отзыв", payload="review:ask", intent=Intent.POSITIVE)],
+        [CallbackButton(text="🚫 Не сейчас", payload="review:skip")],
+    ]).pack()
+
+
 def get_reviews_text(user: dict) -> str:
     lines = [
         f"🌟 **Отзывы пользователей {BOT_NAME}**",
         "",
     ]
-    for item in REVIEWS:
+    live = get_published_reviews()
+    for item in live:
+        name = (item.get("first_name") or "").strip()[:40] or "Аноним"
+        lines.append(f"★★★★★ **{name}**")
+        lines.append(f"«{item['text'].strip()}»")
+        lines.append("")
+    shown = len(live)
+    for item in REVIEWS[: max(0, 5 - shown)]:
         lines.append(f"{item['stars']} **{item['name']}**")
         lines.append(f"«{item['text']}»")
         lines.append("")
@@ -930,14 +1590,20 @@ def get_reviews_text(user: dict) -> str:
 
 
 def build_reviews_attachment(user_id: int = 0):
-    return ButtonsPayload(buttons=[
+    rows = [
+        [CallbackButton(text="🌟 Написать свой отзыв", payload="review:ask")],
         [
             CallbackButton(text="💎 Витрина тарифов", payload="open_tariffs"),
             CallbackButton(text="🎭 Все роли", payload="open_modes"),
         ],
         [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
-    ]).pack()
-
+    ]
+    if is_admin(user_id):
+        rows.insert(1, [
+            CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
+            CallbackButton(text="📊 Сводка отзывов", payload="admin_feedback"),
+        ])
+    return ButtonsPayload(buttons=rows).pack()
 
 
 def get_modes_text(user: dict) -> str:
@@ -966,14 +1632,99 @@ def get_profile_text(user: dict) -> str:
             exp = format_dt_ru(user.get("plan_until"))
             status_line = f"💎 **{plan.upper()}** (активен до **{exp}**)"
 
+    bonus_today, streak, next_amount = daily_bonus_status(user)
+    if bonus_today:
+        bonus_line = f"🎁 Бонус за вход сегодня **не забран** (+{next_amount} сообщ., серия {streak})"
+    else:
+        bonus_line = (
+            f"🎁 Бонус за вход сегодня уже забран (серия {int(user.get('bonus_streak') or 0)}, "
+            f"в запасе {int(user.get('bonus_extra') or 0)} сообщ.)"
+        )
+    ref_extra = int(user.get("ref_extra") or 0)
+    ref_line = (
+        f"👥 Приглашено друзей: **{int(user.get('ref_count') or 0)}**, "
+        f"бонусных сообщений от них: **{ref_extra}**"
+    )
+
     return (
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
         f"• Ваш цифровой ID: `{user['user_id']}`\n"
         f"• Статус подписки: {status_line}\n"
         f"• Текущая роль: **{CHARACTERS[user['active_mode']]['name']}**\n"
         f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
-        f"• Использовано за месяц: **{user['monthly_used']}** сообщ."
+        f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
+        f"{bonus_line}\n"
+        f"{ref_line}"
     )
+
+
+def get_bonus_text(user: dict) -> str:
+    bonus_today, streak, amount = daily_bonus_status(user)
+    extra = int(user.get("bonus_extra") or 0)
+    if not bonus_today:
+        return (
+            f"🎁 Бонус за сегодня уже забран!\n"
+            f"Серия: **{int(user.get('bonus_streak') or 0)}** дн. подряд, в запасе **{extra}** сообщ.\n"
+            "Возвращайся завтра — серия продолжится, и бонус станет больше. 🌸"
+        )
+    return (
+        f"🎁 **Бонус за вход в {BOT_NAME}**\n"
+        f"Забирай **+{amount} сообщений** сверх дневного лимита.\n"
+        f"Серия подряд: **{streak - 1}** дн. → сегодня станет **{streak}**.\n"
+        f"Сейчас в запасе: **{extra}** сообщ.\n\n"
+        "Чем длиннее серия, тем больше бонус — максимум "
+        f"**{BONUS_MAX_MESSAGES}** сообщений в день."
+    )
+
+
+def build_bonus_attachment(user: dict):
+    bonus_today, _, _ = daily_bonus_status(user)
+    rows = []
+    if bonus_today:
+        rows.append([CallbackButton(text="🎁 Забрать бонус", payload="daily_bonus", intent=Intent.POSITIVE)])
+    rows.append([
+        CallbackButton(text="👥 Пригласить друга", payload="open_refer"),
+        CallbackButton(text="👤 Профиль", payload="open_profile"),
+    ])
+    rows.append([CallbackButton(text="⬅️ В главное меню", payload="main_menu")])
+    return ButtonsPayload(buttons=rows).pack()
+
+
+def get_refer_text(user: dict) -> str:
+    link = referral_link(user["user_id"])
+    invited = int(user.get("ref_count") or 0)
+    extra = int(user.get("ref_extra") or 0)
+    lines = [
+        f"👥 **Пригласи друга в {BOT_NAME}**",
+        "",
+        f"• За каждого друга, который зайдёт по твоей ссылке: **+{REF_BONUS_MESSAGES} сообщений** к твоему лимиту.",
+        f"• Друг получит обычный подарок — **{TRIAL_DAYS} дней** пробного периода со всеми PRO-ролями.",
+        f"• Максимум по этой программе: **{REF_BONUS_CAP}** приглашений, сейчас у тебя **{invited}**.",
+        f"• Бонусных сообщений в запасе: **{extra}**.",
+        "",
+    ]
+    if link:
+        lines.append(f"🔗 Твоя личная ссылка: `{link}`")
+        lines.append("Отправь её другу в MAX — при первом запуске бота я вас познакомлю.")
+    else:
+        lines.append(
+            "🔗 Ссылка пока недоступна: боту нужен username. "
+            "Попроси владельца включить его в настройках бота MAX."
+        )
+    return "\n".join(lines)
+
+
+def build_refer_attachment(user: dict):
+    link = referral_link(user["user_id"])
+    rows = []
+    if link:
+        rows.append([LinkButton(text="🔗 Открыть бота другом", url=link)])
+        rows.append([ClipboardButton(text="📋 Скопировать ссылку", payload=link[:1000])])
+    rows.append([
+        CallbackButton(text="💎 Витрина тарифов", payload="open_tariffs"),
+        CallbackButton(text="⬅️ Меню", payload="main_menu"),
+    ])
+    return ButtonsPayload(buttons=rows).pack()
 
 
 # === ЧАСТЬ 5: ОТПРАВКА С УЧЁТОМ ОГРАНИЧЕНИЙ MAX ===
@@ -1163,59 +1914,19 @@ async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
     return None, last_reason
 
 
-async def send_generated_image(target: dict, prompt_en: str) -> bool:
-    """Отправляет картинку вложением. Возвращает True, если пользователь её получил.
+async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
+    """Отправляет байты картинки вложением MAX.
 
     Внешние URL в типе image официально описаны в схеме MAX, но в захваченных
     реальных payload помечены как forbidden, поэтому надёжный путь один:
     POST /uploads -> токен -> вложение. Его и делает InputMediaBuffer.
-    Ссылку-фолбэк не отдаём: она ведёт на тот же лимит и покажет ошибку.
     """
-    allowed, waited = await _image_gate.acquire()
-    if not allowed:
-        await send_text(
-            target,
-            "🎨 Художник сейчас занят: сервис картинок умеет рисовать не чаще "
-            f"одной картинки примерно в минуту и очередь уже расписана "
-            f"примерно на {int(waited)} с. Напиши, пожалуйста, чуть позже — "
-            "я обязательно рисую тебе то, что задумано! 🌸"
-        )
-        return False
-
-    if waited > 1:
-        logger.info("Ожидание слота генерации: %.0f с", waited)
-
-    encoded = urllib.parse.quote(prompt_en)
-    img_url = (
-        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
-        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
-    )
-
-    data, reason = await fetch_image_bytes(img_url)
-    if not data:
-        text = {
-            "limit": (
-                "🎨 Сервис картинок только что взял паузу — он рисует не чаще одной "
-                "картинки в минуту. Попробуй попросить ещё раз через минутку, "
-                "я сохраню твою задумку! 🌸"
-            ),
-            "unavailable": (
-                "🎨 Художник временно недоступен: сервис генерации отвечает ошибкой. "
-                "Попробуй, пожалуйста, чуть позже! 🌸"
-            ),
-        }.get(reason) or (
-            "🎨 Не получилось получить картинку. Попробуй описать желаемое "
-            "чуть иначе или повтори запрос позже! 🌸"
-        )
-        await send_text(target, text)
-        return False
-
     try:
         # Расширение в имени важно: сервер MAX смотрит на него при приёме файла.
         mime = detect_image_mime(data) or "image/jpeg"
         ext = IMAGE_EXTENSIONS.get(mime, "jpg")
         await bot.send_message(
-            text="🎨 Вот картинка по твоему желанию, солнышко:",
+            text=caption,
             attachments=[InputMediaBuffer(data, filename=f"image.{ext}", type="image")],
             **target,
         )
@@ -1228,6 +1939,72 @@ async def send_generated_image(target: dict, prompt_en: str) -> bool:
             "ответил ошибкой. Попробуй, пожалуйста, ещё раз! 🌸"
         )
         return False
+
+
+async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
+    """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с."""
+    allowed, waited = await _image_gate.acquire()
+    if not allowed:
+        return None, "queue"
+    if waited > 1:
+        logger.info("Ожидание слота генерации: %.0f с", waited)
+    encoded = urllib.parse.quote(prompt_en)
+    img_url = (
+        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
+        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+    )
+    return await fetch_image_bytes(img_url)
+
+
+async def send_generated_image(target: dict, prompt_en: str) -> bool:
+    """Рисует и отправляет картинку. Возвращает True, если пользователь её получил.
+
+    По умолчанию работает Kandinsky через GigaChat (тот же ключ, что и для
+    текстов), Pollinations остаётся запасным вариантом: у него жёсткий
+    бесплатный лимит, но он не требует ключа.
+    """
+    data: bytes | None = None
+    reason = ""
+
+    if IMAGE_PROVIDER != "pollinations":
+        data, reason = await generate_image_gigachat(prompt_en)
+        if not data and not IMAGE_FALLBACK:
+            reason = reason or "unavailable"
+        elif not data:
+            logger.info("Kandinsky недоступен (%s), пробую Pollinations", reason or "unknown")
+
+    if not data and (IMAGE_FALLBACK or IMAGE_PROVIDER == "pollinations"):
+        data, reason = await _image_via_pollinations(prompt_en)
+
+    if not data:
+        text = {
+            "queue": (
+                "🎨 Художник сейчас занят: сервис картинок умеет рисовать не чаще "
+                "одной картинки примерно в минуту и очередь уже расписана. "
+                "Напиши, пожалуйста, чуть позже — я обязательно рисую тебе то, "
+                "что задумано! 🌸"
+            ),
+            "limit": (
+                "🎨 Сервис картинок только что взял паузу — он рисует не чаще одной "
+                "картинки в минуту. Попробуй попросить ещё раз через минутку, "
+                "я сохраню твою задумку! 🌸"
+            ),
+            "unavailable": (
+                "🎨 Художник временно недоступен: сервис генерации отвечает ошибкой. "
+                "Попробуй, пожалуйста, чуть позже! 🌸"
+            ),
+            "not_image": (
+                "🎨 Не получилось: генератор не распознал в запросе просьбу рисовать. "
+                "Попробуй описать желаемое проще — например, «нарисуй рыжего лиса в снегу». 🌸"
+            ),
+        }.get(reason) or (
+            "🎨 Не получилось получить картинку. Попробуй описать желаемое "
+            "чуть иначе или повтори запрос позже! 🌸"
+        )
+        await send_text(target, text)
+        return False
+
+    return await _deliver_image(target, data, "🎨 Вот картинка по твоему желанию, солнышко:")
 
 
 async def edit_or_send(event, target: dict, text: str, attachment=None, *, notification: str | None = None):
@@ -1384,22 +2161,53 @@ async def send_tariffs_view(target: dict, user: dict):
 async def on_bot_started(event: BotStarted):
     u = event.user
     logger.info("Вход в бота: user_id=%s", u.user_id)
+    is_new = not get_user_by_id(u.user_id)
     user = get_or_create_user(
         u.user_id, event.chat_id,
         getattr(u, "username", "") or "",
         getattr(u, "first_name", "") or "",
     )
     await notify_admin_new_user(user)
+
+    # Deep-ссылка вида https://max.ru/<bot>?start=ref_<id> знакомит приглашённого
+    # с тем, кто его позвал, и начисляет бонус пригласившему.
+    ref_id = _extract_ref_id(getattr(event, "payload", None))
+    if ref_id and is_new:
+        if register_referral(u.user_id, ref_id):
+            logger.info("Реферал засчитан: inviter=%s, invitee=%s", ref_id, u.user_id)
+            _spawn(send_text(
+                delivery_target(get_user_by_id(ref_id) or {"user_id": ref_id, "chat_id": ref_id}),
+                f"🎉 Ура! По твоей ссылке пришёл друг. Начисляю **+{REF_BONUS_MESSAGES} сообщений** к твоему лимиту. "
+                f"Всего приглашено: **{int((get_user_by_id(ref_id) or {}).get('ref_count') or 0)}**. Так держать! 🌸",
+                notify=False,
+            ))
+
     trial_end_str = format_dt_ru(user.get("trial_until"))
+    trial_hours = TRIAL_DAILY_LIMIT
     welcome = (
         f"Добро пожаловать в **{BOT_NAME}**! 🌸\n"
         f"Меня с душой и мудростью создал разработчик **{DEVELOPER_NAME}**, чтобы я стал для тебя тёплой опорой, "
         "умным собеседником и надёжным помощником в работе, бизнесе, играх и жизни.\n\n"
-        f"🎁 Тебе сразу включён **бесплатный пробный период на {TRIAL_DAYS} дней** ({TRIAL_DAILY_LIMIT} сообщений в день)!\n"
-        f"📅 Пробный период действует до **{trial_end_str}** — я обязательно напомню заранее и сообщу, когда он подойдёт к концу.\n\n"
+        "**Что я умею:**\n"
+        f"• 🎨 **Рисовать картинки** по описанию (Kandinsky) — просто попроси: «нарисуй…»\n"
+        "• 🎤 **Понимать голосовые** — можешь не печатать, пришли аудио и я разберу текст\n"
+        f"• 🎭 **{len(CHARACTERS)} ролей собеседников**: забота и психология, учёба, бизнес, соцсети, Авито, TikTok, игры и квесты\n"
+        f"• 🎁 **Бонус за вход** каждый день — сверх дневного лимита, серия увеличивает подарок\n"
+        "• 👥 **Приглашать друзей** — за каждого друга бонусные сообщения тебе, а другу — пробный период\n"
+        "• 🌟 **Слушать твою обратную связь** — оценка и отзыв помогают мне становиться лучше\n\n"
+        f"🎁 **Тебе сразу включён бесплатный пробный период на {TRIAL_DAYS} дней** ({trial_hours} сообщений в день, все PRO-роли открыты)!\n"
+        f"📅 Он действует до **{trial_end_str}** — я напомню заранее и скажу, когда он подойдёт к концу.\n\n"
         "👇 **Выбери нужное направление кнопками ниже или просто напиши свой вопрос:**"
     )
     await send_text({"chat_id": event.chat_id}, welcome, [build_main_menu_attachment(u.user_id)])
+
+    if is_new:
+        bonus_today, _, _ = daily_bonus_status(user)
+        if bonus_today:
+            await asyncio.sleep(MESSAGE_RATE_DELAY)
+            await send_text(
+                {"chat_id": event.chat_id}, get_bonus_text(user), [build_bonus_attachment(user)]
+            )
 
 
 @dp.message_callback()
@@ -1438,6 +2246,67 @@ async def on_callback(event: MessageCallback):
         await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
     elif payload == "open_reviews":
         await edit_or_send(event, target, get_reviews_text(user), build_reviews_attachment(user_id))
+    elif payload == "daily_bonus":
+        result = claim_daily_bonus(user_id)
+        if result is None:
+            fresh = get_or_create_user(user_id, chat_id or 0)
+            await edit_or_send(
+                event, target,
+                f"🎁 Бонус на сегодня уже забран!\nВ запасе **{extra_quota(fresh)}** сообщ.\n"
+                "Новый бонус появится завтра — серия не должна прерываться. 🌸",
+                build_bonus_attachment(fresh),
+            )
+        else:
+            streak, amount = result
+            fresh = get_or_create_user(user_id, chat_id or 0)
+            await edit_or_send(
+                event, target,
+                f"🎉 Бонус забран: **+{amount} сообщений** сверх лимита!\n"
+                f"Серия подряд: **{streak}** дн. Теперь в запасе **{extra_quota(fresh)}** сообщ. "
+                "Заходи завтра — станет ещё больше. 🌸",
+                build_bonus_attachment(fresh),
+            )
+    elif payload == "open_refer":
+        await edit_or_send(event, target, get_refer_text(user), build_refer_attachment(user))
+    elif payload in ("fb:good", "fb:bad"):
+        save_feedback(user_id, 1 if payload == "fb:good" else -1, source="rating")
+        await edit_or_send(
+            event, target,
+            "🌸 Спасибо, что оценил(а)! Если хочешь, расскажи пару словами, что понравилось "
+            "или что стоит исправить — я передам это создателю.",
+            build_feedback_attachment(),
+        )
+    elif payload == "review:ask":
+        set_awaiting_review(user_id, True)
+        await edit_or_send(
+            event, target,
+            "🌟 Расскажи, пожалуйста, пара словами, что тебе понравилось в боте "
+            "или что стоит исправить.\n\nПросто напиши текст следующим сообщением — "
+            "он попадёт в раздел «Отзывы». Если передумал(а), нажми «Отмена».",
+            build_review_ask_attachment(),
+        )
+    elif payload == "review:skip":
+        set_awaiting_review(user_id, False)
+        await edit_or_send(
+            event, target,
+            "🌿 Хорошо, не будем. Возвращайся, когда захочешь поделиться мнением!",
+            build_main_menu_attachment(user_id),
+        )
+    elif payload == "admin_feedback":
+        if not is_admin(user_id):
+            return
+        await edit_or_send(event, target, feedback_stats(), build_reviews_attachment(user_id))
+    elif payload == "admin_ask_reviews":
+        if not is_admin(user_id):
+            return
+        sent_count, skipped = await broadcast_review_request()
+        await edit_or_send(
+            event, target,
+            f"📣 Готово: просьбу об отзыве получили **{sent_count}** пользователей.\n"
+            f"Пропущено (недавно просили или отказались): **{skipped}**.\n"
+            "Ответы приходят в раздел «Отзывы» и, если настроено, в Google Таблицы. 🌸",
+            build_reviews_attachment(user_id),
+        )
     elif payload == "open_modes":
         await edit_or_send(event, target, get_modes_text(user), build_modes_attachment(user))
     elif payload == "open_profile":
@@ -1558,6 +2427,57 @@ def _match(lower_text: str, phrases: tuple[str, ...], *, max_len: int = 40) -> b
     return False
 
 
+async def recognize_voice(msg) -> tuple[str, str]:
+    """Достаёт текст из голосовых вложений сообщения.
+
+    Возвращает (распознанный текст, сообщение об отказе). Сначала пробуем
+    транскрипцию от самого MAX — она приходит в обновлении и не тратит токены;
+    если её нет, качаем аудио и отправляем в GigaChat.
+    """
+    audios = [a for a in (getattr(msg, "attachments", None) or [])
+              if str(getattr(a, "type", "")).lower() in ("audio", "voice")]
+    if not audios:
+        return "", ""
+
+    note = ""
+    for att in audios:
+        ready = (getattr(att, "transcription", None) or "").strip()
+        if ready and VOICE_USE_MAX_TRANSCRIPTION:
+            logger.info("Голосовое распознано средствами MAX")
+            return ready[:3000], ""
+
+        payload = getattr(att, "payload", None)
+        url = (getattr(payload, "url", "") or "") if payload is not None else ""
+        if not url:
+            note = ("🎤 Голосовое дошло, но доступ к файлу не пришёл — не смог его распознать. "
+                    "Продублируй, пожалуйста, мысль текстом. 🌸")
+            continue
+
+        try:
+            data = await bot.download_bytes(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Не удалось скачать голосовое: %s", exc)
+            note = ("🎤 Не удалось скачать голосовое сообщение. Попробуй ещё раз или напиши текстом. 🌸")
+            continue
+        if not data:
+            note = "🎤 Голосовое пришло пустым — я не услышал звук. 🌸"
+            continue
+        if len(data) > VOICE_MAX_BYTES:
+            note = ("🎤 Голосовое получилось слишком длинным для распознавания. "
+                    "Разбей, пожалуйста, на пару сообщений. 🌸")
+            continue
+
+        text, reason = await transcribe_gigachat(data)
+        if text:
+            logger.info("Голосовое распознано через GigaChat: %d знаков", len(text))
+            return text, ""
+        logger.warning("GigaChat Audio не распознал голосовое: %s", reason or "unknown")
+        note = ("🎤 Не смог разобрать голосовое — слишком тихо, шумно или длинно. "
+                "Напиши, пожалуйста, текстом, и я сразу отвечу. 🌸")
+
+    return "", note or "🎤 Не удалось распознать голосовое сообщение. Напиши, пожалуйста, текстом. 🌸"
+
+
 @dp.message_created()
 async def on_message(event: MessageCreated):
     msg = event.message
@@ -1583,11 +2503,49 @@ async def on_message(event: MessageCreated):
     await notify_admin_new_user(user)
     await notify_trial_milestones(target, user)
 
+    # Пользователь согласился написать отзыв: следующее сообщение — он и есть.
+    if text and int(user.get("awaiting_review") or 0) == 1:
+        set_awaiting_review(user_id, False)
+        save_feedback(user_id, text=text, source="request")
+        if len(text) >= FEEDBACK_MIN_LENGTH:
+            reply_text = (
+                "🌟 Спасибо большое за отзыв! Он уже в разделе «Отзывы» — "
+                "создатель бота обязательно его прочитает. Пусть твои слова помогут "
+                "кому-то решиться заглянуть сюда. 💛"
+            )
+        else:
+            reply_text = (
+                f"🌸 Спасибо! Чтобы отзыв появился в публичном разделе, нужно хотя бы "
+                f"{FEEDBACK_MIN_LENGTH} знаков — напиши чуть подробнее, если захочешь."
+            )
+        await send_text(target, reply_text, [build_main_menu_attachment(user_id)])
+        return
+
+    # Голосовые: сначала готовая транскрипция MAX, затем GigaChat Audio.
+    if not text and VOICE_ENABLED:
+        voice_text, voice_note = await recognize_voice(msg)
+        if voice_text:
+            text = voice_text
+            lower_text = text.lower()
+            await send_text(
+                target,
+                f"🎤 Я услышал голосовое и разобрал его так:\n«{balance_markdown(text)}»\n"
+                f"Отвечаю ниже. Если распознал неточно — поправь меня текстом. 🌸",
+            )
+        elif voice_note:
+            await send_text(
+                target,
+                voice_note,
+                [build_main_menu_attachment(user_id)],
+            )
+            return
+
     # Не-текстовые сообщения: иначе бот молча игнорирует фото/голос.
     if not text:
         await send_text(
             target,
-            "🌸 Я пока понимаю только текст. Напиши, пожалуйста, сообщением — и я с радостью помогу!",
+            "🌸 Я пока понимаю текст и голосовые сообщения. Фото и стикеры, к сожалению, "
+            "пока не вижу — напиши или пришли голосовое, и я с радостью отвечу!",
             [build_main_menu_attachment(user_id)],
         )
         return
@@ -1703,7 +2661,8 @@ async def on_message(event: MessageCreated):
         return
 
     # Атомарный арбитр лимита: списываем до запроса к модели.
-    if not reserve_message(user):
+    source = reserve_message(user)
+    if not source:
         # Берём причину из свежего снимка: в старом лимит мог быть ещё не исчерпан.
         fresh = get_user_by_id(user_id) or user
         _, fresh_reason = check_user_access(fresh)
@@ -1731,10 +2690,27 @@ async def on_message(event: MessageCreated):
             if not drawn:
                 logger.info("Картинка не выдана пользователю %s", user_id)
         else:
-            await send_text(target, balance_markdown(reply))
+            # Каждое FEEDBACK_EVERY-е сообщение просим оценку: так сбор
+            # обратной связи не превращается в спам под каждым ответом.
+            asked = False
+            if FEEDBACK_EVERY > 0 and not is_admin(user_id):
+                with db() as conn:
+                    conn.execute(
+                        "UPDATE users SET answers_count = COALESCE(answers_count, 0) + 1 WHERE user_id = ?",
+                        (user_id,),
+                    )
+                    total = conn.execute(
+                        "SELECT answers_count FROM users WHERE user_id = ?", (user_id,)
+                    ).fetchone()
+                asked = bool(total) and int(total[0] or 0) % FEEDBACK_EVERY == 0
+            await send_text(
+                target,
+                balance_markdown(reply),
+                [build_feedback_attachment()] if asked else None,
+            )
     except Exception as e:  # noqa: BLE001
         logger.error("Ошибка при ответе пользователю %s: %s", user_id, e)
-        refund_message(user_id)
+        refund_message(user_id, source)
         await send_text(
             target,
             "Прости, мой хороший, я на секунду задумался и произошла небольшая техническая заминка. Попробуй написать ещё раз чуть позже! 🌸"
@@ -1856,6 +2832,9 @@ async def yookassa_webhook(request: web.Request):
                     "UPDATE users SET unlocked_modes = ?, active_mode = ? WHERE user_id = ?",
                     (json.dumps(modes), m_key, user_id),
                 )
+
+        # Заявка об оплате уходит и в Google-таблицу (если она настроена).
+        log_payment_sheet(payment_id, user_id, item_type, paid_amount, "succeeded")
 
         user = get_user_by_id(user_id)
         if user:
