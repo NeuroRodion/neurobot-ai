@@ -99,6 +99,13 @@ EXPRESS_DAYS = 3
 # TARIFF_EXPRESS_PRICE — основная переменная окружения для цены Экспресса.
 EXPRESS_PRICE = int(os.getenv("TARIFF_EXPRESS_PRICE", os.getenv("EXPRESS_PRICE", "79")) or 79)
 
+# === АНТИ-СПАМ ЗАЩИТА ===
+# Если обычный пользователь отправил больше ANTISPAM_MAX запросов за ANTISPAM_WINDOW
+# секунд подряд — включается кулдаун на ANTISPAM_COOLDOWN минут.
+ANTISPAM_MAX = 5                 # сообщений/нажатий подряд
+ANTISPAM_WINDOW_SECONDS = 10     # окно в секундах
+ANTISPAM_COOLDOWN_MINUTES = 5    # кулдаун в минутах
+
 # MAX: не более 2 сообщений в секунду в один диалог.
 MESSAGE_RATE_DELAY = 0.6
 # MAX: лимит текста сообщения — 4000 символов. Держим запас.
@@ -414,6 +421,99 @@ def maintenance_mode() -> bool:
     return get_bool_setting("flag_maintenance", False)
 
 
+# === АНТИ-СПАМ ЗАЩИТА ===
+def antispam_enabled() -> bool:
+    return get_bool_setting("flag_antispam", True)
+
+
+def count_antispam_triggers() -> int:
+    with db() as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'stat_antispam'"
+        ).fetchone()
+    if not row:
+        return 0
+    try:
+        return int(row["value"])
+    except (TypeError, ValueError):
+        return 0
+
+
+def antispam_gate(user_id: int, user: dict | None = None) -> tuple[bool, bool]:
+    """Проверка анти-спама для запроса пользователя.
+
+    Возвращает (разрешено, только что_сработало). Если пользователь админ или
+    анти-спам выключен — всегда разрешено. Обычный: если в окне более ANTISPAM_MAX
+    запросов — ставит кулдаун на ANTISPAM_COOLDOWN_MINUTES и возвращает False.
+    Во время кулдауна возвращает (False, False) — игнорируем без повторов.
+    """
+    now = datetime.now()
+    if is_admin(user_id) or not antispam_enabled():
+        return True, False
+
+    # Проверяем текущий кулдаун.
+    with db() as conn:
+        row = conn.execute(
+            "SELECT antispam_until, antispam_times FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        until_str = row["antispam_until"] if row else None
+        cur_times_raw = row["antispam_times"] if row else None
+
+    if until_str:
+        try:
+            until = datetime.fromisoformat(until_str)
+        except (TypeError, ValueError):
+            until = None
+        if until and now < until:
+            # Кулдаун активен.
+            return False, False
+
+    # Разбираем времена последних запросов.
+    times = []
+    if cur_times_raw:
+        try:
+            times = json.loads(cur_times_raw)
+            times = [t for t in times if isinstance(t, str)]
+        except (ValueError, TypeError):
+            times = []
+
+    # Оставляем только те, что в окне.
+    window_start = (now - timedelta(seconds=ANTISPAM_WINDOW_SECONDS)).timestamp()
+    times = [t for t in times if _iso_ts(t) >= window_start]
+
+    # Сработала защита, если в окне уже ANTISPAM_MAX запросов.
+    prior_in_window = len(times)
+    times.append(now.isoformat())
+    triggered = prior_in_window >= ANTISPAM_MAX
+
+    with db() as conn:
+        if triggered:
+            until_dt = now + timedelta(minutes=ANTISPAM_COOLDOWN_MINUTES)
+            # Ставим кулдаун, обнуляя окно, и считаем срабатывание.
+            conn.execute(
+                "UPDATE users SET antispam_until = ?, antispam_times = ? WHERE user_id = ?",
+                (until_dt.isoformat(), json.dumps([]), user_id),
+            )
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('stat_antispam', '1') "
+                "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)"
+            )
+            return False, True
+        # Храним последние ANTISPAM_MAX+1 времён.
+        conn.execute(
+            "UPDATE users SET antispam_times = ? WHERE user_id = ?",
+            (json.dumps(times[-ANTISPAM_MAX - 1:]), user_id),
+        )
+    return True, False
+
+
+def _iso_ts(value: str) -> float:
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
 # === ЧАСТЬ 2: БАЗА ДАННЫХ, СТАТИСТИКА И УЧЁТ ЛИМИТОВ ===
 @contextmanager
 def db():
@@ -484,6 +584,9 @@ def init_db():
             "used_promocodes TEXT DEFAULT '[]'",
             # Счётчик использования функций для «Популярности» (json: section->count).
             "usage_stats TEXT DEFAULT '{}'",
+            # Анти-спам: временные метки последних запросов (json-список) и кулдаун.
+            "antispam_times TEXT DEFAULT '[]'",
+            "antispam_until TEXT",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -895,6 +998,8 @@ def seed_default_settings():
         "flag_winback": "1",
         "flag_notify_payment": "1",
         "flag_notify_newuser": "0",
+        "flag_antispam": "1",
+        "stat_antispam": "0",
     }
     with db() as conn:
         for k, v in defaults.items():
@@ -1059,6 +1164,7 @@ def get_admin_stats_report() -> str:
         promo_total = c.execute("SELECT COUNT(*) FROM promocodes").fetchone()[0]
         promo_used = c.execute("SELECT COALESCE(SUM(used_count), 0) FROM promocodes").fetchone()[0]
         winback_count = c.execute("SELECT COUNT(*) FROM users WHERE winback_sent = 1").fetchone()[0]
+        antispam_count = count_antispam_triggers()
 
     item_names = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс"}
     lines = [
@@ -1099,9 +1205,10 @@ def get_admin_stats_report() -> str:
         f"• 🚫 Заблокировано: **{banned_count}**",
         f"• Оценок ответов: **{fb_total}** (👍 {fb_good} / 👎 {fb_bad})",
         "",
-        "🎟 **Промокоды и авто-дожим**",
+        "🎟 **Промокоды, авто-дожим и защита**",
         f"• Промокодов создано: **{promo_total}**, активаций: **{promo_used}**",
         f"• Авто-дожим отправлен: **{winback_count}** польз.",
+        f"• 🛡️ Срабатываний анти-спама: **{antispam_count}** ({'Вкл' if get_bool_setting('flag_antispam', True) else 'Выкл'})",
         "",
         "🧾 **Последние оплаты**",
     ]
@@ -1174,7 +1281,10 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="🧲 Авто-дожим", payload="admin_winback_toggle"),
         ],
         [
+            CallbackButton(text="🛡️ Анти-спам", payload="admin_antispam_toggle"),
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
+        ],
+        [
             CallbackButton(text="💎 Витрина", payload="open_tariffs"),
         ],
         [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
@@ -4091,29 +4201,7 @@ async def on_bot_started(event: BotStarted):
                 notify=False,
             ))
 
-    trial_end_str = format_dt_ru(user.get("trial_until"))
-    trial_hours = TRIAL_DAILY_LIMIT
-    trial_cd = trial_countdown(user)
-    trial_bar = f"\n   Шкала: {trial_cd['bar']}" if trial_cd.get("bar") else ""
-    welcome = (
-        f"Добро пожаловать в **{BOT_NAME}**! 🌸\n"
-        f"Меня с душой и мудростью создал разработчик **{DEVELOPER_NAME}**, чтобы я стал для тебя тёплой опорой, "
-        "умным собеседником и надёжным помощником в работе, бизнесе, играх и жизни.\n\n"
-        "**Что я умею:**\n"
-        f"• 🎨 **Рисовать картинки** по описанию (Kandinsky) — просто попроси: «нарисуй…»\n"
-        "• 🎤 **Понимать голосовые** — можешь не печатать, пришли аудио и я разберу текст\n"
-        "• ✂️ **Короче / Проще** — сжимаю и объясняю проще любой мой ответ кнопкой\n"
-        "• 🧩 **Быстрые шаблоны** — выжимка текста, «переписать красиво», «исправить ошибки», «наговори на бегу»\n"
-        f"• 🎭 **{len(CHARACTERS)} ролей собеседников**: забота и психология, учёба, бизнес, соцсети, Авито, TikTok, игры и квесты\n"
-        f"• 🎁 **Бонус за вход** каждый день — сверх дневного лимита, серия увеличивает подарок\n"
-        "• 👥 **Приглашать друзей** — за каждого друга подарок ОБОИМ: тебе и другу\n"
-        "• 🏆 **Топ-10 лидеров** и 🧩 **карточка «Кто мы в игре»** для совместных фото\n"
-        "• 🌟 **Слушать твою обратную связь** — оценка и отзыв помогают мне становиться лучше\n\n"
-        f"🎁 **Тебе сразу включён бесплатный пробный тариф на {TRIAL_DAYS} дней** ({trial_hours} сообщений в день, все PRO-роли открыты)!\n"
-        f"⏳ Осталось: {trial_cd['text']} (до **{trial_end_str}**){trial_bar}\n"
-        "Я напомню за 24 часа до конца и подскажу, когда он подойдёт. Кнопка «⏳ Остаток триала» в любом меню покажет точный счётчик.\n\n"
-        "👇 **Выбери нужное направление кнопками ниже или просто напиши свой вопрос:**"
-    )
+    welcome = build_start_message(user)
     await send_text({"chat_id": event.chat_id}, welcome, [build_main_menu_attachment(u.user_id)])
 
     if is_new:
@@ -4123,6 +4211,58 @@ async def on_bot_started(event: BotStarted):
             await send_text(
                 {"chat_id": event.chat_id}, get_bonus_text(user), [build_bonus_attachment(user)]
             )
+
+
+def build_start_message(user: dict) -> str:
+    """Стартовое сообщение: 3 блока (Что умею, Пробный доступ, Тарифы) + меню-клавиатура."""
+    trial_cd = trial_countdown(user)
+    trial_bar = trial_cd.get("bar", "") if trial_cd.get("active") else ""
+
+    # Блок 1: возможности.
+    abilities = "".join([
+        "💬 **Умный собеседник** с памятью диалога\n",
+        "🎨 **Рисую картинки и аватарки** через Kandinsky\n",
+        "🎙 **Понимаю голосовые** и озвучиваю ответы\n",
+        "✨ **Фишки и роли**: мемы, «Объясни на пальцах», прожарка\n",
+        "⚡ **Быстрые шаблоны**: выжимка, переписать, исправить",
+    ])
+
+    # Блок 2: пробный доступ.
+    if is_admin(user["user_id"]):
+        trial_block = "👑 У тебя владельческий доступ — бесплатный период не ограничен."
+    elif trial_cd.get("active"):
+        trial_block = (
+            f"⏳ Пробный тариф активен: осталось **{trial_cd['text']}** "
+            f"(до {format_dt_ru(user.get('trial_until'))}).\n"
+        )
+        if trial_bar:
+            trial_block += f"   {trial_bar}"
+    else:
+        trial_block = (
+            f"🎁 Тебе включён **бесплатный 7-дневный пробный тариф** ({TRIAL_DAILY_LIMIT} сообщений/день, "
+            f"все PRO-роли открыты).\n⏳ Осталось: {trial_cd['text']}."
+        )
+
+    # Блок 3: тарифы из БД.
+    b_price = get_price_basic()
+    p_price = get_price_premium()
+    e_price = get_price_express()
+    tariffs = (
+        f"🔥 **Экспресс (3 дня)** — {e_price} ₽\n"
+        f"⚡ **Базовый (30 дней)** — {b_price} ₽\n"
+        f"👑 **VIP / Максимум** — {p_price} ₽\n"
+        "Подробности и оплата — в витрине тарифов."
+    )
+
+    return (
+        f"👋 **Привет! Вот что я умею:**\n"
+        f"{abilities}\n\n"
+        f"🎁 **Ваш бесплатный доступ**\n"
+        f"{trial_block}\n\n"
+        f"💎 **Тарифы и цены после пробного периода**\n"
+        f"{tariffs}\n\n"
+        "👇 Нажми нужную кнопку ниже или просто напиши мне — помогу с радостью!"
+    )
 
 
 @dp.message_callback()
@@ -4152,6 +4292,18 @@ async def on_callback(event: MessageCallback):
         return
     if maintenance_mode() and not is_admin(user_id):
         await edit_or_send(event, target, "🛠 Идёт плановое обновление бота, скоро вернёмся!", None)
+        return
+
+    # Анти-спам защита: кнопки тоже считаются запросами.
+    allowed_antispam, just_triggered = antispam_gate(user_id, user)
+    if just_triggered:
+        await edit_or_send(
+            event, target,
+            "⏳ Слишком много запросов подряд! Сработала защита от спама, подождите 5 минут",
+            None,
+        )
+        return
+    if not allowed_antispam:
         return
 
     if payload == "admin_stats":
@@ -4266,6 +4418,17 @@ async def on_callback(event: MessageCallback):
         new_val = not get_bool_setting("flag_winback", True)
         set_bool_setting("flag_winback", new_val)
         await edit_or_send(event, target, f"🧲 Авто-дожим: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
+    elif payload == "admin_antispam_toggle":
+        if str(user_id) != str(ADMIN_ID):
+            return
+        new_val = not get_bool_setting("flag_antispam", True)
+        set_bool_setting("flag_antispam", new_val)
+        await edit_or_send(
+            event, target,
+            f"🛡️ Анти-спам: **{'Вкл' if new_val else 'Выкл'}**.\n"
+            f"Срабатываний защиты: **{count_antispam_triggers()}**.",
+            build_admin_panel_attachment(user_id),
+        )
     elif payload == "admin_backup":
         if str(user_id) != str(ADMIN_ID):
             return
@@ -5025,6 +5188,19 @@ async def on_message(event: MessageCreated):
     if maintenance_mode() and not is_admin(user_id):
         if text and int(user.get("awaiting_review") or 0) != 1:
             await send_text(target, "🛠 Идёт плановое обновление бота, скоро вернёмся!")
+        return
+
+    # Анти-спам защита: проверяем частоту запросов (кроме админа).
+    allowed_antispam, just_triggered = antispam_gate(user_id, user)
+    if just_triggered:
+        await send_text(
+            target,
+            "⏳ Слишком много запросов подряд! Сработала защита от спама, подождите 5 минут",
+            notify=False,
+        )
+        return
+    if not allowed_antispam:
+        # Кулдаун активен — игнорируем, не тратя токены и не спамя ответами.
         return
 
     # Пользователь согласился написать отзыв: следующее сообщение — он и есть.
