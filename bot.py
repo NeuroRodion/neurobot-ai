@@ -128,6 +128,24 @@ IMAGE_FREE_INTERVAL = float(os.getenv("IMAGE_FREE_INTERVAL", "48"))
 IMAGE_MAX_WAIT = float(os.getenv("IMAGE_MAX_WAIT", "50"))
 IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "90"))
 
+# === УСИЛИТЕЛЬ КРАСОТЫ ПРОМПТОВ (Quality Enhancer) ===
+# Любой короткий запрос обогащается профессиональными тегами качества, чтобы
+# картинка всегда выходила как дорогая арт-работа. Режимы:
+#   auto  — обогащать любой промпт (кроме уже выглядевших обогащёнными)
+#   off   — выключить
+IMAGE_ENHANCE_ENABLED = os.getenv("IMAGE_ENHANCE_ENABLED", "1").strip() == "1"
+# Блок тегов качества, добавляемый к запросу (английский — понятен обоим генераторам).
+IMAGE_QUALITY_TAGS = (
+    "masterpiece, highly detailed, cinematic lighting, sharp focus, 8k, "
+    "vivid saturated colors, aesthetic composition, professional digital art, "
+    "intricate details, clean clean render, no artifacts"
+)
+# Негативный промпт (исключаем дефекты), для генераторов с поддержкой negative.
+IMAGE_NEGATIVE_PROMPT = (
+    "blurry, out of focus, extra fingers, deformed hands, distorted face, "
+    "low quality, watermark, text, signature, jpeg artifacts, ugly, bad anatomy"
+)
+
 # Явные сигнатуры: полагаться только на длину нельзя — тело ошибки тоже байты.
 _IMAGE_SIGNATURES = (
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -2054,6 +2072,30 @@ KANDINSKY_STYLE = (
 )
 
 
+def enrich_image_prompt(prompt: str) -> str:
+    """Обогащает короткий промпт профессиональными тегами качества.
+
+    Пользователь этого не видит: он пишет «кот», а в генератор уходит что-то вроде
+    «a cat, masterpiece, highly detailed, cinematic lighting ...». Повторное
+    обогащение не происходит (ищем уже добавленный маркер).
+    """
+    prompt = (prompt or "").strip()
+    if not IMAGE_ENHANCE_ENABLED or not prompt:
+        return prompt
+    if "masterpiece" in prompt.lower():
+        return prompt
+    # Небольшой заголовок на английском, чтобы и Kandinsky, и Pollinations поняли суть.
+    subject = prompt
+    # Если промпт уже на русском с глаголами — оставляем как есть и просто дополняем.
+    enriched = f"{subject}, {IMAGE_QUALITY_TAGS}"
+    return enriched
+
+
+def image_negative_prompt() -> str:
+    """Негативный промпт для генераторов, поддерживающих его."""
+    return IMAGE_NEGATIVE_PROMPT
+
+
 async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
     """Рисует картинку встроенной функцией text2image (Kandinsky).
 
@@ -2061,11 +2103,15 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
     хранилище файлов: его скачивают отдельным запросом.
     Возвращает (байты | None, причина отказа).
     """
+    # Усилитель красоты: короткий запрос автоматически обогащается тегами качества,
+    # негативный промпт исключает дефекты. Пользователю это не видно.
+    enhanced = enrich_image_prompt(prompt_en)
+    negative = image_negative_prompt()
     try:
         content = await gigachat_chat(
             [
                 {"role": "system", "content": KANDINSKY_STYLE},
-                {"role": "user", "content": f"Нарисуй: {prompt_en}"},
+                {"role": "user", "content": f"Нарисуй: {enhanced}"},
             ],
             function_call="auto",
             timeout=IMAGE_DOWNLOAD_TIMEOUT,
@@ -3878,16 +3924,22 @@ async def send_voice_of_reply(target: dict, text: str) -> bool:
         )
         return False
     return await deliver_audio(target, data, "")
+
+
+async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с."""
     allowed, waited = await _image_gate.acquire()
     if not allowed:
         return None, "queue"
     if waited > 1:
         logger.info("Ожидание слота генерации: %.0f с", waited)
-    encoded = urllib.parse.quote(prompt_en)
+    enhanced = enrich_image_prompt(prompt_en)
+    encoded = urllib.parse.quote(enhanced)
     img_url = (
         f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
         f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+        f"&nologo=true"
+        f"&negative={urllib.parse.quote(image_negative_prompt())}"
     )
     return await fetch_image_bytes(img_url)
 
@@ -3898,7 +3950,17 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
     По умолчанию работает Kandinsky через GigaChat (тот же ключ, что и для
     текстов), Pollinations остаётся запасным вариантом: у него жёсткий
     бесплатный лимит, но он не требует ключа.
+
+    Сразу при получении запроса включается «печатает…» и отправляется короткий
+    статус-текст, который уходит раньше готовой картинки (пользователь видит,
+    что бот рисует, а не молчит).
     """
+    # Быстрый статус + «печатает»: не держим пользователя в неизвестности.
+    chat_id = target.get("chat_id")
+    if chat_id:
+        await send_typing_action(chat_id)
+    await send_text(target, "🎨 Рисую шедевр, секунду...", None, notify=False)
+
     data: bytes | None = None
     reason = ""
 

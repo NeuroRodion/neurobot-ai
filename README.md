@@ -50,6 +50,7 @@ python bot.py
 | --- | --- | --- |
 | `IMAGE_PROVIDER` | `gigachat` | `gigachat` (Kandinsky) или `pollinations` |
 | `IMAGE_FALLBACK` | `1` | рисовать через Pollinations, если Kandinsky недоступен |
+| `IMAGE_ENHANCE_ENABLED` | `1` | усилитель красоты промптов: авто-добавление профессиональных тегов качества и негативного промпта |
 | `VOICE_ENABLED` | `1` | распознавать голосовые сообщения |
 | `VOICE_USE_MAX_TRANSCRIPTION` | `1` | сначала брать готовую транскрипцию MAX — она не тратит токены |
 | `VOICE_MAX_MB` | `30` | предел размера аудио (в МБ), которое отправляется в GigaChat |
