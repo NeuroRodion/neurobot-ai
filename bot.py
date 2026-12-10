@@ -94,6 +94,9 @@ BASIC_MONTHLY_LIMIT = 800
 BASIC_PRICE = 99
 PREMIUM_PRICE = 599
 MODE_PRICE = 99
+# Мини-тариф «🔥 Экспресс» — полный доступ на 3 дня (72 часа). Цена через env.
+EXPRESS_DAYS = 3
+EXPRESS_PRICE = int(os.getenv("EXPRESS_PRICE", "79")) or 79
 
 # MAX: не более 2 сообщений в секунду в один диалог.
 MESSAGE_RATE_DELAY = 0.6
@@ -760,7 +763,7 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
         if user["active_mode"] not in CHARACTERS:
             updates["active_mode"] = DEFAULT_MODE
 
-        if user["plan"] in ("basic", "premium") and user["plan_until"]:
+        if user["plan"] in ("basic", "premium", "express") and user["plan_until"]:
             if datetime.fromisoformat(user["plan_until"]) < now:
                 updates["plan"] = "free"
         elif user["plan"] == "trial" and user["trial_until"]:
@@ -881,7 +884,7 @@ def get_admin_stats_report() -> str:
             "FROM users ORDER BY created_at DESC LIMIT 10"
         ).fetchall()]
 
-    item_names = {"basic": "⭐ Basic", "premium": "💎 Premium"}
+    item_names = {"basic": "⭐ Basic", "premium": "💎 Premium", "express": "🔥 Экспресс"}
     lines = [
         f"🔐 **Админ-панель {BOT_NAME}** — только для {DEVELOPER_NAME}",
         f"🗓 {now.strftime('%d.%m.%Y %H:%M')}",
@@ -1067,7 +1070,7 @@ def check_user_access(user: dict) -> tuple[bool, str]:
     char_info = CHARACTERS.get(mode_key, CHARACTERS[DEFAULT_MODE])
     unlocked_modes = json.loads(user.get("unlocked_modes") or "[]")
 
-    has_pro_access = plan in ("trial", "premium") or (mode_key in unlocked_modes)
+    has_pro_access = plan in ("trial", "premium", "express") or (mode_key in unlocked_modes)
 
     if char_info["is_pro"] and not has_pro_access:
         expired_note = (
@@ -1080,6 +1083,9 @@ def check_user_access(user: dict) -> tuple[bool, str]:
         )
 
     if plan == "premium":
+        return True, ""
+    if plan == "express":
+        # Экспресс: полный безлимит, как у Premium, на время действия (3 дня).
         return True, ""
 
     extra = extra_quota(user)
@@ -1127,7 +1133,7 @@ def reserve_message(user: dict) -> str:
     продолжают работать без изменений.
     """
     user_id = user["user_id"]
-    if is_admin(user_id) or user["plan"] == "premium":
+    if is_admin(user_id) or user["plan"] in ("premium", "express"):
         with db() as conn:
             conn.execute(
                 "UPDATE users SET daily_used = daily_used + 1, monthly_used = monthly_used + 1 "
@@ -1951,7 +1957,7 @@ def cancel_active_subscription(user_id: int, item_type: str) -> str:
             return ""
         user = dict(user)
         changed: list[str] = []
-        if user["plan"] in ("basic", "premium"):
+        if user["plan"] in ("basic", "premium", "express"):
             conn.execute(
                 "UPDATE users SET plan = 'free', plan_until = NULL WHERE user_id = ?", (user_id,)
             )
@@ -2084,7 +2090,7 @@ def build_tariffs_attachment(user_id: int = 0):
     # По две кнопки в ряду — витрина читается как таблица, а не как лента.
     buttons = [
         [
-            CallbackButton(text=f"⚡ Базовый — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
+            CallbackButton(text=f"🔥 Экспресс (3 дн.) — {EXPRESS_PRICE} ₽", payload="buy_express", intent=Intent.NEGATIVE),
             CallbackButton(
                 text=f"👑 Максимум — {PREMIUM_PRICE} ₽/мес",
                 payload="buy_premium",
@@ -2092,14 +2098,17 @@ def build_tariffs_attachment(user_id: int = 0):
             ),
         ],
         [
+            CallbackButton(text=f"⚡ Базовый — {BASIC_PRICE} ₽/мес", payload="buy_basic"),
             CallbackButton(text=f"💼 Бизнес навсегда — {MODE_PRICE} ₽", payload="select_mode:business"),
-            CallbackButton(text=f"📱 Соцсети навсегда — {MODE_PRICE} ₽", payload="select_mode:smm_creator"),
         ],
         [
+            CallbackButton(text=f"📱 Соцсети навсегда — {MODE_PRICE} ₽", payload="select_mode:smm_creator"),
             CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
-            CallbackButton(text="🎭 Все роли", payload="open_modes"),
         ],
-        [CallbackButton(text="🔙 В главное меню", payload="main_menu")],
+        [
+            CallbackButton(text="🎭 Все роли", payload="open_modes"),
+            CallbackButton(text="🔙 В главное меню", payload="main_menu"),
+        ],
     ]
     return ButtonsPayload(buttons=buttons).pack()
 
@@ -2111,7 +2120,7 @@ def build_modes_attachment(user: dict):
     for key, val in CHARACTERS.items():
         label = val["btn"]
         if val["is_pro"]:
-            has_access = admin_flag or user["plan"] in ("trial", "premium") or key in unlocked
+            has_access = admin_flag or user["plan"] in ("trial", "premium", "express") or key in unlocked
             if user["active_mode"] == key:
                 prefix = "✅ "
             elif admin_flag:
@@ -2163,6 +2172,7 @@ def get_tariffs_showcase(user: dict) -> str:
         "trial": f"🎁 Пробный · осталось: {trial_countdown(user)['text'] if user.get('plan')=='trial' and user.get('trial_until') else 'активен'}",
         "free": f"🆓 Бесплатный режим · {FREE_AFTER_TRIAL_LIMIT} сообщ./день",
         "basic": f"⚡ Базовый · до {format_dt_ru(user.get('plan_until'))}",
+        "express": f"🔥 Экспресс · до {format_dt_ru(user.get('plan_until'))}",
         "premium": f"👑 Максимум · до {format_dt_ru(user.get('plan_until'))}",
     }
     current_plan = (
@@ -2198,6 +2208,12 @@ def get_tariffs_showcase(user: dict) -> str:
         "  Маркетолог, Репетитор, Резюме, Код",
         "• картинки и голосовые без дневных пауз",
         f"• это {premium_per_day} ₽ в день — выгоднее всего",
+        "",
+        "🔥 **ЭКСПРЕСС — {price} ₽ на 3 дня**".format(price=EXPRESS_PRICE),
+        "• мини-тариф «на выходные» или под срочную задачу",
+        "• полный доступ: текст без лимита, память диалога, картинки Kandinsky",
+        "• никаких ограничений и пауз — всё как в Максимуме",
+        f"• это {_rub(EXPRESS_PRICE / EXPRESS_DAYS)} ₽ в день",
         "",
         "🧩 **Любая PRO-роль отдельно — {mode} ₽ навсегда**".format(mode=MODE_PRICE),
         "• платишь один раз — доступ остаётся навсегда",
@@ -2695,6 +2711,9 @@ def get_profile_text(user: dict) -> str:
         elif plan == "basic":
             exp = format_dt_ru(user.get("plan_until"))
             status_line = f"⚡ **Базовый** (активен до **{exp}**)"
+        elif plan == "express":
+            exp = format_dt_ru(user.get("plan_until"))
+            status_line = f"🔥 **Экспресс** (активен до **{exp}**, полный доступ)"
         else:
             exp = format_dt_ru(user.get("plan_until"))
             status_line = f"👑 **Максимум** (активен до **{exp}**)"
@@ -4019,14 +4038,21 @@ async def on_callback(event: MessageCallback):
             "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
             build_main_menu_attachment(user_id),
         )
-    elif payload in ("buy_basic", "buy_premium"):
-        is_basic = payload == "buy_basic"
-        item_type = "basic" if is_basic else "premium"
-        amount = BASIC_PRICE if is_basic else PREMIUM_PRICE
-        title = "⚡ Базовый" if is_basic else "👑 Максимум"
+    elif payload in ("buy_basic", "buy_premium", "buy_express"):
+        if payload == "buy_express":
+            item_type = "express"
+            amount = EXPRESS_PRICE
+            title = "🔥 Экспресс"
+            days_label = f"{EXPRESS_DAYS} дня"
+        else:
+            is_basic = payload == "buy_basic"
+            item_type = "basic" if is_basic else "premium"
+            amount = BASIC_PRICE if is_basic else PREMIUM_PRICE
+            title = "⚡ Базовый" if is_basic else "👑 Максимум"
+            days_label = f"{_plan_days()} дней"
         pay_url = await create_yookassa_payment(
             user_id, item_type, amount,
-            f"{BOT_NAME}: Тариф {title} ({_plan_days()} дней)",
+            f"{BOT_NAME}: Тариф {title} ({days_label})",
         )
         if pay_url:
             attachment = ButtonsPayload(buttons=[
@@ -4034,7 +4060,7 @@ async def on_callback(event: MessageCallback):
                 [CallbackButton(text="⬅️ К тарифам", payload="open_tariffs")],
             ]).pack()
             text = (
-                f"💎 Тариф **{title}** — {amount} ₽ / {_plan_days()} дней.\n\n"
+                f"💎 Тариф **{title}** — {amount} ₽ за {days_label}.\n\n"
                 "Нажмите кнопку ниже, чтобы перейти к оплате. После успешной оплаты подписка активируется автоматически. 🌸"
             )
         else:
@@ -4047,7 +4073,7 @@ async def on_callback(event: MessageCallback):
             return
         char_info = CHARACTERS[mode_key]
         unlocked = json.loads(user.get("unlocked_modes") or "[]")
-        has_pro_access = is_admin(user_id) or user["plan"] in ("trial", "premium") or (mode_key in unlocked)
+        has_pro_access = is_admin(user_id) or user["plan"] in ("trial", "premium", "express") or (mode_key in unlocked)
 
         if char_info["is_pro"] and not has_pro_access:
             pay_url = await create_yookassa_payment(
@@ -4539,7 +4565,7 @@ async def on_message(event: MessageCreated):
 
     if _match(lower_text, BUSINESS_TRIGGERS, max_len=40):
         unlocked = json.loads(user.get("unlocked_modes") or "[]")
-        if is_admin(user_id) or user["plan"] in ("trial", "premium") or "business" in unlocked:
+        if is_admin(user_id) or user["plan"] in ("trial", "premium", "express") or "business" in unlocked:
             with db() as conn:
                 conn.execute("UPDATE users SET active_mode = 'business' WHERE user_id = ?", (user_id,))
             await send_text(
@@ -4553,7 +4579,7 @@ async def on_message(event: MessageCreated):
 
     if _match(lower_text, SMM_TRIGGERS, max_len=40):
         unlocked = json.loads(user.get("unlocked_modes") or "[]")
-        if is_admin(user_id) or user["plan"] in ("trial", "premium") or "smm_creator" in unlocked:
+        if is_admin(user_id) or user["plan"] in ("trial", "premium", "express") or "smm_creator" in unlocked:
             with db() as conn:
                 conn.execute("UPDATE users SET active_mode = 'smm_creator' WHERE user_id = ?", (user_id,))
             await send_text(
@@ -4694,6 +4720,8 @@ def _expected_amount(item_type: str) -> int | None:
         return BASIC_PRICE
     if item_type == "premium":
         return PREMIUM_PRICE
+    if item_type == "express":
+        return EXPRESS_PRICE
     if item_type.startswith("mode:"):
         return MODE_PRICE
     return None
@@ -4758,7 +4786,8 @@ async def yookassa_webhook(request: web.Request):
                 logger.info("ЮKassa: повторный вебхук по платежу %s проигнорирован", payment_id)
                 return web.Response(text="OK")
 
-            if item_type in ("basic", "premium"):
+            if item_type in ("basic", "premium", "express"):
+                plan_days = EXPRESS_DAYS if item_type == "express" else _plan_days()
                 row = conn.execute("SELECT plan_until FROM users WHERE user_id = ?", (user_id,)).fetchone()
                 base = datetime.now()
                 if row and row["plan_until"]:
@@ -4766,7 +4795,7 @@ async def yookassa_webhook(request: web.Request):
                         base = max(base, datetime.fromisoformat(row["plan_until"]))
                     except ValueError:
                         pass
-                until = (base + timedelta(days=_plan_days())).isoformat()
+                until = (base + timedelta(days=plan_days)).isoformat()
                 conn.execute(
                     "UPDATE users SET plan = ?, plan_until = ? WHERE user_id = ?",
                     (item_type, until, user_id),
