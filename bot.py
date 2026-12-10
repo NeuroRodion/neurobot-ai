@@ -2213,6 +2213,29 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
     return data, ""
 
 
+async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
+    """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с.
+
+    Определена выше всех случаев использования, чтобы в bot.py никогда не возникала
+    `NameError: name '_image_via_pollinations' is not defined`, даже если Kandinsky
+    не вернул картинку и срабатывает fallback.
+    """
+    allowed, waited = await _image_gate.acquire()
+    if not allowed:
+        return None, "queue"
+    if waited > 1:
+        logger.info("Ожидание слота генерации: %.0f с", waited)
+    enhanced = enrich_image_prompt(prompt_en)
+    encoded = urllib.parse.quote(enhanced)
+    img_url = (
+        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
+        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+        f"&nologo=true"
+        f"&negative={urllib.parse.quote(image_negative_prompt())}"
+    )
+    return await fetch_image_bytes(img_url)
+
+
 # === ГОЛОС: РАСПОЗНАВАНИЕ ЧЕРЕZ GIGACHAT ===
 _AUDIO_SIGNATURES = (
     (b"OggS", "audio/ogg", "ogg"),
@@ -3986,24 +4009,6 @@ async def send_voice_of_reply(target: dict, text: str) -> bool:
         )
         return False
     return await deliver_audio(target, data, "")
-
-
-async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
-    """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с."""
-    allowed, waited = await _image_gate.acquire()
-    if not allowed:
-        return None, "queue"
-    if waited > 1:
-        logger.info("Ожидание слота генерации: %.0f с", waited)
-    enhanced = enrich_image_prompt(prompt_en)
-    encoded = urllib.parse.quote(enhanced)
-    img_url = (
-        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
-        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
-        f"&nologo=true"
-        f"&negative={urllib.parse.quote(image_negative_prompt())}"
-    )
-    return await fetch_image_bytes(img_url)
 
 
 async def send_generated_image(target: dict, prompt_en: str, requester_id: int = 0) -> bool:
