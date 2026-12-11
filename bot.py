@@ -1228,7 +1228,10 @@ def seed_default_settings():
 
 
 # === УЧЁТ ИСПОЛЬЗОВАНИЯ ФУНКЦИЙ (для «Популярности») ===
-USAGE_SECTIONS = ("text", "kandinsky", "video", "voice", "features", "templates", "promo")
+USAGE_SECTIONS = (
+    "text", "kandinsky", "video", "voice", "features", "templates", "promo",
+    "design", "quiz", "photocard", "videocard", "reminders", "fortune",
+)
 
 
 def track_usage(user_id: int, section: str, delta: int = 1):
@@ -1297,6 +1300,60 @@ def delivery_target(user: dict) -> dict:
     if chat_id:
         return {"chat_id": chat_id}
     return {"user_id": user["user_id"]}
+
+
+def get_new_features_analytics() -> str:
+    """Аналитика по новым фичам: дизайн, квиз, фото-открытка, видео, напоминания, судьба дня.
+
+    Показывает запуски за 7 дней и за всё время, а также число пользователей,
+    использовавших каждую фичу. Помогает понять, что нравится аудитории.
+    """
+    week_ago = (datetime.now() - timedelta(days=7)).isoformat()
+    sections = ("design", "quiz", "photocard", "videocard", "reminders", "fortune")
+    names = {
+        "design": "🎨 Открытки и Баннеры",
+        "quiz": "📚 Квиз по учёбе",
+        "photocard": "🖼 Фото-открытка",
+        "videocard": "🎞 Видео-поздравление",
+        "reminders": "⏰ Напоминания",
+        "fortune": "🎯 Судьба дня",
+    }
+    totals = {s: 0 for s in sections}
+    week = {s: 0 for s in sections}
+    users = {s: set() for s in sections}
+    active_week = 0
+    with db() as conn:
+        rows = conn.execute("SELECT user_id, usage_stats, last_active_at FROM users").fetchall()
+        for r in rows:
+            try:
+                data = json.loads(r["usage_stats"] or "{}")
+            except (ValueError, TypeError):
+                data = {}
+            for s in sections:
+                c = int(data.get(s, 0))
+                totals[s] += c
+                if c:
+                    users[s].add(r["user_id"])
+                if (r["last_active_at"] or "") >= week_ago:
+                    week[s] += c
+                    active_week += 1 if c else 0
+    lines = [
+        "📈 **Аналитика новых фич**",
+        f"Активных пользователей (7 дней): **{active_week}**",
+        "",
+        "За 7 дней | всего | пользователей:",
+    ]
+    for s in sections:
+        lines.append(
+            f"• {names[s]}: **{week[s]}** | **{totals[s]}** | 👥 **{len(users[s])}**"
+        )
+    # Самый популярный инструмент
+    top = max(sections, key=lambda s: totals[s]) if any(totals.values()) else None
+    if top:
+        lines.append(f"\n🔥 Самая популярная фича: **{names[top]}**")
+    else:
+        lines.append("\nПока данных нет — первые запуски появятся здесь.")
+    return "\n".join(lines)
 
 
 def get_admin_stats_report() -> str:
@@ -1498,23 +1555,23 @@ def build_admin_panel_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
-            CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
+            CallbackButton(text="📈 Аналитика фич", payload="admin_features"),
         ],
         [
-            CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
+            CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
             CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
         ],
         [
+            CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
             CallbackButton(text="🎥 Приветственное видео", payload="admin_welcome_video"),
+        ],
+        [
             CallbackButton(text="🗑 Удалить стартовое видео", payload="admin_welcome_video_del"),
-        ],
-        [
             CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
-            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
         ],
         [
+            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
-            CallbackButton(text="📊 Статистика", payload="admin_stats"),
         ],
         [
             CallbackButton(text="💰 Продажи", payload="admin_sales"),
@@ -5729,6 +5786,8 @@ async def send_design_image(target: dict, req: str, requester_id: int = 0) -> bo
     Возвращает True, если изображение отправлено пользователю.
     """
     fmt = _detect_design_format(req)
+    if requester_id:
+        track_usage(requester_id, "design")
     chat_id = (target or {}).get("chat_id")
     if chat_id:
         await send_typing_action(chat_id)
@@ -7003,6 +7062,10 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             await edit_or_send(event, target, get_usage_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_features":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_new_features_analytics(), build_admin_panel_attachment(user_id))
         elif payload == "admin_promo":
             if not is_admin(user_id):
                 return
@@ -7365,6 +7428,7 @@ async def _on_callback_inner(event):
                 build_features_attachment(user_id),
             )
         elif payload == "feature:fortune":
+            track_usage(user_id, "fortune")
             await edit_or_send(event, target, build_fortune_text(user), build_features_attachment(user_id))
         elif payload == "quiz_leaders":
             await edit_or_send(event, target, get_quiz_leaderboard(), build_features_attachment(user_id))
@@ -7934,6 +7998,7 @@ async def on_message(event: MessageCreated):
             if not url:
                 await send_text(target, "🖼 Не удалось получить фото. Пришли картинку ещё раз или напиши «меню». 🌸", [build_features_attachment(user_id)])
                 return
+            track_usage(user_id, "photocard")
             try:
                 photo_data = await bot.download_bytes(url)
             except Exception as exc:  # noqa: BLE001
@@ -8201,9 +8266,7 @@ async def on_message(event: MessageCreated):
             if not g_ok:
                 await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
                 return
-            if not g_ok:
-                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
-                return
+            track_usage(user_id, "quiz")
             await send_typing_action(chat_id)
             await send_text(target, "📚 Составляю квиз по теме «%s», секунду..." % text[:60], None, notify=False)
             quiz = await generate_quiz(text)
@@ -8246,6 +8309,7 @@ async def on_message(event: MessageCreated):
             if not g_ok:
                 await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
                 return
+            track_usage(user_id, "videocard")
             await send_typing_action(chat_id)
             await send_text(target, "🎞 Собираю видео-поздравление со звуком, пару секунд...", None, notify=False)
             data = await _build_videocard_mp4(text, TTS_VOICE_MALE)
@@ -8269,6 +8333,7 @@ async def on_message(event: MessageCreated):
             if not dt:
                 await send_text(target, "⏰ Не понял, когда напомнить. Напиши, например: «Через 10 минут позвонить маме» или «Напомни в 14:30 выпить воды». 🌸", [build_main_menu_attachment(user_id)])
                 return
+            track_usage(user_id, "reminders")
             result = schedule_reminder(user_id, chat_id or 0, body, dt)
             await send_text(target, result, [build_main_menu_attachment(user_id)])
             return
