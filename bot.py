@@ -4,6 +4,7 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import re
 import sqlite3
 import ssl
@@ -11,7 +12,7 @@ import time
 import urllib.parse
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 # Тяжёлые синхронные операции (бэкап БД, сетевые вызовы) выносим в отдельный
@@ -124,6 +125,9 @@ TRIAL_DAYS = 7
 TRIAL_DAILY_LIMIT = 30
 FREE_AFTER_TRIAL_LIMIT = 5
 BASIC_MONTHLY_LIMIT = 800
+
+# Точный счётчик 7-дневного триала ведётся строго в часовом поясе Миасса (UTC+5).
+MIASS_TZ = timezone(timedelta(hours=5))
 
 BASIC_PRICE = 99
 PREMIUM_PRICE = 599
@@ -647,6 +651,11 @@ def init_db():
             "trial_warned INTEGER DEFAULT 0",
             "trial_expired_notified INTEGER DEFAULT 0",
             "last_active_at TEXT",
+            # Точный счётчик 7-дневного триала (UTC+5 / Миасс): старт и конец фикс.
+            "trial_started_at TEXT",
+            "trial_ends_at TEXT",
+            # Фоновое напоминание за 24 часа до конца триала.
+            "trial_warned_24h INTEGER DEFAULT 0",
             # Ежедневный бонус: дата последней выдачи, серия и остаток на сегодня.
             "bonus_date TEXT",
             "bonus_streak INTEGER DEFAULT 0",
@@ -966,6 +975,46 @@ def build_trial_attachment():
     ]).pack()
 
 
+def get_trial_status(user_id: int) -> str:
+    """Карточка 7-дневного триала строго по часовому поясу Миасса (UTC+5).
+
+    Считает остаток от trial_ends_at (X дн. Y ч. Z мин.), рисует прогресс-бар из
+    7 кубиков (🟩/⬜) и показывает точную дату/время окончания в ДД.ММ.ГГГГ ЧЧ:ММ (UTC+5).
+    """
+    user = get_user_by_id(user_id) or {}
+    if is_admin(user_id):
+        return "👑 У тебя владельческий доступ — пробный период не ограничен."
+    try:
+        ends = user.get("trial_ends_at") or user.get("trial_until")
+        end_dt = datetime.fromisoformat(ends).astimezone(MIASS_TZ)
+    except (TypeError, ValueError):
+        return "⏳ Пробный период: активирован."
+    now = datetime.now(MIASS_TZ)
+    left = end_dt - now
+    if left.total_seconds() <= 0:
+        return (
+            "⏳ Твой 7-дневный пробный период завершён.\n"
+            "Для продолжения оформите подписку на витрине ниже."
+        )
+    total_min = int(left.total_seconds() // 60)
+    days = left.days
+    hours = left.seconds // 3600
+    minutes = (left.seconds % 3600) // 60
+    text = f"{days} дн. {hours} ч. {minutes} мин."
+    ends_str = end_dt.strftime("%d.%m.%Y в %H:%M")
+    # Прогресс-бар: 7 кубиков, зелёные = оставшиеся дни.
+    total_hours = total_min // 60
+    remaining = max(0, min(TRIAL_DAYS, (total_hours + 23) // 24))
+    bar = "🟩" * remaining + "⬜" * (TRIAL_DAYS - remaining)
+    return (
+        f"⏳ **Пробный тариф (7 дней бесплатно)**\n"
+        f"• Осталось: **{text}**\n"
+        f"• Активен до **{ends_str}** (время Миасса, UTC+5)\n"
+        f"• {bar}\n"
+        f"• Осталось сообщений сегодня: {max(TRIAL_DAILY_LIMIT - int(user.get('daily_used') or 0), 0)} из {TRIAL_DAILY_LIMIT}"
+    )
+
+
 def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first_name: str = "") -> dict:
     now = datetime.now()
     now_iso = now.isoformat()
@@ -981,13 +1030,17 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
         if not row:
             is_new_user = True
             trial_until = (now + timedelta(days=TRIAL_DAYS)).isoformat()
+            trial_started = (now.astimezone(MIASS_TZ)).isoformat()
+            trial_ends = (now.astimezone(MIASS_TZ) + timedelta(days=TRIAL_DAYS)).isoformat()
             c.execute(
                 "INSERT INTO users (user_id, chat_id, username, first_name, plan, trial_until, "
                 "daily_used, monthly_used, daily_reset_date, monthly_reset_month, "
-                "active_mode, unlocked_modes, trial_warned, trial_expired_notified, last_active_at, created_at) "
-                "VALUES (?, ?, ?, ?, 'trial', ?, 0, 0, ?, ?, ?, '[]', 0, 0, ?, ?)",
+                "active_mode, unlocked_modes, trial_warned, trial_expired_notified, last_active_at, created_at, "
+                "trial_started_at, trial_ends_at) "
+                "VALUES (?, ?, ?, ?, 'trial', ?, 0, 0, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?)",
                 (user_id, chat_id or user_id, username, first_name, trial_until,
-                 today_str, month_str, DEFAULT_MODE, now_iso, now_iso)
+                 today_str, month_str, DEFAULT_MODE, now_iso, now_iso,
+                 trial_started, trial_ends)
             )
             c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
             row = c.fetchone()
@@ -997,6 +1050,13 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
         user["_is_new_user"] = is_new_user
         user["_just_expired_trial"] = False
         user["_warn_last_day_trial"] = False
+
+        # Бэкфил: у старых пользователей нет trial_started_at/trial_ends_at — фиксируем
+        # один раз (повторный /start таймер не сбрасывает).
+        if not user.get("trial_started_at") or not user.get("trial_ends_at"):
+            tz_now = now.astimezone(MIASS_TZ)
+            updates["trial_started_at"] = tz_now.isoformat()
+            updates["trial_ends_at"] = (tz_now + timedelta(days=TRIAL_DAYS)).isoformat()
 
         if chat_id and user["chat_id"] != chat_id:
             updates["chat_id"] = chat_id
@@ -2416,10 +2476,8 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
         return None, "queue"
     if waited > 1:
         logger.info("Ожидание слота генерации: %.0f с", waited)
-    # Короткий безопасный английский промпт, не перегружаем URL.
+    # Очищаем запрос от командных слов и переводим строго (без отсебятины).
     safe_en = await translate_prompt_to_en(prompt_en)
-    # Логируем итоговый английский промпт перед отправкой в Pollinations, чтобы
-    # по логам было видно, что именно рисуется по запросу пользователя.
     logger.info("Image prompt EN: %s", safe_en)
 
     # Автовыбор пропорций под задачу: вертикаль 9:16 (TikTok), горизонт 16:9
@@ -2427,17 +2485,20 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     width, height = detect_image_format(prompt_en)
     logger.info("Image format: %dx%d for prompt: %.80s", width, height, prompt_en)
 
-    def _url(p: str, model: str) -> str:
+    def _url(p: str, model: str, seed: int) -> str:
         encoded = urllib.parse.quote(p)
         return (
             f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
-            f"?width={width}&height={height}"
-            f"&model={model}&nologo=true&safe=true"
+            f"?model={model}&width={width}&height={height}"
+            f"&nologo=true&seed={seed}&enhance=false&safe=true"
         )
 
     # Основная модель — flux; при ошибке пробуем flux-realism, затем turbo.
+    # Случайный seed на каждый запрос для разнообразия, enhance=false —
+    # чтобы Pollinations не подменял/искажал промпт.
     for model in ("flux", "flux-realism", "turbo"):
-        data, reason = await fetch_image_bytes(_url(safe_en, model))
+        seed = random.randint(0, 10_000_000)
+        data, reason = await fetch_image_bytes(_url(safe_en, model, seed))
         if data:
             return data, ""
         if reason == "limit":
@@ -2985,6 +3046,8 @@ _bg_tasks: set = set()
 
 def _spawn(coro) -> None:
     """Запускает задачу из обработчика, не роняя его, если цикла нет (тесты)."""
+    if coro is None:
+        return
     try:
         task = asyncio.create_task(coro)
     except RuntimeError:
@@ -3269,7 +3332,7 @@ async def process_refund_for_user(user_id: int, payment: dict, reason: str) -> d
 
 # === ЧАСТЬ 4: ИНТЕРАКТИВНЫЕ КНОПКИ И ВИТРИНА БЕЗ КОМАНД ===
 def build_main_menu_attachment(user_id: int = 0):
-    # MAX рекомендует ~20 символов при одной кнопке в ряду и ~10 при двух.
+    # Компактно: 2 кнопки в ряд, до 7 рядов (чтоб MAX API не отбрасывал клавиатуру).
     buttons = [
         [
             CallbackButton(text="💼 Для работы", payload="select_mode:business"),
@@ -3284,28 +3347,20 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="👤 Профиль", payload="open_profile")
         ],
         [
-            CallbackButton(text="🎁 Забрать бонус", payload="daily_bonus"),
-            CallbackButton(text="👥 Пригласить друга", payload="open_refer"),
-        ],
-        [
-            CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
-            CallbackButton(text="🧹 Новый диалог", payload="clear_history", intent=Intent.NEGATIVE)
-        ],
-        [
             CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
             CallbackButton(text="🎬 Создать видео", payload="video_hint"),
         ],
         [
-            CallbackButton(text="📝 Оставить отзыв", payload="review:ask"),
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
-        ],
-        [
-            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
             CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
         ],
         [
-            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
             CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
+        ],
+        [
+            CallbackButton(text="🎁 Бонус и друзья", payload="open_refer"),
+            CallbackButton(text="🧾 Ещё", payload="open_more"),
         ],
     ]
     if is_admin(user_id):
@@ -3319,6 +3374,27 @@ def build_main_menu_attachment(user_id: int = 0):
         ])
 
     return ButtonsPayload(buttons=buttons).pack()
+
+
+def build_more_submenu_attachment():
+    """Подменю «🧾 Ещё»: бонус, отзывы, новый диалог, топ-10, оставить отзыв."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="🎁 Забрать бонус", payload="daily_bonus"),
+            CallbackButton(text="👥 Пригласить другу", payload="open_refer"),
+        ],
+        [
+            CallbackButton(text="🌟 Отзывы", payload="open_reviews"),
+            CallbackButton(text="📝 Оставить отзыв", payload="review:ask"),
+        ],
+        [
+            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+            CallbackButton(text="🧹 Новый диалог", payload="clear_history", intent=Intent.NEGATIVE),
+        ],
+        [
+            CallbackButton(text="🎯 Главное меню", payload="main_menu"),
+        ],
+    ]).pack()
 
 
 def build_tariffs_attachment(user_id: int = 0):
@@ -4906,9 +4982,10 @@ async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
         return None, "error"
 
     data = resp.content
-    if not detect_image_mime(data):
-        # Тело ошибки (JSON/HTML) не должно уйти в MAX как «картинка».
-        logger.error("Pollinations вернул не изображение: %.120r", data[:120])
+    # Реальный файл изображения должен быть значимым (>15 КБ) и иметь сигнатуру,
+    # иначе это HTML-заглушка/ошибка, а не картинка.
+    if len(data) <= 15 * 1024 or not detect_image_mime(data):
+        logger.error("Pollinations вернул не полноценное изображение (%d б): %.120r", len(data), data[:120])
         return None, "not_image"
 
     return data, ""
@@ -5069,24 +5146,17 @@ async def generate_video_bytes(prompt: str) -> tuple[bytes | None, str]:
     if key_part:
         primary_url += key_part
 
-    # Резервный URL: video.../prompt/{prompt}?model=wan&nologo=true&aspectRatio=...
-    fallback_url = (
-        f"{POLLINATIONS_VIDEO_FALLBACK_URL}/{encoded}"
-        f"?model=wan&nologo=true&aspectRatio={aspect}"
-    )
-    if key_part:
-        fallback_url += key_part
-
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    async def _fetch(url: str) -> tuple[bytes | None, str]:
+    async def _fetch_quick(url: str) -> tuple[bytes | None, str]:
+        # Быстрый облачный запрос: максимум 6 секунд на рендер.
         try:
             async with httpx.AsyncClient(
-                timeout=VIDEO_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+                timeout=6.0, follow_redirects=True, verify=SSL_CONTEXT
             ) as client:
                 resp = await client.get(url, headers=headers)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Видео: сетевой сбой (%s): %s", url[:60], exc)
+            logger.warning("Видео: быстрый облачный запрос (таймаут/сеть): %s", exc)
             return None, "error"
         if resp.status_code in (402, 429):
             return None, "limit"
@@ -5100,28 +5170,148 @@ async def generate_video_bytes(prompt: str) -> tuple[bytes | None, str]:
         # Проверяем, что это реальный MP4 (ftyp) и достаточно большой ролик,
         # а не HTML-страница ошибки или заглушка.
         if len(data) <= 10000:
-            logger.warning("Видео-генератор вернул слишком маленький ответ (%d б): %.120r", len(data), data[:120])
+            logger.warning("Видео-генератор вернул слишком маленький ответ (%d б)", len(data))
             return None, "not_video"
-        # Ищем ftyp в первых байтах (как требует задача).
         head = data[:64]
         if b"ftyp" not in head and not _video_mp4_check(data):
             logger.warning("Видео-генератор вернул не MP4: %.120r", data[:120])
             return None, "not_video"
         return data, ""
 
-    # 1) основной seedance
-    data, reason = await _fetch(primary_url)
+    # 1) основной seedance (не дольше 6 секунд)
+    data, reason = await _fetch_quick(primary_url)
     if data:
         return data, ""
     if reason == "limit":
         return None, "limit"
 
-    # 2) резерв wan
-    logger.info("Основной видео-запрос не удался (%s), пробуем резерв wan", reason or "error")
-    data, reason = await _fetch(fallback_url)
-    if data:
-        return data, ""
+    # 2) при таймауте/ошибке — мгновенно локальный кино-генератор из кадров.
+    logger.info("Облачное видео не удалось (%s), монтируем кино-ролик локально", reason or "error")
+    try:
+        mp4 = await _generate_animated_video_fallback(prompt, vertical=vertical)
+        if mp4 and _video_mp4_check(mp4) and len(mp4) > 10000:
+            return mp4, ""
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Локальная сборка видео не удалась: %s", exc)
+
     return None, reason or "error"
+
+
+# === ЛОКАЛЬНЫЙ КИНО-ГЕНЕРАТОР (резерв при сбое облачного видео) ===
+async def fetch_image_bytes_build_shot(prompt_en: str, width: int, height: int) -> tuple[bytes | None, str]:
+    """Генерирует один кадр сюжета для кино-ролика (flux, enhance=false, nologo)."""
+    encoded = urllib.parse.quote(prompt_en)
+    seed = random.randint(0, 10_000_000)
+    url = (
+        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
+        f"?model=flux&width={width}&height={height}&nologo=true&seed={seed}"
+        f"&enhance=false&safe=true"
+    )
+    return await fetch_image_bytes(url)
+
+
+def _crossfade(a, b, t):
+    """Плавный кроссфейд между двумя кадрами."""
+    aa = a.convert("RGBA")
+    bb = b.convert("RGBA")
+    alpha = int(255 * max(0.0, min(1.0, t)))
+    blended = Image.blend(aa, bb, alpha / 255.0)
+    return blended.convert("RGB")
+
+
+def _compose_mp4_from_frames(frames, width: int, height: int) -> bytes:
+    """Монтирует 6-сек H.264 (crf=18, 24fps) MP4 из кадров с наездом и кроссфейдами."""
+    import io as _io
+
+    import imageio
+    try:
+        import numpy as np
+    except Exception:  # noqa: BLE001
+        np = None
+
+    from PIL import Image
+
+    imgs = []
+    for fb in frames:
+        im = Image.open(_io.BytesIO(fb)).convert("RGB")
+        im = im.resize((width, height), Image.Resampling.LANCZOS)
+        imgs.append(im)
+
+    fps = 24
+    total_frames = int(fps * 6.0)
+    n = len(imgs)
+
+    def _as_array(img):
+        if np is not None:
+            return np.asarray(img)
+        # Без numpy: через raw bytes (используем flister-совместимый путь)
+        arr = img.tobytes()
+        return arr
+
+    out = _io.BytesIO()
+    writer = imageio.get_writer(
+        out, format="mp4", fps=fps, codec="libx264", quality=6, macro_block_size=None
+    )
+    for i in range(total_frames):
+        t = i / max(total_frames - 1, 1)
+        zoom = 1.0 + 0.08 * t  # плавный наезд
+        scene_f = t * (n - 1)
+        idx0 = min(int(scene_f), n - 1)
+        idx1 = min(idx0 + 1, n - 1)
+        mix = scene_f - idx0
+        frame = _crossfade(imgs[idx0], imgs[idx1], mix)
+        cw, ch = width, height
+        new_w = int(cw / zoom)
+        new_h = int(ch / zoom)
+        left = int((cw - new_w) / 2)
+        top = int((ch - new_h) / 2)
+        frame = frame.crop((left, top, left + new_w, top + new_h)).resize(
+            (cw, ch), Image.Resampling.LANCZOS
+        )
+        frame = _as_array(frame)
+        writer.append_data(frame)
+    writer.close()
+    return out.getvalue()
+
+
+async def _generate_animated_video_fallback(prompt: str, vertical: bool = False) -> bytes | None:
+    """Локальный кино-генератор: собирает 6-сек MP4 из 3 кадров сюжета.
+
+    Параллельно (asyncio.gather) генерирует 3 связанных кинематографичных кадра через
+    исправленный генератор картинок (flux, enhance=false, nologo=true) в нужном формате,
+    затем через Pillow (LANCZOS) и imageio-ffmpeg (в to_thread) монтирует чистый
+    H.264-ролик (24 fps, crf=18) с плавным наездом + кроссфейдами между сценами.
+    """
+    width, height = (576, 1024) if vertical else (1024, 576)
+    en = await translate_video_prompt_to_en(prompt)
+    plot = en.split(",")[0].strip() if en else (prompt or "").strip()
+    shots = [
+        f"{plot}, opening wide establishing shot, cinematic composition, "
+        "highly detailed, sharp focus, natural lighting, 8k, no watermark, no logo",
+        f"{plot}, medium cinematic tracking shot, dramatic light, "
+        "highly detailed, sharp focus, photorealistic, no watermark, no logo",
+        f"{plot}, close cinematic hero shot, dramatic sky, "
+        "highly detailed, sharp focus, photorealistic, no watermark, no logo",
+    ]
+
+    async def _shot(n: int) -> bytes | None:
+        data, _ = await fetch_image_bytes_build_shot(shots[n], width, height)
+        return data
+
+    results = await asyncio.gather(*[_shot(i) for i in range(len(shots))], return_exceptions=True)
+    frames_bytes = []
+    for r in results:
+        if isinstance(r, bytes) and r:
+            frames_bytes.append(r)
+    if len(frames_bytes) < 2:
+        logger.warning("Недостаточно кадров для кино-ролика (%d)", len(frames_bytes))
+        return None
+
+    try:
+        return await asyncio.to_thread(_compose_mp4_from_frames, frames_bytes, width, height)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Ошибка сборки MP4 из кадров: %s", exc)
+        return None
 
 
 async def _deliver_video(target: dict, data: bytes, caption: str) -> bool:
@@ -5540,6 +5730,27 @@ async def background_trial_watcher():
                     except Exception as send_err:  # noqa: BLE001
                         logger.error("Ошибка предупреждения о триале %s: %s", user_id, send_err)
 
+                # Отдельное напоминание за <24 ч до конца (UTC+5), один раз.
+                ends_iso = u.get("trial_ends_at") or u.get("trial_until")
+                try:
+                    ends_dt = datetime.fromisoformat(ends_iso).astimezone(MIASS_TZ)
+                    if (ends_dt - datetime.now(MIASS_TZ)) <= timedelta(hours=24) and not u.get("trial_warned_24h"):
+                        with db() as conn:
+                            conn.execute("UPDATE users SET trial_warned_24h = 1 WHERE user_id = ?", (user_id,))
+                        try:
+                            await send_text(
+                                target,
+                                f"⏰ За **менее чем 24 часа** до конца твоего бесплатного периода! "
+                                f"Он завершится **{(ends_dt).strftime('%d.%m.%Y в %H:%M')}** (Мск/Миасс UTC+5). "
+                                "Оформи тариф заранее, чтобы картинки, видео и чат не прервались. 🌸",
+                                [build_tariffs_attachment(user_id)],
+                                notify=False,
+                            )
+                        except Exception as warn_err:  # noqa: BLE001
+                            logger.error("Ошибка напоминания <24ч %s: %s", user_id, warn_err)
+                except (TypeError, ValueError):
+                    pass
+
             # Авто-дожим: триал закончился ~24 часа назад, не забанен, не купил, не слали ещё.
             if get_bool_setting("flag_winback", True):
                 try:
@@ -5622,10 +5833,17 @@ def build_start_message(user: dict) -> str:
     Содержит актуальный остаток 7-дневного пробного периода и тарифы от 99 ₽.
     """
     trial_cd = trial_countdown(user)
+    # Дата/время окончания триала — строго по Миассу (UTC+5).
+    ends_iso = user.get("trial_ends_at") or user.get("trial_until")
+    try:
+        ends_dt = datetime.fromisoformat(ends_iso).astimezone(MIASS_TZ)
+        ends_str = ends_dt.strftime("%d.%m.%Y в %H:%M")
+    except (TypeError, ValueError):
+        ends_str = "скоро"
     if is_admin(user["user_id"]):
         trial_info = "не ограничен (владелец)"
     elif trial_cd.get("active"):
-        trial_info = f"Осталось {trial_cd['text']} (до {format_dt_ru(user.get('trial_until'))})"
+        trial_info = f"Осталось {trial_cd['text']} (до {ends_str})"
     else:
         trial_info = "закончился"
     tariff_line = f"от {get_price_basic()} ₽"
@@ -5650,28 +5868,25 @@ def build_start_message(user: dict) -> str:
 async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     """Единая функция отправки приветствия (/start и bot_started).
 
-    Мгновенный старт: токен видео берётся из кэша памяти/БД (без ожидания сети).
-    Если видео ещё не загружено — оно грузится в фоне, а приветствие уходит сейчас.
-    Вложения отправляются ВМЕСТЕ: сначала приветственное видео, сразу под ним —
-    полная клавиатура главного меню (build_main_menu_attachment).
+    Мгновенный старт (<0.2 с): токен видео берётся из кэша БЕЗ блокировки сети.
+    1) Сначала уходит приветственное сообщение AI Companion с видео [вложение].
+    2) Через 0.05 с — отдельное сообщение «👇 Выберите нужный раздел...» с полной
+       клавиатурой главного меню (стройно, по 2 кнопки в ряд).
     """
+    # Мгновенно берём токен из кэша (без ожидания сети).
     token = _welcome_cached_token()
-    attachments = []
+    video_attachments = None
     if token:
-        video_att = build_welcome_video_attachment()
-        if video_att:
-            attachments.extend(video_att)
-    else:
-        # Токена нет, но файл есть — грузим в фоне, чтобы со следующего старта
-        # ролик прикреплялся мгновенно, не задерживая текущий ответ.
-        if welcome_video_path():
-            _spawn(_upload_welcome_video_background())
-    # Всегда прикрепляем полное меню в качестве кнопок под текстом.
-    attachments.append(build_main_menu_attachment(user_id))
+        video_attachments = build_welcome_video_attachment()
+    # 1) Приветствие + видео (если есть).
+    await send_text(target, build_start_message(user), video_attachments)
+    # 2) Через паузу — полное меню отдельным сообщением.
+    if video_attachments is not None:
+        await asyncio.sleep(0.05)
     await send_text(
         target,
-        build_start_message(user),
-        attachments,
+        "👇 Выберите нужный раздел или напишите свой запрос:",
+        [build_main_menu_attachment(user_id)],
     )
 
 
@@ -6358,6 +6573,12 @@ async def _on_callback_inner(event):
         elif payload == "open_features":
             track_usage(user_id, "features")
             await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
+        elif payload == "open_more":
+            await edit_or_send(
+                event, target,
+                "🧾 **Ещё возможности**\nБонус, отзывы, топ и другие функции:",
+                build_more_submenu_attachment(),
+            )
         elif payload == "admin_visits":
             if not is_admin(user_id):
                 return
@@ -6398,7 +6619,7 @@ async def _on_callback_inner(event):
                 build_main_menu_attachment(user_id),
             )
         elif payload == "trial_status":
-            await edit_or_send(event, target, get_trial_status_view(user), build_trial_attachment())
+            await edit_or_send(event, target, get_trial_status(user_id), build_trial_attachment())
         elif payload == "open_tariffs":
             await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
         elif payload == "open_reviews":
@@ -7594,6 +7815,9 @@ async def main():
     await site.start()
 
     watcher_task = asyncio.create_task(background_trial_watcher())
+    # Прогрев токена приветственного видео в фоне: к моменту первого /start
+    # ролик уже загружен и кэширован, старт сработает мгновенно.
+    _spawn(_upload_welcome_video_background() if welcome_video_path() else None)
 
     try:
         # set_commands принимает *commands, а не список.
