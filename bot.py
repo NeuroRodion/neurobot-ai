@@ -767,6 +767,21 @@ def init_db():
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_bot_events_kind ON bot_events(kind)"
         )
+        # === НАПОМИНАНИЯ (запланированные и отправленные) ===
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS reminders ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, "
+            "text TEXT, remind_at TEXT, status TEXT DEFAULT 'pending', created_at TEXT)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, remind_at)"
+        )
+        # === ОЧКИ И ПОБЕДЫ КВИЗОВ (рейтинг победителей) ===
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS quiz_scores ("
+            "user_id INTEGER PRIMARY KEY, score INTEGER DEFAULT 0, "
+            "wins INTEGER DEFAULT 0, last_at TEXT)"
+        )
         # Индексы новых колонок.
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)")
         # Индексы: без них выборки истории и статистика деградируют с ростом базы.
@@ -3431,6 +3446,10 @@ def build_more_submenu_attachment():
         ],
         [
             CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+            CallbackButton(text="📚 Рейтинг знатоков", payload="quiz_leaders"),
+        ],
+        [
+            CallbackButton(text="⏰ Напоминание", payload="reminder:ask"),
             CallbackButton(text="🧹 Новый диалог", payload="clear_history", intent=Intent.NEGATIVE),
         ],
         [
@@ -4343,7 +4362,11 @@ FEATURES_TEXT = (
     "😂 **Генератор мемов** — опиши ситуацию, придумаю подпись и нарисую картинку.\n"
     "🧠 **Объясни на пальцах** — любая сложная школьная тема за 30 секунд на примере Minecraft и Brawl Stars.\n"
     "🔥 **Дружеская прожарка** — весёлый комментарий в молодёжном стиле (без обид).\n"
-    "🧩 **Кто мы в игре** — введи своё имя и имя друга, узнаете вашу совместимость и совместную карточку!\n\n"
+    "🧩 **Кто мы в игре** — введи своё имя и имя друга, узнаете вашу совместимость и совместную карточку!\n"
+    "📚 **Квиз по учёбе** — пришли тему (математика, история, биология) и я устрою тест с баллами!\n"
+    "🖼 **Фото-открытка** — отправь своё фото, и я вставлю его в красивую открытку.\n"
+    "🎞 **Видео-поздравление** — сделаю ролик из картинок с твоими словами и голосом!\n"
+    "🎯 **Судьба дня** — узнай свой гороскоп/предсказание и выигрыш дня.\n\n"
     "👇 Жми кнопку и поехали!"
 )
 
@@ -4357,6 +4380,14 @@ def build_features_attachment(user_id: int = 0):
         [
             CallbackButton(text="🧠 Объясни на пальцах", payload="feature:explain"),
             CallbackButton(text="🔥 Дружеская прожарка", payload="feature:roast"),
+        ],
+        [
+            CallbackButton(text="📚 Квиз по учёбе", payload="feature:quiz"),
+            CallbackButton(text="🖼 Фото-открытка", payload="feature:photocard"),
+        ],
+        [
+            CallbackButton(text="🎞 Видео-поздравление", payload="feature:videocard"),
+            CallbackButton(text="🎯 Судьба дня", payload="feature:fortune"),
         ],
         [
             CallbackButton(text="🧩 Кто мы в игре", payload="feature:compat"),
@@ -4384,6 +4415,307 @@ AVATAR_STYLE_HINTS = {
     "game": "стильный игровой персонаж, как из современной видеоигры, детализированный, динамичная поза",
     "pixel": "пиксель-арт в стиле старой 8-битной игры, крупные пиксели, ограниченная палитра, лёгкий шарм",
 }
+
+
+# === НОВЫЕ ФИЧИ: КВИЗ / ФОТО-ОТКРЫТКА / ВИДЕО-ПОЗДРАВЛЕНИЕ / СУДЬБА ДНЯ / НАПОМИНАНИЯ ===
+# Всё генерируется локально (Pillow + edge-tts + GigaChat) — 100% без водяных знаков.
+
+# --- Судьба дня (предсказание + промо-напоминание о подписке) ---
+_FORTUNE_POOL = (
+    "Сегодня отличный день, чтобы начать новое! ✨",
+    "Удача любит смелых — сделай первый шаг к мечте! 🍀",
+    "Хорошая новость уже в пути. Оставайся на связи! 💫",
+    "Твоя энергия сегодня притягивает возможности. Лови! 🌟",
+    "Не бойся просить помощь — рядом есть те, кто готов поддержать. 💛",
+    "Маленький шажок сегодня — большой прыжок завтра. 🚀",
+    "Сегодня особенно везёт в общении — напиши дорогому человеку! 💬",
+    "Интуиция подскажет верный ответ. Доверься ей! 🔮",
+    "День подходит для учёбы и новых знаний — закрепляй тему! 📚",
+    "Твоя доброта сегодня вернётся к тебе вдвойне. 🌈",
+)
+
+
+def build_fortune_text(user: dict) -> str:
+    import random
+    pick = random.choice(_FORTUNE_POOL)
+    name = (user.get("first_name") or "друг").strip() or "друг"
+    return (
+        f"🎯 **Твоя судьба на сегодня**, {name}!\n\n"
+        f"{pick}\n\n"
+        f"💫 Предсказано для тебя автоматически каждый день — возвращайся завтра за новым!"
+    )
+
+
+# --- Квиз по учёбе (GigaChat генерит вопросы, проверка ответа) ---
+async def generate_quiz(topic: str) -> str:
+    """GigaChat-Lite генерирует короткий квиз (3 вопроса с 4 вариантами)."""
+    system = (
+        "Ты — школьный репетитор. По теме составь квиз из 3 вопросов. Для каждого "
+        "вопроса дай 4 варианта ответа (A, B, C, D) и отметь правильный. Формат строго:\n"
+        "1. Вопрос?\nA) ...\nB) ...\nC) ...\nD) ...\nОТВЕТ: B\n"
+        "Только вопросы и ответы, без лишнего текста."
+    )
+    try:
+        return await gigachat_chat(
+            [{"role": "system", "content": system}, {"role": "user", "content": f"Тема: {topic[:200]}"}],
+            model=DESIGN_GIGACHAT_MODEL, timeout=DESIGN_LITE_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Квиз: GigaChat не ответил: %s", exc)
+        return ""
+
+
+def _extract_quiz_answer(quiz: str, question_index: int) -> str | None:
+    """Извлекает правильный ответ для вопроса с номером 1/2/3 (буква A-D)."""
+    if not quiz:
+        return None
+    blocks = quiz.replace("ОТВЕТ", "ответ").replace("Ответ", "ответ").split("ответ.")
+    if question_index < len(blocks):
+        m = re.search(r"[A-DА-Д]", blocks[question_index])
+        if m:
+            return m.group(0).upper()
+    return None
+
+
+def _quiz_correct_answer_letter(quiz: str, question_idx: int) -> str | None:
+    return _extract_quiz_answer(quiz, question_idx)
+
+
+def add_quiz_score(user_id: int, points: int, won: bool) -> None:
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO quiz_scores (user_id, score, wins, last_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "score = score + excluded.score, wins = wins + excluded.wins, last_at = excluded.last_at",
+            (user_id, max(0, points), 1 if won else 0, datetime.now().isoformat()),
+        )
+
+
+def get_quiz_leaderboard(limit: int = 10) -> str:
+    """Рейтинг победителей квизов (по очкам и победам)."""
+    with db() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT q.user_id, q.score, q.wins, u.first_name, u.username "
+            "FROM quiz_scores q LEFT JOIN users u ON u.user_id = q.user_id "
+            "ORDER BY q.score DESC, q.wins DESC LIMIT ?", (limit,)
+        ).fetchall()]
+    if not rows:
+        return "🏆 **Рейтинг знатоков**\nПока пусто — стань первым, пройди квиз по учёбе! 🌸"
+    lines = ["🏆 **Рейтинг знатоков**", "Лучшие по очкам за квизы:", ""]
+    for idx, r in enumerate(rows, 1):
+        name = (r.get("first_name") or "").strip() or "Аноним"
+        if r.get("username"):
+            name += f" (@{r['username']})"
+        lines.append(f"{'🥇' if idx==1 else '🥈' if idx==2 else '🥉' if idx==3 else '▪️'} {idx}. {name} — {r['score']} ⚡ · побед {r['wins']}")
+    lines.append("\nИграй в квиз — и поднимайся в топ! 📚")
+    return "\n".join(lines)
+
+
+# --- Фото-открытка (Pillow, без водяного знака) ---
+def _render_photocard(photo_bytes: bytes, header: str, sub: str) -> bytes:
+    """Вставляет фото в красивую открытку. Локальный движок — без водяных знаков."""
+    from PIL import Image as _Img, ImageDraw as _Drw, ImageFilter as _Fl, ImageFont as _Ft
+    bg_w, bg_h = 1080, 1080
+    bg = _Img.new("RGB", (bg_w, bg_h), (26, 21, 58))
+    # Градиент
+    d = _Drw.Draw(bg)
+    top, bottom = (74, 48, 120), (18, 22, 52)
+    for y in range(bg_h):
+        t = y / bg_h
+        d.line((0, y, bg_w, y), fill=(int(top[0]+(bottom[0]-top[0])*t),
+                                      int(top[1]+(bottom[1]-top[1])*t),
+                                      int(top[2]+(bottom[2]-top[2])*t)))
+    try:
+        photo = _Img.open(__import__("io").BytesIO(photo_bytes)).convert("RGB")
+        photo.thumbnail((640, 640), _Img.Resampling.LANCZOS)
+    except Exception:  # noqa: BLE001
+        photo = None
+    # Рамка
+    d.rounded_rectangle((30, 30, bg_w-30, bg_h-30), radius=50,
+                        outline=(180, 150, 255), width=4)
+    # Круглая маска под фото
+    if photo:
+        mask = _Img.new("L", (bg_w, bg_h), 0)
+        md = _Drw.Draw(mask)
+        md.ellipse((bg_w//2-300, 120, bg_w//2+300, 720), fill=255)
+        try:
+            bg.paste(photo, (bg_w//2 - photo.width//2, 420 - photo.height//2), mask=mask)
+        except Exception:  # noqa: BLE001
+            bg.paste(photo, ((bg_w-photo.width)//2, (720-photo.height)//2))
+    # Заголовок
+    font_h = _Ft.truetype(_font_path(True), 52)
+    font_s = _Ft.truetype(_font_path(False), 34)
+    d.text((bg_w//2, 760), header, font=font_h, fill=(255, 255, 255), anchor="mm")
+    d.text((bg_w//2, 830), sub, font=font_s, fill=(220, 210, 255), anchor="mm")
+    out = __import__("io").BytesIO()
+    bg.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+# --- Видео-поздравление со звуком (картинки + озвучка -> mp4) ---
+async def _build_videocard_mp4(words: str, voice: str) -> bytes | None:
+    """Склейка 3 красивых кадров + озвучка слов. Без водяных знаков."""
+    try:
+        import imageio_ffmpeg
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Видео-поздравление: нет imageio_ffmpeg (%s)", exc)
+        return None
+    # Озвучка слов
+    audio = await _synthesize_edge_tts(words[:300], voice=voice)
+    if not audio:
+        return None
+    # 3 кадра-заставки
+    frames = []
+    parts = [w for w in (words[:300] or "Поздравляю!").split() if w]
+    if len(parts) < 3:
+        parts = (list(parts) + ["Счастья", "Здоровья", "Удачи!"])[:3]
+    for i, phrase in enumerate(parts[:3]):
+        data = _render_photocard(b"", phrase, "AI Companion · без водяных знаков")
+        frames.append(data)
+    # Конвертируем в картинки
+    imgs = []
+    from PIL import Image as _I
+    import io as _io
+    for f in frames:
+        im = _I.open(_io.BytesIO(f)).convert("RGB")
+        imgs.append(im)
+    return await _compose_video_with_audio(imgs, audio)
+
+
+async def _compose_video_with_audio(imgs, audio_bytes: bytes) -> bytes | None:
+    """Склеивает кадры в mp4 и добавляет аудиодорожку.
+
+    Надёжный подход: каждый кадр дублируется ~1.5 сек (36 кадров при 24fps),
+    чтобы получить реальную шкалу времени без хрупкого loop-фильтра.
+    """
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ffmpeg недоступен: %s", exc)
+        return None
+    import os, tempfile, shutil
+    if not imgs:
+        return None
+    fps = 24
+    secs_per_card = 1.6
+    path = tempfile.mkdtemp(prefix="aivc_")
+    try:
+        # Раскладываем кадры во временную папку в нужном порядке (повторы).
+        frame_idx = 0
+        for im in imgs:
+            n_frames = max(12, int(fps * secs_per_card))
+            for _ in range(n_frames):
+                im.save(os.path.join(path, f"f{frame_idx:05d}.png"))
+                frame_idx += 1
+        vpath = os.path.join(path, "v.mp4")
+        cmd = [exe, "-y", "-framerate", str(fps), "-i", os.path.join(path, "f%05d.png"),
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "high",
+               "-crf", "20", vpath]
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        await proc.communicate()
+        if not os.path.exists(vpath):
+            logger.warning("ffmpeg не создал видео")
+            return None
+        # Аудио
+        apath = os.path.join(path, "a.mp3")
+        with open(apath, "wb") as f:
+            f.write(audio_bytes)
+        outpath = os.path.join(path, "out.mp4")
+        cmd2 = [exe, "-y", "-i", vpath, "-i", apath, "-c:v", "copy", "-c:a", "aac",
+                "-shortest", outpath]
+        proc = await asyncio.create_subprocess_exec(*cmd2, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        await proc.communicate()
+        if not os.path.exists(outpath):
+            logger.warning("ffmpeg не склеил с аудио")
+            return None
+        with open(outpath, "rb") as f:
+            data = f.read()
+        return data if len(data) > 1000 else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Сборка видео-поздравления не удалась: %s", exc)
+        return None
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+# --- НАПОМИНАНИЯ ---
+def schedule_reminder(user_id: int, chat_id: int, text: str, remind_at: str) -> str:
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO reminders (user_id, chat_id, text, remind_at, status, created_at) "
+            "VALUES (?, ?, ?, ?, 'pending', ?)",
+            (user_id, chat_id, text, remind_at, datetime.now().isoformat()),
+        )
+    try:
+        at = datetime.fromisoformat(remind_at)
+        return f"⏰ Напоминание поставлено на **{at.strftime('%d.%m.%Y %H:%M')}**.\nТекст: «{text}»\nЯ напомню вовремя! 🌸"
+    except Exception:  # noqa: BLE001
+        return "⏰ Напоминание сохранено! 🌸"
+
+
+def parse_reminder_time(text: str) -> tuple[str | None, str]:
+    """Извлекает время напоминания из текста. Форматы: 'через 10 мин', 'в 14:30', 'через 2 часа'."""
+    low = text.lower().strip()
+    # Убираем служебные вводные: «напомни», «напомнить», «напомни мне», «сделай напоминание»
+    body = re.sub(r"^\s*(напомн\w*\s+мне[,\s]+|напомн\w*[,\s]+|сделай\s+напоминание\s*[,:\\-]*\s*)", "", low)
+    m = re.search(r"через\s+(\d+)\s*(секунд|сек|минут|мин|часом|часов|часа|час)?", body)
+    if m:
+        num = int(m.group(1))
+        unit = (m.group(2) or "мин")[:4]
+        delta = timedelta(minutes=num)
+        if unit.startswith("час"):
+            delta = timedelta(hours=num)
+        elif unit.startswith("сек"):
+            delta = timedelta(seconds=num)
+        dt = datetime.now() + delta
+        clean = re.sub(r"через\s+\d+\s*(секунд|сек|минут|мин|часом|часов|часа|час)?\s*", "", body).strip()
+        clean = re.sub(r"^(а|и|чтобы|нужно|надо)\s+[,\s-]*", "", clean).strip()
+        clean = re.sub(r"^[,:ё -]+", "", clean).strip()
+        return dt.isoformat(), clean or "Напоминание!"
+    m = re.search(r"(?:в|на)\s*(\d{1,2}):(\d{2})", body)
+    if m:
+        hh, mm = int(m.group(1)), int(m.group(2))
+        dt = datetime.now().replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if dt <= datetime.now():
+            dt += timedelta(days=1)
+        clean = re.sub(r"(?:в|на)\s*\d{1,2}:\d{2}\s*", "", body).strip()
+        clean = re.sub(r"^[,:\s]+", "", clean).strip()
+        return dt.isoformat(), clean or "Напоминание!"
+    return None, ""
+
+
+async def _send_due_reminders() -> None:
+    """Фоновая проверка: отправляет созревшие напоминания."""
+    now = datetime.now()
+    with db() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM reminders WHERE status='pending' AND remind_at <= ?", (now.isoformat(),)
+        ).fetchall()]
+    for r in rows:
+        rid = r["id"]
+        try:
+            await bot.send_message(
+                chat_id=r["chat_id"] or r["user_id"], text=f"⏰ **Напоминание:**\n{r['text']}"
+            )
+            with db() as conn:
+                conn.execute("UPDATE reminders SET status='done' WHERE id=?", (rid,))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Напоминание %s не ушло: %s", rid, exc)
+
+
+async def background_reminder_watcher():
+    """Фоновый цикл проверки напоминаний (раз в 15 сек)."""
+    while True:
+        try:
+            await _send_due_reminders()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Фоновые напоминания: %s", exc)
+        await asyncio.sleep(15)
 
 
 # === ВОЗВРАТ СРЕДСТВ: МЕНЮ ===
@@ -7003,6 +7335,49 @@ async def _on_callback_inner(event):
                 "совместную карточку!",
                 build_features_attachment(user_id),
             )
+        elif payload == "feature:quiz":
+            set_ui_state(user_id, {"wait": "quiz_topic"})
+            await edit_or_send(
+                event, target,
+                "📚 **Квиз по учёбе**\nНапиши тему (например: «математика 7 класс», «история "
+                "России», «биология — клетка», «английские времена»), и я составлю тест "
+                "из 3 вопросов с вариантами ответов. Отвечай буквой (A, B, C или D) — "
+                "за правильные получишь ⚡ очки и поднимешься в рейтинг знатоков!",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:photocard":
+            set_ui_state(user_id, {"wait": "photocard_photo"})
+            await edit_or_send(
+                event, target,
+                "🖼 **Фото-открытка**\nПришли своё фото (или фото друга) следующим сообщением — "
+                "и я вставлю его в красивую поздравлятельную открытку без водяных знаков!\n"
+                "Можно добавить текст: «Напиши на открытке: С днём рождения, Женя!» — "
+                "и укажи текст в кавычках.",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:videocard":
+            set_ui_state(user_id, {"wait": "videocard_desc"})
+            await edit_or_send(
+                event, target,
+                "🎞 **Видео-поздравление со звуком**\nНапиши текст, который надо озвучить "
+                "и показать на красивом фоне (например: «Поздравляю с днём рождения! "
+                "Счастья, здоровья, удачи!»). Выберу голос и соберу ролик.",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:fortune":
+            await edit_or_send(event, target, build_fortune_text(user), build_features_attachment(user_id))
+        elif payload == "quiz_leaders":
+            await edit_or_send(event, target, get_quiz_leaderboard(), build_features_attachment(user_id))
+        elif payload == "reminder:ask":
+            set_ui_state(user_id, {"wait": "reminder_text"})
+            await edit_or_send(
+                event, target,
+                "⏰ **Напоминания**\nНапиши, что напомнить и когда. Форматы:\n"
+                "• «Через 10 минут позвонить маме»\n"
+                "• «Напомни в 14:30 сделать зарядку»\n"
+                "• «Через 2 часа выпить воды»",
+                build_main_menu_attachment(user_id),
+            )
         elif payload == "open_templates":
             track_usage(user_id, "templates")
             await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
@@ -7540,6 +7915,56 @@ async def on_message(event: MessageCreated):
     ui_state = get_ui_state(user_id)
     wait_state = ui_state.get("wait")
 
+    # Приём фото для открытки: если ждём фото (photocard_photo) и в сообщении есть
+    # вложение-картинка — скачиваем её и строим открытку (без водяных знаков).
+    if wait_state == "photocard_photo":
+        img_att = None
+        for a in (getattr(msg, "attachments", None) or []):
+            if str(getattr(a, "type", "")).lower() == "image":
+                img_att = a
+                break
+        if img_att is not None:
+            set_ui_state(user_id, None)
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            payload = getattr(img_att, "payload", None)
+            url = (getattr(payload, "url", "") or "") if payload is not None else ""
+            if not url:
+                await send_text(target, "🖼 Не удалось получить фото. Пришли картинку ещё раз или напиши «меню». 🌸", [build_features_attachment(user_id)])
+                return
+            try:
+                photo_data = await bot.download_bytes(url)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Не скачалось фото: %s", exc)
+                await send_text(target, "🖼 Не удалось загрузить фото — попробуй ещё раз. 🌸", [build_features_attachment(user_id)])
+                return
+            header, sub = "С днём рождения!", "Пусть сбудется всё задуманное"
+            if text:
+                hm = re.search(r"«([^»]+)»", text)
+                if hm:
+                    header = hm.group(1)[:40]
+            await send_typing_action(chat_id)
+            # Текст заголовка придумываем красиво
+            try:
+                cd_h, cd_s = await _design_copy_with_lite(text or "поздравление")
+                header, sub = header, cd_h if len(cd_h) <= 20 else header
+            except Exception:  # noqa: BLE001
+                pass
+            data = await asyncio.to_thread(_render_photocard, photo_data, header, sub)
+            try:
+                await bot.send_message(
+                    text="🖼 Вот твоя фото-открытка (без водяных знаков):",
+                    attachments=[InputMediaBuffer(data, filename="photocard.png", type="image")],
+                    **target,
+                )
+                await send_text(target, "🖼 Сделать ещё или что-то поправить?", [build_features_attachment(user_id)])
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Открытка не отправилась: %s", exc)
+                await send_text(target, "🖼 Фото-открытка готова, но отправить не вышло — попробуй ещё раз. 🌸", [build_features_attachment(user_id)])
+            return
+
     # Если пользователь в режиме ожидания (картинка/видео/озвучка/шаблон), но пишет
     # обычное приветствие/вопрос/команду меню — сбрасываем wait_state и возвращаемся
     # в обычный ИИ-чат (не рисуем картинку по слову «привет»).
@@ -7555,6 +7980,7 @@ async def on_message(event: MessageCreated):
             "avatar_style", "avatar_desc", "video_desc", "meme_desc", "explain_topic",
             "roast_name", "compat_names", "tmpl_summary", "tmpl_polish", "tmpl_fix",
             "tmpl_dictate", "refund_reason", "refund_confirm", "design_desc",
+            "quiz_topic", "photocard_photo", "videocard_desc", "reminder_text",
             TTS_WAIT_STATE,
         )
         if wait_state in creative_states and _match(low, meta_phrases, max_len=30):
@@ -7765,6 +8191,86 @@ async def on_message(event: MessageCreated):
                     "🎙 Ещё что-то озвучить? Нажми «Озвучить текст» в меню или напиши любой вопрос!",
                     build_main_menu_attachment(user_id),
                 )
+            return
+        if wait_state == "photocard_photo":
+            await send_text(target, "🖼 Отлично! Теперь пришли, пожалуйста, само фото (картинку) следующим сообщением — и я сразу сделаю открытку. 🌸", [build_features_attachment(user_id)])
+            return
+        if wait_state == "quiz_topic":
+            set_ui_state(user_id, None)
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            await send_typing_action(chat_id)
+            await send_text(target, "📚 Составляю квиз по теме «%s», секунду..." % text[:60], None, notify=False)
+            quiz = await generate_quiz(text)
+            if not quiz:
+                await send_text(target, "📚 Не получилось составить квиз — сервис временно занят. Попробуй чуть позже! 🌸", [build_features_attachment(user_id)])
+                return
+            set_ui_state(user_id, {"wait": "quiz_answer", "quiz": quiz, "quiz_q": 0})
+            await send_text(target, quiz, [build_features_attachment(user_id)])
+            return
+        if wait_state == "quiz_answer":
+            quiz = ui_state.get("quiz") or ""
+            q_idx = int(ui_state.get("quiz_q") or 0)
+            user_letter = (text or "").strip().upper()[0:1] if text else ""
+            correct = _quiz_correct_answer_letter(quiz, q_idx)
+            is_correct = bool(correct) and user_letter in (correct,)
+            if is_correct:
+                add_quiz_score(user_id, 10, True)
+                feedback = "✅ Верно! +10⚡"
+            else:
+                add_quiz_score(user_id, 0, False)
+                feedback = f"❌ Не совсем. Правильный ответ: {correct}" if correct else "❌ Не совсем."
+            next_q = q_idx + 1
+            if next_q < 3:
+                set_ui_state(user_id, {"wait": "quiz_answer", "quiz": quiz, "quiz_q": next_q})
+                rest = quiz.split("ответ.")[next_q:] if "ответ" in quiz.lower() else [quiz]
+                tail = "".join(rest) if rest else ""
+                await send_text(target, feedback + "\n\n" + tail[:400], [build_features_attachment(user_id)])
+            else:
+                set_ui_state(user_id, None)
+                await send_text(
+                    target,
+                    feedback + "\n\n📊 Квиз окончен! Посмотри рейтинг знатоков или пройди ещё раз.\n"
+                    "Сменить тему можно кнопкой «Квиз по учёбе».",
+                    build_features_attachment(user_id),
+                )
+            return
+        if wait_state == "videocard_desc":
+            set_ui_state(user_id, None)
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            await send_typing_action(chat_id)
+            await send_text(target, "🎞 Собираю видео-поздравление со звуком, пару секунд...", None, notify=False)
+            data = await _build_videocard_mp4(text, TTS_VOICE_MALE)
+            if not data:
+                await send_text(target, "🎞 Не получилось собрать ролик — сервис временно занят. Попробуй чуть позже! 🌸", [build_features_attachment(user_id)])
+                return
+            try:
+                await bot.send_message(
+                    text="🎬 Готово! Видео-поздравление без водяных знаков:",
+                    attachments=[InputMediaBuffer(data, filename="videocard.mp4", type="video")],
+                    **target,
+                )
+                await send_text(target, "🎞 Сделать ещё или что-то изменить?", [build_features_attachment(user_id)])
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Видео-поздравление не отправилось: %s", exc)
+                await send_text(target, "🎞 Ролик готов, но отправить не вышло — попробуй ещё раз! 🌸", [build_features_attachment(user_id)])
+            return
+        if wait_state == "reminder_text":
+            set_ui_state(user_id, None)
+            dt, body = parse_reminder_time(text)
+            if not dt:
+                await send_text(target, "⏰ Не понял, когда напомнить. Напиши, например: «Через 10 минут позвонить маме» или «Напомни в 14:30 выпить воды». 🌸", [build_main_menu_attachment(user_id)])
+                return
+            result = schedule_reminder(user_id, chat_id or 0, body, dt)
+            await send_text(target, result, [build_main_menu_attachment(user_id)])
             return
         if wait_state == "meme_desc":
             set_ui_state(user_id, None)
@@ -8437,6 +8943,7 @@ async def main():
     await site.start()
 
     watcher_task = asyncio.create_task(background_trial_watcher())
+    reminder_task = asyncio.create_task(background_reminder_watcher())
     # Прогрев токена приветственного видео в фоне: к моменту первого /start
     # ролик уже загружен и кэширован, старт сработает мгновенно.
     _spawn(_upload_welcome_video_background() if welcome_video_path() else None)
@@ -8466,8 +8973,13 @@ async def main():
     finally:
         _shutdown_event.set()
         watcher_task.cancel()
+        reminder_task.cancel()
         try:
             await watcher_task
+        except asyncio.CancelledError:
+            pass
+        try:
+            await reminder_task
         except asyncio.CancelledError:
             pass
         await runner.cleanup()
