@@ -1158,26 +1158,68 @@ def set_user_phone(user_id: int, raw: str) -> tuple[bool, str]:
     return True, f"✅ Телефон сохранён: `{d}`. Теперь владелец бота сможет найти тебя по номеру."
 
 
-def find_user_by_phone(raw: str) -> dict | None:
-    """Ищет пользователя по номеру (хотя бы часть, без 8/7 можно)."""
+def find_user_by_phone(raw: str) -> list[dict] | None:
+    """Ищет ВСЕХ пользователей по номеру (по точному или частичному совпадению).
+    Ищет по полному номеру и по последним 10 цифрам, чтобы находить всех с 7/8.
+    Возвращает список записей (может быть пустым — тогда None)."""
     d = normalize_phone(raw)
     if not d:
         return None
     if len(d) <= 9:
-        # часть номера — ищем подстроку
+        # часть номера — ищем подстроку (все совпадения)
         with db() as conn:
             rows = conn.execute(
-                "SELECT * FROM users WHERE phone IS NOT NULL AND phone LIKE ? LIMIT 5",
+                "SELECT * FROM users WHERE phone IS NOT NULL AND phone LIKE ? LIMIT 10",
                 (f"%{d}%",),
             ).fetchall()
-        return [dict(r) for r in rows] if rows else None
-    # полный номер — точное совпадение, либо с 7/8 в начале
-    with db() as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE phone = ? OR phone LIKE ? LIMIT 1",
-            (d, f"%{d[-10:]}%"),
-        ).fetchone()
-    return dict(row) if row else None
+    else:
+        # полный номер — точное совпадение, либо по последним 10 цифрам (7/8 не важны)
+        last10 = d[-10:]
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM users WHERE phone IS NOT NULL AND (phone = ? OR phone LIKE ?) LIMIT 10",
+                (d, f"%{last10}%"),
+            ).fetchall()
+    out = [dict(r) for r in rows] if rows else []
+    return out or None
+
+
+def _extract_contact_phone(msg) -> str:
+    """Достаёт номер телефона из контакт-вложения (vcf / vcf_phone), иначе ''."""
+    for a in (getattr(msg, "attachments", None) or []):
+        if str(getattr(a, "type", "")).lower() in ("contact", "vcf"):
+            payload = getattr(a, "payload", None)
+            if payload is None:
+                continue
+            # vcf_phone — прямой номер
+            ph = getattr(payload, "vcf_phone", None) or ""
+            if ph:
+                return str(ph)
+            # vcf_info — vCard-строку парсим через maxapi-помощник
+            vcf_raw = getattr(payload, "vcf_info", None) or ""
+            try:
+                vcf = payload.vcf() if hasattr(payload, "vcf") else None
+                if vcf and getattr(vcf, "phones", None):
+                    return str(vcf.phones[0])
+            except Exception:  # noqa: BLE001
+                pass
+            if vcf_raw:
+                m = re.search(r"TEL[^:]*:\s*([+\d][\d\s\-()]*)", vcf_raw)
+                if m:
+                    return m.group(1).strip()
+    return ""
+
+
+def build_phone_request_attachment():
+    """Кнопка «📱 Поделиться телефоном» (MAX запросит контакт у пользователя)."""
+    try:
+        from maxapi.types.attachments.buttons.request_contact import RequestContactButton
+    except Exception:  # noqa: BLE001
+        RequestContactButton = None
+    rows = [[CallbackButton(text="⬅️ Меню", payload="main_menu")]]
+    if RequestContactButton is not None:
+        rows.insert(0, [RequestContactButton(text="📱 Поделиться телефоном")])
+    return ButtonsPayload(buttons=rows).pack()
 
 
 # === НАСТРОЙКИ (цены, флаги функций) — в БД, меняются на лету ===
@@ -7102,6 +7144,21 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     )
     t_menu = (time.monotonic() - t1) * 1000  # включая отправку greeting+меню
 
+    # 1.1) Если у пользователя ещё нет телефона — деликатно предложить поделиться
+    # (кнопка MAX запросит контакт). Это позволит владельцу находить юзера по номеру.
+    if not (user.get("phone") or "").strip() and not is_admin(user_id):
+        await asyncio.sleep(0.1)
+        try:
+            await send_text(
+                target,
+                "💛 Дружок, поделись, пожалуйста, номером — так я смогу находить тебя "
+                "в списках владельцу бота (для бонусов и поддержки). Это необязательно, "
+                "но удобно!",
+                [build_phone_request_attachment()],
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
     # 2) Видео-ролик отдельным сообщением, чтобы клавиатура меню 100% отобразилась.
     t2 = time.monotonic()
     if video_attachments:
@@ -8709,16 +8766,13 @@ async def on_message(event: MessageCreated):
             set_ui_state(user_id, None)
             result = find_user_by_phone(text.strip())
             if not result:
-                await send_text(target, f"❌ По номеру «{text.strip()}» никого не найдено. Уточни номер.", [build_admin_panel_attachment(user_id)])
-            elif isinstance(result, list):
+                await send_text(target, f"❌ По номеру «{text.strip()}» никого не найдено. Номер будет найден, только если пользователь поделился телефоном (команда «указать телефон» / кнопка «Поделиться телефоном»).", [build_admin_panel_attachment(user_id)])
+            elif len(result) == 1:
                 u = result[0]
-                if len(result) > 1:
-                    names = [f"• {((x.get('first_name') or '').strip() or 'Без имени')} (ID {x['user_id']}) · {x.get('phone')}" for x in result]
-                    await send_text(target, "📞 **Найдено несколько — выбери:**\n\n" + "\n".join(names), [build_user_select_attachment(result)])
-                else:
-                    await send_text(target, format_user_line(u) + "\n\nДействия:", [build_user_actions_attachment(u["user_id"])])
+                await send_text(target, format_user_line(u) + "\n\nДействия:", [build_user_actions_attachment(u["user_id"])])
             else:
-                await send_text(target, format_user_line(result) + "\n\nДействия:", [build_user_actions_attachment(result["user_id"])])
+                names = [f"• {((x.get('first_name') or '').strip() or 'Без имени')} (ID {x['user_id']}) · {x.get('phone')}" for x in result]
+                await send_text(target, "📞 **Найдено несколько — выбери:**\n\n" + "\n".join(names), [build_user_select_attachment(result)])
             return
         if wait_state == "admin_msg_id":
             val = text.strip()
@@ -8726,20 +8780,14 @@ async def on_message(event: MessageCreated):
             # Вариант: числовой ID
             if val.isdigit():
                 target_user = get_user_by_id(int(val))
-                if not target_user:
-                    target_user = None
+            # Вариант: номер телефона (или его часть)
             if target_user is None:
-                # Вариант: номер телефона (или его часть) — ищем по телефону
                 found = find_user_by_phone(val)
-                if isinstance(found, list):
-                    target_user = found[0] if found else None
-                elif found and isinstance(found, dict):
-                    target_user = found
-                elif not found and not val.isdigit() and is_valid_phone(val):
-                    target_user = None
+                if found:
+                    target_user = found[0]
             if target_user is None:
                 set_ui_state(user_id, None)
-                await send_text(target, "❌ Пользователь не найден по ID или номеру. Проверь, что число — это ID, а номер сохранён (юзер написал «указать телефон»).", [build_admin_panel_attachment(user_id)])
+                await send_text(target, "❌ Пользователь не найден по ID или номеру. Проверь, что это ID, или что юзер поделился телефоном (команда «указать телефон»).", [build_admin_panel_attachment(user_id)])
                 return
             tg = target_user["user_id"]
             label = target_user.get("phone") or str(tg)
@@ -9106,13 +9154,20 @@ async def on_message(event: MessageCreated):
     # В логах — только метаданные, без содержимого переписки.
     logger.info("Сообщение от user_id=%s, длина=%d", user_id, len(text))
 
+    # Приём контакт-карточки: если пользователь поделился телефоном (кнопка
+    # «📱 Поделиться телефоном») — сохраняем номер в профиль.
+    if phone := _extract_contact_phone(msg):
+        ok, cmsg = set_user_phone(user_id, phone)
+        await send_text(target, cmsg, [build_profile_attachment()])
+        return
+
     if lower_text in ("указать телефон", "мой телефон", "сохранить телефон", "/phone"):
         set_ui_state(user_id, {"wait": "user_phone"})
         await send_text(
             target,
-            "📞 **Укажи свой номер телефона**\nНапиши номер, например: `8 900 123-45-67` или `+7 900 123 45 67`.\n"
-            "Я сохраню его в твоём профиле — владелец бота сможет найти тебя по номеру для поддержки или бонусов.",
-            [build_profile_attachment()],
+            "📞 **Укажи свой номер телефона**\nНажми кнопку «📱 Поделиться телефоном» — и я сам заберу номер.\n"
+            "Либо напиши номер вручную, например: `8 900 123-45-67` или `+7 900 123 45 67`.",
+            [build_phone_request_attachment()],
         )
         return
 
