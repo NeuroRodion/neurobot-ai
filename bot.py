@@ -115,13 +115,13 @@ MAX_HISTORY_MESSAGES = 10
 
 # Генерация изображений (Pollinations Classic API).
 # Проверено на живом сервисе: без ключа лимит «1 картинка на 45 секунд на IP»,
-# при превышении — HTTP 402, изредка встречается 503. Запрошенные 1024x1024
-# сервис обрезает до 768x768 (лимит по площади), поэтому просим сразу 768.
+# при превышении — HTTP 402, изредка встречается 503. Модель flux на 832x832
+# даёт хорошее качество и рисует за считанные секунды.
 # Логотип сервиса параметром nologo больше не убирается — только с ключом.
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
 POLLINATIONS_BASE_URL = os.getenv("POLLINATIONS_BASE_URL", "https://image.pollinations.ai").rstrip("/")
-IMAGE_WIDTH = int(os.getenv("IMAGE_WIDTH", "768"))
-IMAGE_HEIGHT = int(os.getenv("IMAGE_HEIGHT", "768"))
+IMAGE_WIDTH = int(os.getenv("IMAGE_WIDTH", "832"))
+IMAGE_HEIGHT = int(os.getenv("IMAGE_HEIGHT", "832"))
 # Минимальный интервал между бесплатными запросами (запас к лимиту 45 с).
 IMAGE_FREE_INTERVAL = float(os.getenv("IMAGE_FREE_INTERVAL", "48"))
 # Сколько секунд пользователь готов ждать освобождения слота.
@@ -2250,17 +2250,15 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
 
 
 async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
-    """Запасная генерация: бесплатный Pollinations.
+    """Основной (и единственный) генератор: быстрый Pollinations на модели flux.
 
-    Оптимизирован под скорость: короткий чистый английский промпт (до ~100
-    символов), маленький квадрат 768x768 и быстрая модель flux. Длинные списки
-    тегов и негативный промпт в query НЕ передаём — Pollinations на длинном URL
-    часто отвечает 400/500 или тормозит. Если первый запрос вернул ошибку —
-    делаем 1 быстрый повтор через 1 секунду с максимально упрощённым промптом.
+    Скорость: короткий чистый английский промпт, квадрат 832x832 и модель flux.
+    Длинные списки тегов и негативный промпт в query НЕ передаём — Pollinations
+    на длинном URL часто отвечает 400/500 или тормозит. При сбое — 1 быстрый
+    повтор через 1 секунду с максимально упрощённым промптом.
 
     Определена выше всех случаев использования, чтобы в bot.py никогда не возникала
-    `NameError: name '_image_via_pollinations' is not defined`, даже если Kandinsky
-    не вернул картинку и срабатывает fallback.
+    `NameError: name '_image_via_pollinations' is not defined`.
     """
     allowed, waited = await _image_gate.acquire()
     if not allowed:
@@ -2282,8 +2280,11 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     data, reason = await fetch_image_bytes(_url(safe_en))
     if data:
         return data, ""
+    # Лимит/очередь — повтор не поможет, сразу сообщаем причину.
+    if reason == "limit":
+        return None, "limit"
 
-    # Повтор через 1 секунду с максимально упрощённым безопасным промптом:
+    # 1 быстрый повтор через 1 секунду с упрощённым безопасным промптом:
     # часто помогает, когда Pollinations спотыкается о длинный/сложный промпт.
     logger.info(
         "Pollinations: первый запрос не удался (%s), повтор с упрощённым промптом", reason
@@ -2294,10 +2295,241 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     return data, reason
 
 
+# Суффикс качества, который аккуратно добавляется к переведённому промпту.
+# Общая длина URL-промпта ограничена, чтобы Pollinations не тормозил.
+IMAGE_QUALITY_SUFFIX = ", photorealistic, detailed, high quality"
+IMAGE_PROMPT_MAX_LEN = 140
+
+# Командные слова в начале запроса — они не несут смысла для генератора.
+# Порядок важен: длинные фразы обрабатываются раньше коротких.
+_IMAGE_COMMAND_PREFIXES = (
+    "нарисуй мне", "нарисуйте мне", "сгенерируй мне", "создай мне",
+    "сделай картинку", "сделай изображение", "сделай рисунок", "сделай фото",
+    "покажи картинку", "покажи изображение", "покажи фото",
+    "нарисуй", "нарисуйте", "сгенерируй", "сгенерируйте", "создай", "создайте",
+    "сделай", "сделайте", "покажи", "покажите", "нарисуй-ка",
+    "фото", "картинку", "картинка", "изображение", "рисунок",
+    "draw me", "generate", "create", "show me", "picture of", "image of", "draw", "show",
+)
+
+# Предлоги/частицы, не значимые при оценке «сложности» запроса.
+_STOPWORDS = {
+    "в", "во", "на", "под", "над", "с", "со", "у", "и", "а", "по", "из", "от",
+    "до", "за", "к", "ко", "о", "об", "при", "для", "мне", "пожалуйста",
+    "the", "a", "an", "of", "in", "on", "with", "at", "and",
+}
+
+# Расширенный словарь популярных предметов: все падежи и множественное число.
+# Значение — короткий английский предмет без суффикса качества.
+_PROMPT_WORDS: dict[str, str] = {}
+
+
+def _register_subject(forms: tuple[str, ...], en: str) -> None:
+    for form in forms:
+        _PROMPT_WORDS[form] = en
+
+
+_register_subject(
+    ("машина", "машины", "машину", "машиной", "машине", "машин", "машинам",
+     "машинами", "авто", "тачка", "тачки", "тачку", "тачкой", "тачек",
+     "автомобиль", "автомобиля", "автомобили", "автомобилю", "автомобилем",
+     "автомобилей"),
+    "sleek modern sports car",
+)
+_register_subject(
+    ("кот", "кота", "коту", "котом", "коты", "котов", "котик", "котика",
+     "котику", "котики", "котиков", "кошка", "кошки", "кошку", "кошкой",
+     "кошек", "котёнок", "котенок", "котёнка", "котенка", "котёнке", "котенке"),
+    "cute fluffy cat",
+)
+_register_subject(
+    ("собака", "собаки", "собаку", "собакой", "собаке", "собак", "собакам",
+     "пёс", "пес", "пса", "псу", "псом", "псы", "псов", "щенок", "щенка",
+     "щенку", "щенки", "щенков"),
+    "cute happy dog",
+)
+_register_subject(
+    ("город", "города", "городу", "городом", "городе", "городов", "городах"),
+    "city skyline",
+)
+_register_subject(
+    ("дом", "дома", "дому", "домом", "доме", "домов", "домах"),
+    "modern house",
+)
+_register_subject(("лес", "леса", "лесу", "лесом", "лесе", "лесах"), "green forest")
+_register_subject(("море", "моря", "морю", "морем", "морях"), "calm sea")
+_register_subject(("гора", "горы", "гору", "горой", "горах", "гор"), "majestic mountains")
+_register_subject(
+    ("цветок", "цветка", "цветку", "цветком", "цветы", "цветов", "цветам"),
+    "beautiful flowers",
+)
+_register_subject(("закат", "заката", "закату", "закатом", "закате"), "beautiful sunset")
+_register_subject(
+    ("дракон", "дракона", "дракону", "драконом", "драконы", "драконов"),
+    "majestic dragon",
+)
+_register_subject(("робот", "робота", "роботу", "роботом", "роботы", "роботов"), "friendly robot")
+_register_subject(
+    ("лис", "лиса", "лису", "лисой", "лисы", "лисе", "лисов", "лисица", "лисицу", "лисицы"),
+    "clever fox",
+)
+_register_subject(("волк", "волка", "волку", "волком", "волки", "волков"), "wild wolf")
+_register_subject(("лев", "льва", "льву", "львом", "львы", "львов"), "mighty lion")
+_register_subject(("тигр", "тигра", "тигру", "тигром", "тигры", "тигров"), "majestic tiger")
+_register_subject(("медведь", "медведя", "медведю", "медведем", "медведи", "медведей"), "brown bear")
+_register_subject(("птица", "птицы", "птицу", "птицей", "птиц", "птицах"), "colorful bird")
+_register_subject(
+    ("корабль", "корабля", "кораблю", "кораблём", "кораблем", "корабли", "кораблей"),
+    "sailing ship",
+)
+_register_subject(
+    ("самолёт", "самолет", "самолёта", "самолета", "самолёты", "самолеты",
+     "самолётов", "самолетов"),
+    "modern airplane",
+)
+_register_subject(
+    ("мотоцикл", "мотоцикла", "мотоциклу", "мотоциклы", "мотоциклов"),
+    "sleek motorcycle",
+)
+_register_subject(
+    ("велосипед", "велосипеда", "велосипеды", "велосипедов"),
+    "modern bicycle",
+)
+_register_subject(("замок", "замка", "замку", "замки", "замков"), "fairy tale castle")
+_register_subject(("пейзаж", "пейзажа", "пейзажи", "пейзажей"), "beautiful landscape")
+_register_subject(("природа", "природы", "природу", "природе"), "beautiful nature landscape")
+_register_subject(("космос", "космоса", "космосе"), "deep space nebula")
+_register_subject(("ракета", "ракеты", "ракету", "ракете", "ракет"), "rocket launching into space")
+_register_subject(("роза", "розы", "розу", "роз"), "beautiful roses")
+
+
+def _normalize_image_request(text: str) -> str:
+    """Чистит запрос: убирает команды, эмодзи, пунктуацию и правит опечатки."""
+    t = (text or "").strip().lower()
+    # Частые опечатки в русском.
+    t = t.replace("шы", "ши").replace("жы", "жи")
+    # Убираем эмодзи и пунктуацию, оставляем буквы, цифры, пробелы и дефис.
+    t = re.sub(r"[^\w\s\-]", " ", t, flags=re.UNICODE)
+    t = re.sub(r"\s+", " ", t).strip()
+    # Срезаем командные слова в начале (возможно несколько подряд).
+    changed = True
+    while changed and t:
+        changed = False
+        for pref in _IMAGE_COMMAND_PREFIXES:
+            if t == pref:
+                return ""
+            if t.startswith(pref + " "):
+                t = t[len(pref) + 1:].strip()
+                changed = True
+                break
+    # Вежливые вводные слова.
+    t = re.sub(r"^(мне|пожалуйста|плиз|please)\s+", "", t).strip()
+    return t
+
+
+def _significant_tokens(normalized: str) -> list[str]:
+    return [w for w in normalized.split() if w not in _STOPWORDS]
+
+
+def _dict_subject(normalized: str) -> str | None:
+    for word in normalized.split():
+        if word in _PROMPT_WORDS:
+            return _PROMPT_WORDS[word]
+    return None
+
+
+def _finalize_prompt(core: str) -> str:
+    """Добавляет суффикс качества и укладывает промпт в лимит длины URL."""
+    core = re.sub(r"\s+", " ", (core or "")).strip(" ,.;")
+    clean_suffix = IMAGE_QUALITY_SUFFIX.strip(", ")
+    if clean_suffix in core.lower():
+        core = re.sub(
+            r",\s*" + re.escape(clean_suffix) + r"\s*$", "", core, flags=re.IGNORECASE
+        ).strip(" ,")
+    full = f"{core}{IMAGE_QUALITY_SUFFIX}" if core else clean_suffix
+    if len(full) > IMAGE_PROMPT_MAX_LEN:
+        room = IMAGE_PROMPT_MAX_LEN - len(IMAGE_QUALITY_SUFFIX)
+        if room >= 12 and core:
+            core = core[:room].rstrip(" ,")
+            full = f"{core}{IMAGE_QUALITY_SUFFIX}"
+        else:
+            full = full[:IMAGE_PROMPT_MAX_LEN].rstrip(" ,")
+    return full
+
+
+async def _translate_with_llm(normalized: str) -> str:
+    """Точный перевод фразы на английский через лёгкую модель GigaChat-Lite."""
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Переведи описание картинки на английский язык для генератора "
+                "изображений. Верни ТОЛЬКО перевод на английском, без пояснений "
+                "и кавычек."
+            ),
+        },
+        {"role": "user", "content": normalized},
+    ]
+    try:
+        out = (
+            await gigachat_chat(
+                messages,
+                timeout=IMAGE_TRANSLATE_TIMEOUT,
+                model=IMAGE_TRANSLATE_MODEL,
+            )
+        ).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось перевести промпт через %s: %s", IMAGE_TRANSLATE_MODEL, exc)
+        return ""
+    out = out.strip('" „ “ ”«»\'`').strip()
+    out = re.sub(r"^(translation|перевод|english)\s*[:：-]\s*", "", out, flags=re.IGNORECASE).strip()
+    out = out.splitlines()[0].strip() if out else ""
+    if not out:
+        return ""
+    if any("\u0400" <= ch <= "\u04FF" for ch in out):
+        logger.warning("Переводчик вернул кириллицу, отклоняю: %.120s", out)
+        return ""
+    return out
+
+
+async def translate_prompt_to_en(prompt: str) -> str:
+    """Точно переводит русский запрос в качественный английский промпт.
+
+    Порядок:
+      1. Чистим командные слова, пунктуацию и частые опечатки.
+      2. Короткий известный предмет берём из словаря — мгновенно, без сети.
+      3. Сложную фразу переводим через GigaChat-Lite (таймаут 6 с).
+      4. Если перевод не удался — НЕ подставляем случайное слово (вроде house):
+         берём безопасный предмет из словаря, иначе нейтральное описание.
+    К результату добавляется суффикс качества, длина ограничена 140 символами.
+    """
+    normalized = _normalize_image_request(prompt)
+    if not normalized:
+        return _finalize_prompt("detailed artistic illustration")
+
+    has_cyrillic = any("\u0400" <= ch <= "\u04FF" for ch in normalized)
+    if not has_cyrillic:
+        return _finalize_prompt(normalized)
+
+    tokens = _significant_tokens(normalized)
+    subject = _dict_subject(normalized)
+
+    # Простой запрос из одного предмета — словарь, без обращения к сети.
+    if subject and len(tokens) <= 1:
+        return _finalize_prompt(subject)
+
+    # Сложная фраза — точный перевод через лёгкую модель.
+    translated = await _translate_with_llm(normalized)
+    if translated:
+        return _finalize_prompt(translated)
+    if subject:
+        return _finalize_prompt(subject)
+    return _finalize_prompt("detailed artistic illustration")
+
+
 def _simplify_en_prompt(prompt: str) -> str:
     """Минимальный безопасный промпт для быстрого повтора Pollinations."""
     p = (prompt or "").strip().lower()
-    # Берём первые 3-4 значимых слова, убираем всё лишнее.
     tokens = [
         t for t in re.split(r"[,\s]+", p)
         if t and t not in {"and", "the", "a", "an", "of", "with", "on", "in", "at"}
@@ -2305,126 +2537,6 @@ def _simplify_en_prompt(prompt: str) -> str:
     tokens = [t for t in tokens if not t.startswith(("safe", "family", "quality"))]
     core = " ".join(tokens[:4]) if tokens else "beautiful scene"
     return f"{core}, photorealistic, safe for work"
-
-
-# Быстрый встроенный словарь самых частых запросов на рисование: покрывает
-# типовые промпты без обращения к нейросети и экономит 2-3 секунды. Ключи —
-# русские слова, значения — готовые английские промпты (уже с safe-маркером).
-_PROMPT_DICT: dict[str, str] = {
-    "машина": "modern sports car on scenic road, photorealistic, safe for work",
-    "автомобиль": "modern sports car on scenic road, photorealistic, safe for work",
-    "кот": "cute fluffy cat, soft lighting, photorealistic, safe for work",
-    "котик": "cute fluffy cat, soft lighting, photorealistic, safe for work",
-    "собака": "cute happy dog, bright colors, photorealistic, safe for work",
-    "пёс": "cute happy dog, bright colors, photorealistic, safe for work",
-    "щенок": "adorable puppy, soft lighting, photorealistic, safe for work",
-    "котенок": "tiny fluffy kitten, pastel colors, photorealistic, safe for work",
-    "котёнок": "tiny fluffy kitten, pastel colors, photorealistic, safe for work",
-    "город": "futuristic city skyline at sunset, cinematic, safe for work",
-    "дом": "modern house with garden, sunny day, photorealistic, safe for work",
-    "закат": "beautiful sunset over the ocean, vivid colors, safe for work",
-    "море": "calm sea at sunrise, soft waves, photorealistic, safe for work",
-    "океан": "calm ocean waves, bright sky, photorealistic, safe for work",
-    "лес": "green forest with sun rays, peaceful, photorealistic, safe for work",
-    "дерево": "majestic old tree in a meadow, golden light, safe for work",
-    "цветок": "beautiful blooming flower, macro shot, vivid, safe for work",
-    "цветы": "vibrant flower bouquet, soft light, photorealistic, safe for work",
-    "природа": "beautiful nature landscape, vivid colors, safe for work",
-    "пейзаж": "beautiful landscape, cinematic colors, safe for work",
-    "дракон": "majestic fantasy dragon, epic scene, digital art, safe for work",
-    "единорог": "magical unicorn in a meadow, fantasy art, safe for work",
-    "робот": "friendly robot, futuristic style, digital art, safe for work",
-    "космос": "deep space nebula, stars, vivid colors, safe for work",
-    "ракета": "rocket launching into space, bright sky, safe for work",
-    "звезда": "shining star in the night sky, soft glow, safe for work",
-    "солнце": "bright sun over green hills, warm colors, safe for work",
-    "трава": "fresh green grass with morning dew, photorealistic, safe for work",
-    "мотоцикл": "sleek motorcycle on a highway, photorealistic, safe for work",
-    "велосипед": "modern bicycle on a city street, sunny day, safe for work",
-    "самолёт": "modern airplane in blue sky, photorealistic, safe for work",
-    "самолет": "modern airplane in blue sky, photorealistic, safe for work",
-    "лошадь": "beautiful horse in a field, golden light, safe for work",
-    "птица": "colorful bird on a branch, macro, photorealistic, safe for work",
-    "бабочка": "beautiful butterfly on a flower, macro, safe for work",
-    "рыба": "colorful fish underwater, bright aquarium, safe for work",
-    "акула": "majestic shark in deep blue ocean, photorealistic, safe for work",
-    "динозавр": "mighty dinosaur in prehistoric landscape, safe for work",
-    "замок": "fairy tale castle on a hill, fantasy art, safe for work",
-    "горы": "snowy mountains at sunrise, breathtaking view, safe for work",
-    "водопад": "waterfall in a green forest, misty, photorealistic, safe for work",
-    "огонь": "warm campfire flames, cozy night, photorealistic, safe for work",
-    "огонек": "friendly glowing little flame, cute, safe for work",
-    "лев": "mighty lion portrait, detailed mane, photorealistic, safe for work",
-    "тигр": "majestic tiger in the jungle, photorealistic, safe for work",
-    "медведь": "cute brown bear in the forest, photorealistic, safe for work",
-    "панда": "adorable panda eating bamboo, soft light, safe for work",
-    "кролик": "cute rabbit, soft fur, pastel colors, safe for work",
-    "заяц": "cute hare, soft lighting, photorealistic, safe for work",
-    "лиса": "clever fox in a snowy forest, photorealistic, safe for work",
-    "волк": "wild wolf howling at the moon, cinematic, safe for work",
-    "белка": "cute squirrel with a nut, warm light, safe for work",
-    "ёж": "cute hedgehog with apples, soft light, safe for work",
-    "еж": "cute hedgehog with apples, soft light, safe for work",
-    "утка": "cute duck on a pond, sunny day, safe for work",
-    "гусь": "white goose near a lake, natural light, safe for work",
-    "курица": "chicken in a farmyard, rustic, photorealistic, safe for work",
-    "петух": "colorful rooster crowing, morning light, safe for work",
-    "свинка": "cute pig in a farm, soft colors, safe for work",
-    "корова": "cow in a green meadow, sunny day, safe for work",
-    "коза": "goat on a hillside, natural light, safe for work",
-    "овца": "fluffy sheep in a green field, soft light, safe for work",
-}
-
-
-async def translate_prompt_to_en(prompt: str) -> str:
-    """Переводит русский запрос в короткий безопасный английский промпт.
-
-    Порядок (от быстрого к медленному):
-      1. Если уже на латинице — возвращаем как есть + safe-маркер.
-      2. Попадание в быстрый встроенный словарь — ответ за ~0 секунд без сети.
-      3. Иначе — перевод через лёгкую модель IMAGE_TRANSLATE_MODEL (Lite) с
-         коротким таймаутом; при сбое — безопасный промпт-заглушка.
-    """
-    p = (prompt or "").strip()
-    has_cyrillic = any("\u0400" <= ch <= "\u04FF" for ch in p)
-    if not has_cyrillic:
-        base = p if p else "a beautiful scene"
-        # Не перегружаем URL: длинный промпт (например, обогащённый тегами
-        # качества) сокращаем до смыслового ядра.
-        if len(base) > 100:
-            base = _simplify_en_prompt(prompt)
-        # Не дублируем маркер, если он уже есть.
-        if "safe for work" in base.lower():
-            return base
-        return f"{base}, safe for work, family friendly"
-    # Быстрый словарь: точное совпадение или вхождение ключа в начало промпта.
-    low = p.lower()
-    for key, value in _PROMPT_DICT.items():
-        if key in low:
-            return value
-    # Кириллица — переводим через лёгкую быструю модель.
-    trans_prompt = (
-        "Переведи запрос пользователя на англ. Язык и оформи его как краткий "
-        "детальный ИЗОБРАЖЕНИЕ-промпт для нейросети, только на английском, без "
-        "лишних слов. Обязательно добавь 'safe for work, family friendly'. "
-        f"Запрос: {p}"
-    )
-    try:
-        out = (
-            await gigachat_chat(
-                [{"role": "user", "content": trans_prompt}],
-                timeout=IMAGE_TRANSLATE_TIMEOUT,
-                model=IMAGE_TRANSLATE_MODEL,
-            )
-        ).strip()
-        # Уберём потенциальные кавычки и уж точно добавим safe-маркер.
-        out = out.strip('" „ “ ”«»')
-        if out and not out.lower().startswith("error"):
-            return f"{out}, safe for work, family friendly"
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Не удалось перевести промпт, использую fallback: %s", exc)
-    # Запасной безопасный промпт, чтобы не слать мусор/NSFW.
-    return "a beautiful safe for work landscape, high quality, family friendly"
 
 
 def soften_image_prompt(prompt: str) -> str:
@@ -4127,67 +4239,54 @@ _image_gate = ImageGate()
 
 
 async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
-    """Скачивает картинку. Возвращает (байты | None, причина отказа).
+    """Скачивает картинку одним запросом. Возвращает (байты | None, причина отказа).
 
-    Быстрый путь: таймаут IMAGE_DOWNLOAD_TIMEOUT (по умолчанию 15 с) и обычный
-    User-Agent, чтобы внешние сервисы (Pollinations) не резали запрос. Внутренние
-    паузы между попытками короткие — бот не должен зависать на скачивании.
+    Таймаут IMAGE_DOWNLOAD_TIMEOUT (15 с) и обычный User-Agent, чтобы внешние
+    сервисы (Pollinations) не резали запрос. Повтор с другим промптом делает
+    вызывающий код (_image_via_pollinations), поэтому здесь лишних пауз нет.
     """
     headers = {"Accept": "image/*", "User-Agent": "Mozilla/5.0"}
     if POLLINATIONS_API_KEY:
         headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
 
-    last_reason = "error"
-    # 2 попытки: сервис изредка отвечает 503 даже при валидном запросе.
-    for attempt in (1, 2):
-        try:
-            async with httpx.AsyncClient(
-                timeout=IMAGE_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
-            ) as client:
-                resp = await client.get(url, headers=headers)
+    try:
+        async with httpx.AsyncClient(
+            timeout=IMAGE_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+        ) as client:
+            resp = await client.get(url, headers=headers)
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось скачать изображение: %s", e)
+        return None, "error"
 
-            if resp.status_code in (402, 429):
-                retry_after = resp.headers.get("Retry-After")
-                if retry_after and retry_after.isdigit():
-                    _image_gate._next_slot = max(
-                        _image_gate._next_slot, time.monotonic() + int(retry_after)
-                    )
-                else:
-                    # Retry-After не всегда приходит; подстрахуемся штатным интервалом.
-                    _image_gate._next_slot = max(
-                        _image_gate._next_slot, time.monotonic() + IMAGE_FREE_INTERVAL
-                    )
-                logger.info("Pollinations: лимит бесплатных генераций (HTTP %s)", resp.status_code)
-                return None, "limit"
+    if resp.status_code in (402, 429):
+        retry_after = resp.headers.get("Retry-After")
+        if retry_after and retry_after.isdigit():
+            _image_gate._next_slot = max(
+                _image_gate._next_slot, time.monotonic() + int(retry_after)
+            )
+        else:
+            # Retry-After не всегда приходит; подстрахуемся штатным интервалом.
+            _image_gate._next_slot = max(
+                _image_gate._next_slot, time.monotonic() + IMAGE_FREE_INTERVAL
+            )
+        logger.info("Pollinations: лимит бесплатных генераций (HTTP %s)", resp.status_code)
+        return None, "limit"
 
-            if resp.status_code >= 500:
-                last_reason = "unavailable"
-                logger.warning("Pollinations: HTTP %s, попытка %s", resp.status_code, attempt)
-                if attempt == 1:
-                    await asyncio.sleep(1)
-                continue
+    if resp.status_code >= 500:
+        logger.warning("Pollinations: HTTP %s", resp.status_code)
+        return None, "unavailable"
 
-            if resp.status_code != 200:
-                logger.warning("Pollinations: неожиданный HTTP %s", resp.status_code)
-                return None, "error"
+    if resp.status_code != 200:
+        logger.warning("Pollinations: неожиданный HTTP %s", resp.status_code)
+        return None, "error"
 
-            data = resp.content
-            mime = detect_image_mime(data)
-            if not mime:
-                # Тело ошибки (JSON/HTML) больше вложения не пройдёт: раньше
-                # проверка шла по длине и такое могло уйти в MAX как картинка.
-                logger.error("Pollinations вернул не изображение: %.120r", data[:120])
-                return None, "not_image"
+    data = resp.content
+    if not detect_image_mime(data):
+        # Тело ошибки (JSON/HTML) не должно уйти в MAX как «картинка».
+        logger.error("Pollinations вернул не изображение: %.120r", data[:120])
+        return None, "not_image"
 
-            return data, ""
-
-        except Exception as e:  # noqa: BLE001
-            last_reason = "error"
-            logger.error("Не удалось скачать изображение (попытка %s): %s", attempt, e)
-            if attempt == 1:
-                await asyncio.sleep(1)
-
-    return None, last_reason
+    return data, ""
 
 
 async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
@@ -4273,16 +4372,16 @@ async def send_voice_of_reply(target: dict, text: str) -> bool:
 async def send_generated_image(target: dict, prompt_en: str, requester_id: int = 0) -> bool:
     """Рисует и отправляет картинку. Возвращает True, если пользователь её получил.
 
-    По умолчанию работает Kandinsky через GigaChat (тот же ключ, что и для
-    текстов), Pollinations остаётся запасным вариантом: у него жёсткий
-    бесплатный лимит, но он не требует ключа.
+    Генерация идёт единственным быстрым генератором — Pollinations на модели flux
+    (832x832). Kandinsky из цепочки убран: он мог отвечать до 12 секунд и
+    задерживал выдачу. Повтор при сбое уже встроен в _image_via_pollinations.
 
     Сразу при получении запроса включается «печатает…» и отправляется короткий
     статус-текст, который уходит раньше готовой картинки (пользователь видит,
     что бот рисует, а не молчит).
     """
     # Безопасный режим: запрос 18+ / откровенный / насильственный мгновенно
-    # блокируется БЕЗ вызова Kandinsky и Pollinations.
+    # блокируется БЕЗ вызова генератора.
     if is_nsfw_or_prohibited(prompt_en):
         await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
         return False
@@ -4293,29 +4392,8 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
         await send_typing_action(chat_id)
     await send_text(target, "🎨 Рисую шедевр, секунду...", None, notify=False)
 
-    data: bytes | None = None
-    reason = ""
-
-    if IMAGE_PROVIDER != "pollinations":
-        data, reason = await generate_image_gigachat(prompt_en)
-        if not data and not IMAGE_FALLBACK:
-            reason = reason or "unavailable"
-        elif not data:
-            logger.info("Kandinsky недоступен (%s), пробую Pollinations", reason or "unknown")
-
-    # Гарантированная отрисовка: если Kandinsky не вернул картинку (в т.ч. цензурный
-    # фильтр на безобидный художественный запрос — not_image, или временный сбой),
-    # мягко перефразируем запрос в нейтральный стиль и рисуем через Pollinations.
-    # Сухой текстовый отказ выдаётся только если и запасной генератор недоступен.
-    if not data and (IMAGE_FALLBACK or IMAGE_PROVIDER == "pollinations"):
-        # Пробуем Kandinsky-оригинал, затем, если всё ещё пусто, — мягкую версию.
-        data, reason = await _image_via_pollinations(prompt_en)
-        if not data:
-            data, reason = await _image_via_pollinations(soften_image_prompt(prompt_en))
-    elif not data:
-        # Kandinsky упал (not_image/unavailable/error) и fallback выключен — всё равно
-        # рисуем через запасной генератор со смягчённым промптом, без пустого отказа.
-        data, reason = await _image_via_pollinations(soften_image_prompt(prompt_en))
+    # Один быстрый генератор: внутри уже есть 1 повтор через 1 секунду при сбое.
+    data, reason = await _image_via_pollinations(prompt_en)
 
     if not data:
         # Владелец получает точную причину: без логов сервера это единственный
@@ -4328,7 +4406,7 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
                         f"🔧 **Сбой генерации картинки**\n"
                         f"• Причина: `{reason or 'unknown'}`\n"
                         f"• Промпт: «{prompt_en[:120]}»\n"
-                        f"• Провайдер: {IMAGE_PROVIDER}, fallback: {'вкл' if IMAGE_FALLBACK else 'выкл'}"
+                        f"• Генератор: Pollinations (flux, {IMAGE_WIDTH}x{IMAGE_HEIGHT})"
                     ),
                 )
             except Exception as notify_err:  # noqa: BLE001
