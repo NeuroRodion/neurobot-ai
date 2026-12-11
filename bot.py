@@ -126,7 +126,10 @@ IMAGE_HEIGHT = int(os.getenv("IMAGE_HEIGHT", "768"))
 IMAGE_FREE_INTERVAL = float(os.getenv("IMAGE_FREE_INTERVAL", "48"))
 # Сколько секунд пользователь готов ждать освобождения слота.
 IMAGE_MAX_WAIT = float(os.getenv("IMAGE_MAX_WAIT", "50"))
-IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "90"))
+# Таймаут скачивания готовой картинки из внешних генераторов. Короткий (15 с):
+# Pollinations обычно отвечает за несколько секунд, долгая пауза лишь тормозит
+# бота. Для Kandinsky используется отдельный IMAGE_KANDINSKY_TIMEOUT.
+IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "15"))
 
 # === УСИЛИТЕЛЬ КРАСОТЫ ПРОМПТОВ (Quality Enhancer) ===
 # Любой короткий запрос обогащается профессиональными тегами качества, чтобы
@@ -164,9 +167,21 @@ GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
 
 # Модель для генерации картинок (text2image через function_call="auto").
-# GigaChat-Lite может не поддерживать генерацию изображений, поэтому здесь
-# берём более полную модель (GigaChat-Max / GigaChat-Pro), задаётся через env.
-IMAGE_GIGACHAT_MODEL = os.getenv("IMAGE_GIGACHAT_MODEL", "GigaChat-Max").strip()
+# На бесплатных пакетах генерация изображений часто привязана именно к базовой
+# модели GigaChat (а не к более тяжёлой GigaChat-Max), и она работает заметно
+# быстрее. Задаётся через env, по умолчанию — базовая GigaChat.
+IMAGE_GIGACHAT_MODEL = os.getenv("IMAGE_GIGACHAT_MODEL", "GigaChat").strip()
+# Максимальное время ожидания ответа Kandinsky. Короткое: при задержке сразу
+# уходим в быстрый резервный генератор Pollinations, не заставляя пользователя
+# ждать десятки секунд.
+IMAGE_KANDINSKY_TIMEOUT = float(os.getenv("IMAGE_KANDINSKY_TIMEOUT", "12"))
+# Модель для быстрого перевода русских промптов в английский. Лёгкая Lite
+# отвечает за ~2-3 секунды, чего достаточно для короткой фразы. Надёжно
+# подстрахована встроенным словарём частых слов (см. translate_prompt_to_en).
+IMAGE_TRANSLATE_MODEL = os.getenv("IMAGE_TRANSLATE_MODEL", "GigaChat-Lite")
+# Таймаут одиночного перевода через нейросеть: не больше 6 секунд, чтобы
+# не тормозить генерацию (словарь срабатывает почти мгновенно).
+IMAGE_TRANSLATE_TIMEOUT = float(os.getenv("IMAGE_TRANSLATE_TIMEOUT", "6"))
 
 # Картинки: Kandinsky через GigaChat, Pollinations — запасной вариант.
 # gigachat | pollinations
@@ -2178,10 +2193,8 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
     хранилище файлов: его скачивают отдельным запросом.
     Возвращает (байты | None, причина отказа).
     """
-    # Усилитель красоты: короткий запрос автоматически обогащается тегами качества,
-    # негативный промпт исключает дефекты. Пользователю это не видно.
+    # Усилитель красоты: короткий запрос автоматически обогащается тегами качества.
     enhanced = enrich_image_prompt(prompt_en)
-    negative = image_negative_prompt()
     try:
         content = await gigachat_chat(
             [
@@ -2189,7 +2202,7 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
                 {"role": "user", "content": f"Нарисуй: {enhanced}"},
             ],
             function_call="auto",
-            timeout=IMAGE_DOWNLOAD_TIMEOUT,
+            timeout=IMAGE_KANDINSKY_TIMEOUT,
             model=IMAGE_GIGACHAT_MODEL,
         )
     except Exception as exc:  # noqa: BLE001
@@ -2201,7 +2214,12 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
     if not file_id:
         # Модель ответила словами: функция генерации не вызвана (например,
         # не входит в тариф или промпт не похож на просьбу рисовать).
-        logger.warning("Kandinsky: в ответе нет идентификатора изображения")
+        # Логируем полный текст ответа, чтобы видеть точную причину (квота
+        # токенов, цензурный фильтр, отказ функции и т. п.).
+        logger.warning(
+            "Kandinsky: в ответе нет идентификатора изображения. Полный ответ: %.900s",
+            content,
+        )
         return None, "not_image"
 
     try:
@@ -2232,7 +2250,13 @@ async def generate_image_gigachat(prompt_en: str) -> tuple[bytes | None, str]:
 
 
 async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
-    """Запасная генерация: бесплатный Pollinations с его лимитом 1 шт/45 с.
+    """Запасная генерация: бесплатный Pollinations.
+
+    Оптимизирован под скорость: короткий чистый английский промпт (до ~100
+    символов), маленький квадрат 768x768 и быстрая модель flux. Длинные списки
+    тегов и негативный промпт в query НЕ передаём — Pollinations на длинном URL
+    часто отвечает 400/500 или тормозит. Если первый запрос вернул ошибку —
+    делаем 1 быстрый повтор через 1 секунду с максимально упрощённым промптом.
 
     Определена выше всех случаев использования, чтобы в bot.py никогда не возникала
     `NameError: name '_image_via_pollinations' is not defined`, даже если Kandinsky
@@ -2243,37 +2267,142 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
         return None, "queue"
     if waited > 1:
         logger.info("Ожидание слота генерации: %.0f с", waited)
-    # Pollinations не понимает кириллицу: русский запрос обязательно переводим
-    # в точный английский промпт и помечаем как безопасный (safe for work, family friendly).
+    # Короткий безопасный английский промпт, не перегружаем URL.
     safe_en = await translate_prompt_to_en(prompt_en)
-    encoded = urllib.parse.quote(safe_en)
-    img_url = (
-        f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
-        f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
-        f"&nologo=true"
-        f"&safe=true"
-        f"&enhance=false"
-        f"&negative={urllib.parse.quote(image_negative_prompt())}"
+
+    def _url(p: str) -> str:
+        encoded = urllib.parse.quote(p)
+        return (
+            f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
+            f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+            f"&model=flux&nologo=true&safe=true"
+        )
+
+    # Первый запрос — полный (но короткий) промпт.
+    data, reason = await fetch_image_bytes(_url(safe_en))
+    if data:
+        return data, ""
+
+    # Повтор через 1 секунду с максимально упрощённым безопасным промптом:
+    # часто помогает, когда Pollinations спотыкается о длинный/сложный промпт.
+    logger.info(
+        "Pollinations: первый запрос не удался (%s), повтор с упрощённым промптом", reason
     )
-    return await fetch_image_bytes(img_url)
+    await asyncio.sleep(1)
+    simplified = _simplify_en_prompt(safe_en)
+    data, reason = await fetch_image_bytes(_url(simplified))
+    return data, reason
+
+
+def _simplify_en_prompt(prompt: str) -> str:
+    """Минимальный безопасный промпт для быстрого повтора Pollinations."""
+    p = (prompt or "").strip().lower()
+    # Берём первые 3-4 значимых слова, убираем всё лишнее.
+    tokens = [
+        t for t in re.split(r"[,\s]+", p)
+        if t and t not in {"and", "the", "a", "an", "of", "with", "on", "in", "at"}
+    ]
+    tokens = [t for t in tokens if not t.startswith(("safe", "family", "quality"))]
+    core = " ".join(tokens[:4]) if tokens else "beautiful scene"
+    return f"{core}, photorealistic, safe for work"
+
+
+# Быстрый встроенный словарь самых частых запросов на рисование: покрывает
+# типовые промпты без обращения к нейросети и экономит 2-3 секунды. Ключи —
+# русские слова, значения — готовые английские промпты (уже с safe-маркером).
+_PROMPT_DICT: dict[str, str] = {
+    "машина": "modern sports car on scenic road, photorealistic, safe for work",
+    "автомобиль": "modern sports car on scenic road, photorealistic, safe for work",
+    "кот": "cute fluffy cat, soft lighting, photorealistic, safe for work",
+    "котик": "cute fluffy cat, soft lighting, photorealistic, safe for work",
+    "собака": "cute happy dog, bright colors, photorealistic, safe for work",
+    "пёс": "cute happy dog, bright colors, photorealistic, safe for work",
+    "щенок": "adorable puppy, soft lighting, photorealistic, safe for work",
+    "котенок": "tiny fluffy kitten, pastel colors, photorealistic, safe for work",
+    "котёнок": "tiny fluffy kitten, pastel colors, photorealistic, safe for work",
+    "город": "futuristic city skyline at sunset, cinematic, safe for work",
+    "дом": "modern house with garden, sunny day, photorealistic, safe for work",
+    "закат": "beautiful sunset over the ocean, vivid colors, safe for work",
+    "море": "calm sea at sunrise, soft waves, photorealistic, safe for work",
+    "океан": "calm ocean waves, bright sky, photorealistic, safe for work",
+    "лес": "green forest with sun rays, peaceful, photorealistic, safe for work",
+    "дерево": "majestic old tree in a meadow, golden light, safe for work",
+    "цветок": "beautiful blooming flower, macro shot, vivid, safe for work",
+    "цветы": "vibrant flower bouquet, soft light, photorealistic, safe for work",
+    "природа": "beautiful nature landscape, vivid colors, safe for work",
+    "пейзаж": "beautiful landscape, cinematic colors, safe for work",
+    "дракон": "majestic fantasy dragon, epic scene, digital art, safe for work",
+    "единорог": "magical unicorn in a meadow, fantasy art, safe for work",
+    "робот": "friendly robot, futuristic style, digital art, safe for work",
+    "космос": "deep space nebula, stars, vivid colors, safe for work",
+    "ракета": "rocket launching into space, bright sky, safe for work",
+    "звезда": "shining star in the night sky, soft glow, safe for work",
+    "солнце": "bright sun over green hills, warm colors, safe for work",
+    "трава": "fresh green grass with morning dew, photorealistic, safe for work",
+    "мотоцикл": "sleek motorcycle on a highway, photorealistic, safe for work",
+    "велосипед": "modern bicycle on a city street, sunny day, safe for work",
+    "самолёт": "modern airplane in blue sky, photorealistic, safe for work",
+    "самолет": "modern airplane in blue sky, photorealistic, safe for work",
+    "лошадь": "beautiful horse in a field, golden light, safe for work",
+    "птица": "colorful bird on a branch, macro, photorealistic, safe for work",
+    "бабочка": "beautiful butterfly on a flower, macro, safe for work",
+    "рыба": "colorful fish underwater, bright aquarium, safe for work",
+    "акула": "majestic shark in deep blue ocean, photorealistic, safe for work",
+    "динозавр": "mighty dinosaur in prehistoric landscape, safe for work",
+    "замок": "fairy tale castle on a hill, fantasy art, safe for work",
+    "горы": "snowy mountains at sunrise, breathtaking view, safe for work",
+    "водопад": "waterfall in a green forest, misty, photorealistic, safe for work",
+    "огонь": "warm campfire flames, cozy night, photorealistic, safe for work",
+    "огонек": "friendly glowing little flame, cute, safe for work",
+    "лев": "mighty lion portrait, detailed mane, photorealistic, safe for work",
+    "тигр": "majestic tiger in the jungle, photorealistic, safe for work",
+    "медведь": "cute brown bear in the forest, photorealistic, safe for work",
+    "панда": "adorable panda eating bamboo, soft light, safe for work",
+    "кролик": "cute rabbit, soft fur, pastel colors, safe for work",
+    "заяц": "cute hare, soft lighting, photorealistic, safe for work",
+    "лиса": "clever fox in a snowy forest, photorealistic, safe for work",
+    "волк": "wild wolf howling at the moon, cinematic, safe for work",
+    "белка": "cute squirrel with a nut, warm light, safe for work",
+    "ёж": "cute hedgehog with apples, soft light, safe for work",
+    "еж": "cute hedgehog with apples, soft light, safe for work",
+    "утка": "cute duck on a pond, sunny day, safe for work",
+    "гусь": "white goose near a lake, natural light, safe for work",
+    "курица": "chicken in a farmyard, rustic, photorealistic, safe for work",
+    "петух": "colorful rooster crowing, morning light, safe for work",
+    "свинка": "cute pig in a farm, soft colors, safe for work",
+    "корова": "cow in a green meadow, sunny day, safe for work",
+    "коза": "goat on a hillside, natural light, safe for work",
+    "овца": "fluffy sheep in a green field, soft light, safe for work",
+}
 
 
 async def translate_prompt_to_en(prompt: str) -> str:
-    """Переводит русский запрос в точный английский промпт для Pollinations.
+    """Переводит русский запрос в короткий безопасный английский промпт.
 
-    Если запрос уже на латинице — возвращаем так, но обязательно добавляем
-    «safe for work, family friendly». Если есть кириллица — переводим через
-    GigaChat в короткий художественный промпт на английском.
+    Порядок (от быстрого к медленному):
+      1. Если уже на латинице — возвращаем как есть + safe-маркер.
+      2. Попадание в быстрый встроенный словарь — ответ за ~0 секунд без сети.
+      3. Иначе — перевод через лёгкую модель IMAGE_TRANSLATE_MODEL (Lite) с
+         коротким таймаутом; при сбое — безопасный промпт-заглушка.
     """
     p = (prompt or "").strip()
     has_cyrillic = any("\u0400" <= ch <= "\u04FF" for ch in p)
     if not has_cyrillic:
         base = p if p else "a beautiful scene"
+        # Не перегружаем URL: длинный промпт (например, обогащённый тегами
+        # качества) сокращаем до смыслового ядра.
+        if len(base) > 100:
+            base = _simplify_en_prompt(prompt)
         # Не дублируем маркер, если он уже есть.
         if "safe for work" in base.lower():
             return base
         return f"{base}, safe for work, family friendly"
-    # Кириллица — переводим через GigaChat.
+    # Быстрый словарь: точное совпадение или вхождение ключа в начало промпта.
+    low = p.lower()
+    for key, value in _PROMPT_DICT.items():
+        if key in low:
+            return value
+    # Кириллица — переводим через лёгкую быструю модель.
     trans_prompt = (
         "Переведи запрос пользователя на англ. Язык и оформи его как краткий "
         "детальный ИЗОБРАЖЕНИЕ-промпт для нейросети, только на английском, без "
@@ -2281,7 +2410,13 @@ async def translate_prompt_to_en(prompt: str) -> str:
         f"Запрос: {p}"
     )
     try:
-        out = (await gigachat_chat([{"role": "user", "content": trans_prompt}], timeout=45.0)).strip()
+        out = (
+            await gigachat_chat(
+                [{"role": "user", "content": trans_prompt}],
+                timeout=IMAGE_TRANSLATE_TIMEOUT,
+                model=IMAGE_TRANSLATE_MODEL,
+            )
+        ).strip()
         # Уберём потенциальные кавычки и уж точно добавим safe-маркер.
         out = out.strip('" „ “ ”«»')
         if out and not out.lower().startswith("error"):
@@ -3992,8 +4127,13 @@ _image_gate = ImageGate()
 
 
 async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
-    """Скачивает картинку. Возвращает (байты | None, причина отказа)."""
-    headers = {"Accept": "image/*"}
+    """Скачивает картинку. Возвращает (байты | None, причина отказа).
+
+    Быстрый путь: таймаут IMAGE_DOWNLOAD_TIMEOUT (по умолчанию 15 с) и обычный
+    User-Agent, чтобы внешние сервисы (Pollinations) не резали запрос. Внутренние
+    паузы между попытками короткие — бот не должен зависать на скачивании.
+    """
+    headers = {"Accept": "image/*", "User-Agent": "Mozilla/5.0"}
     if POLLINATIONS_API_KEY:
         headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
 
@@ -4024,7 +4164,7 @@ async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
                 last_reason = "unavailable"
                 logger.warning("Pollinations: HTTP %s, попытка %s", resp.status_code, attempt)
                 if attempt == 1:
-                    await asyncio.sleep(3)
+                    await asyncio.sleep(1)
                 continue
 
             if resp.status_code != 200:
@@ -4045,7 +4185,7 @@ async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
             last_reason = "error"
             logger.error("Не удалось скачать изображение (попытка %s): %s", attempt, e)
             if attempt == 1:
-                await asyncio.sleep(3)
+                await asyncio.sleep(1)
 
     return None, last_reason
 
