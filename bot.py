@@ -2427,38 +2427,35 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     width, height = detect_image_format(prompt_en)
     logger.info("Image format: %dx%d for prompt: %.80s", width, height, prompt_en)
 
-    def _url(p: str) -> str:
+    def _url(p: str, model: str) -> str:
         encoded = urllib.parse.quote(p)
         return (
             f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
             f"?width={width}&height={height}"
-            f"&model=flux&nologo=true&safe=true"
+            f"&model={model}&nologo=true&safe=true"
         )
 
-    # Первый запрос — полный (но короткий) промпт.
-    data, reason = await fetch_image_bytes(_url(safe_en))
-    if data:
-        return data, ""
-    # Лимит/очередь — повтор не поможет, сразу сообщаем причину.
-    if reason == "limit":
-        return None, "limit"
+    # Основная модель — flux; при ошибке пробуем flux-realism, затем turbo.
+    for model in ("flux", "flux-realism", "turbo"):
+        data, reason = await fetch_image_bytes(_url(safe_en, model))
+        if data:
+            return data, ""
+        if reason == "limit":
+            return None, "limit"
+        logger.info("Pollinations: %s не удался (%s), пробуем следующую модель", model, reason)
+        await asyncio.sleep(0.6)
 
-    # 1 быстрый повтор через 1 секунду с упрощённым безопасным промптом:
-    # часто помогает, когда Pollinations спотыкается о длинный/сложный промпт.
-    logger.info(
-        "Pollinations: первый запрос не удался (%s), повтор с упрощённым промптом", reason
-    )
-    await asyncio.sleep(1)
-    simplified = _simplify_en_prompt(safe_en)
-    data, reason = await fetch_image_bytes(_url(simplified))
-    return data, reason
+    return None, reason or "error"
 
 
 # Суффикс качества, который аккуратно добавляется к переведённому промпту.
 # Общая длина URL-промпта ограничена, чтобы Pollinations не тормозил. Лимит
 # поднят до 260, чтобы детальные рекламные/дизайнерские описания и русские
 # надписи в кавычках не обрезались на полуслове.
-IMAGE_QUALITY_SUFFIX = ", photorealistic, detailed, high quality"
+IMAGE_QUALITY_SUFFIX = (
+    ", highly detailed, sharp focus, realistic lighting, clean composition, "
+    "8k resolution, no watermark, no logo, no artifacts, no distorted anatomy"
+)
 IMAGE_PROMPT_MAX_LEN = 260
 
 # Железобетонный запрет водяных знаков и логотипов: добавляем в конец промпта
@@ -2746,9 +2743,13 @@ async def _translate_with_llm(normalized: str) -> str:
             )
     else:
         system = (
-            "Переведи описание картинки на английский язык для генератора изображений "
-            "flux. Сделай краткое художественное описание сцены с красивым оформлением. "
-            f"Добавь в конец: {IMAGE_AESTHETIC_TAGS}. "
+            "Переведи описание пользователя на английский язык для генератора изображений "
+            "flux. Переводь СТРОГО и дословно суть запроса — не добавляй лишних объектов, "
+            "персонажей и сюжетов, которых нет в исходной просьбе. Не выдумывай от себя. "
+            "Придерживайся ровно того, что просил пользователь (объект, фон, стиль, цвета). "
+            "Разрешено добавлять ТОЛЬКО теги чистого качества, именно такие, без других тегов: "
+            "highly detailed, sharp focus, realistic lighting, clean composition, 8k resolution, "
+            "no watermark, no logo, no artifacts, no distorted anatomy. "
             "Если пользователь просил текст надписи на русском (в кавычках) — НЕ переводи "
             'его, а добавь в промпт: featuring clean Russian Cyrillic text "РУССКИЙ ТЕКСТ", '
             "no English text. Верни ТОЛЬКО английский промпт, без пояснений."
@@ -3309,12 +3310,12 @@ def build_main_menu_attachment(user_id: int = 0):
     ]
     if is_admin(user_id):
         buttons.append([
-            CallbackButton(text="🔐 Сводка", payload="admin_stats"),
-            CallbackButton(text="👥 Кто заходил", payload="admin_visits"),
+            CallbackButton(text="⚙️ Админ-панель", payload="admin_panel"),
+            CallbackButton(text="📊 Статистика", payload="admin_stats"),
         ])
         buttons.append([
+            CallbackButton(text="👥 Кто заходил", payload="admin_visits"),
             CallbackButton(text="💰 Продажи", payload="admin_sales"),
-            CallbackButton(text="⚙️ Админ-панель", payload="admin_panel"),
         ])
 
     return ButtonsPayload(buttons=buttons).pack()
@@ -4626,9 +4627,21 @@ async def send_text(target: dict, text: str, attachments=None, *, notify: bool |
 
 # ===== ПРИВЕТСТВЕННОЕ ВИДЕО (welcome_video_token) =====
 # Токен приветственного видео хранится в bot_settings под ключом
-# 'welcome_video_token'. Токен служит маркером «видео настроено», а сами
-# байты берутся из локального файла ~/welcome_video.mp4 (MAX перезагружает
-# их при каждой отправке через InputMediaBuffer).
+# 'welcome_video_token' И кэшируется в оперативную память (_CACHED_…),
+# чтобы /start срабатывал моментально без обращения к БД и API.
+_CACHED_WELCOME_VIDEO_TOKEN: str = ""
+
+
+def _welcome_cached_token() -> str:
+    """Возвращает токен из памяти, если он тоже есть в БД."""
+    global _CACHED_WELCOME_VIDEO_TOKEN
+    if _CACHED_WELCOME_VIDEO_TOKEN:
+        return _CACHED_WELCOME_VIDEO_TOKEN
+    # Инициализация из БД при первом обращении.
+    token = get_welcome_video_token()
+    if token:
+        _CACHED_WELCOME_VIDEO_TOKEN = token
+    return token
 
 
 def get_welcome_video_token() -> str:
@@ -4641,7 +4654,9 @@ def get_welcome_video_token() -> str:
 
 
 def set_welcome_video_token(token: str) -> None:
-    """Сохраняет токен приветственного видео в bot_settings."""
+    """Сохраняет токен приветственного видео в bot_settings и в память."""
+    global _CACHED_WELCOME_VIDEO_TOKEN
+    _CACHED_WELCOME_VIDEO_TOKEN = str(token or "")
     with db() as conn:
         conn.execute(
             "INSERT INTO bot_settings (key, value) VALUES ('welcome_video_token', ?) "
@@ -4651,7 +4666,7 @@ def set_welcome_video_token(token: str) -> None:
 
 
 def clear_welcome_video_token() -> None:
-    """Убирает приветственное видео (токен обнуляется)."""
+    """Убирает приветственное видео (токен обнуляется) — и из памяти, и из БД."""
     set_welcome_video_token("")
 
 
@@ -4691,40 +4706,49 @@ def _is_valid_mp4(data: bytes) -> bool:
     return b"ftyp" in head
 
 
-async def ensure_welcome_video_token() -> str:
-    """Гарантирует наличие welcome_video_token.
+async def _upload_welcome_video_background() -> None:
+    """Фоновая загрузка welcome_video.mp4 в MAX с кэшированием токена.
 
-    Если в bot_settings уже есть токен — возвращаем его. Иначе, если в корне
-    лежит welcome_video.mp4, загружаем его в MAX, сохраняем токен и возвращаем.
+    Вызывается через asyncio.create_task, чтобы не задерживать /start.
     """
-    token = get_welcome_video_token()
-    if token:
-        return token
-    data = _read_welcome_video()
-    if not data:
-        return ""
     try:
-        # Локальные переменные InputMediaBuffer импортированы выше.
+        data = _read_welcome_video()
+        if not data:
+            return
         upload = await bot.upload_media(
             InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")
         )
         t = upload.payload.token if upload and upload.payload else ""
         if t:
             set_welcome_video_token(t)
-            logger.info("Приветственное видео загружено, токен сохранён")
-            return t
+            logger.info("Приветственное видео загружено (фон), токен сохранён")
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Не удалось загрузить приветственное видео: %s", exc)
+        logger.warning("Фоновая загрузка приветственного видео не удалась: %s", exc)
+
+
+async def ensure_welcome_video_token() -> str:
+    """Возвращает токен приветственного видео из кэша/БД мгновенно.
+
+    Если токена ещё нет, но welcome_video.mp4 есть — запускает фоновую
+    загрузку и возвращает "" (со следующего старта ролик прикрепится).
+    """
+    token = _welcome_cached_token()
+    if token:
+        return token
+    if not welcome_video_path():
+        return ""
+    # Токена нет, файл есть: грузим в фоне, не блокируя старт.
+    _spawn(_upload_welcome_video_background())
     return ""
 
 
 def build_welcome_video_attachment() -> list | None:
     """Возвращает вложение приветственного видео (InputMediaBuffer) или None.
 
-    Если токен задан в bot_settings (видео настроено) и локальный файл на месте —
-    строим вложение. MAX перезагружает файл при каждой отправке.
+    Если токен есть (в памяти/БД) и локальный файл валиден — строим вложение.
+    MAX перезагружает файл при каждой отправке.
     """
-    if not get_welcome_video_token():
+    if not _welcome_cached_token():
         return None
     data = _read_welcome_video()
     if not data:
@@ -5626,16 +5650,28 @@ def build_start_message(user: dict) -> str:
 async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     """Единая функция отправки приветствия (/start и bot_started).
 
-    Прикрепляет welcome_video.mp4 (если настроено и валидно) к тексту
-    «Привет! Я AI Companion …» и безопасно падает на кнопку меню, если видео
-    недоступно — чтобы никогда не было битого вложения.
+    Мгновенный старт: токен видео берётся из кэша памяти/БД (без ожидания сети).
+    Если видео ещё не загружено — оно грузится в фоне, а приветствие уходит сейчас.
+    Вложения отправляются ВМЕСТЕ: сначала приветственное видео, сразу под ним —
+    полная клавиатура главного меню (build_main_menu_attachment).
     """
-    token = await ensure_welcome_video_token()
-    attachments = build_welcome_video_attachment() if token else None
+    token = _welcome_cached_token()
+    attachments = []
+    if token:
+        video_att = build_welcome_video_attachment()
+        if video_att:
+            attachments.extend(video_att)
+    else:
+        # Токена нет, но файл есть — грузим в фоне, чтобы со следующего старта
+        # ролик прикреплялся мгновенно, не задерживая текущий ответ.
+        if welcome_video_path():
+            _spawn(_upload_welcome_video_background())
+    # Всегда прикрепляем полное меню в качестве кнопок под текстом.
+    attachments.append(build_main_menu_attachment(user_id))
     await send_text(
         target,
         build_start_message(user),
-        attachments or [build_main_menu_attachment(user_id)],
+        attachments,
     )
 
 
