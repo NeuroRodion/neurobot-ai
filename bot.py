@@ -32,6 +32,15 @@ except Exception:  # noqa: BLE001
     Image = None  # type: ignore
     _PIL_AVAILABLE = False
 
+# edge-tts — основной, быстрый и бесплатный (без ключа) генератор речи в .mp3.
+# Если пакет не установлен — бот использует резервный Pollinations Audio API.
+try:  # noqa: C901
+    import edge_tts  # type: ignore
+    _EDGE_TTS_AVAILABLE = hasattr(edge_tts, "Communicate")
+except Exception:  # noqa: BLE001
+    edge_tts = None  # type: ignore
+    _EDGE_TTS_AVAILABLE = False
+
 from maxapi import Bot, Dispatcher
 from maxapi.client.ssl import RUSSIAN_TRUSTED_CA_BUNDLE
 from maxapi.enums.intent import Intent
@@ -153,12 +162,16 @@ IMAGE_MAX_WAIT = float(os.getenv("IMAGE_MAX_WAIT", "50"))
 IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "15"))
 
 # === ГЕНЕРАЦИЯ ВИДЕО (Pollinations Video API) ===
-# Базовый URL видео-генератора: https://gen.pollinations.ai/video/{prompt}
+# Основной: https://gen.pollinations.ai/video/{prompt}?model=seedance
+# Резерв:     https://video.pollinations.ai/prompt/{prompt}?model=wan
 POLLINATIONS_VIDEO_BASE_URL = os.getenv(
     "POLLINATIONS_VIDEO_BASE_URL", "https://gen.pollinations.ai/video"
 ).rstrip("/")
-# Таймаут скачивания MP4-ролика (видео считается дольше картинки).
-VIDEO_DOWNLOAD_TIMEOUT = float(os.getenv("VIDEO_DOWNLOAD_TIMEOUT", "45"))
+POLLINATIONS_VIDEO_FALLBACK_URL = os.getenv(
+    "POLLINATIONS_VIDEO_FALLBACK_URL", "https://video.pollinations.ai/prompt"
+).rstrip("/")
+# Таймаут скачивания MP4-ролика. Нейросети нужно время на рендер — 90 секунд.
+VIDEO_DOWNLOAD_TIMEOUT = float(os.getenv("VIDEO_DOWNLOAD_TIMEOUT", "90"))
 # Соотношение сторон для видео: 9:16 для TikTok-вертикали, 16:9 по умолчанию.
 VIDEO_ASPECT_VERTICAL = (576, 1024)
 VIDEO_ASPECT_LANDSCAPE = (1024, 576)
@@ -228,11 +241,16 @@ VOICE_TIMEOUT = float(os.getenv("VOICE_TIMEOUT", "120"))
 # в первую очередь: это быстрее GigaChat и не расходует токены.
 VOICE_USE_MAX_TRANSCRIPTION = os.getenv("VOICE_USE_MAX_TRANSCRIPTION", "1").strip() == "1"
 
-# Синтез речи («🔊 Озвучить ответ»): GigaChat отдаёт аудио по своим голосам.
-# Эндпоинт берётся от базового /api/v1.
+# Синтез речи («🔊 Озвучить ответ»). Основной генератор — edge-tts (бесплатно,
+# без ключа, русские нейроголоса Svetlana/Dmitry, чистый .mp3 за ~1 сек).
+# Резерв — Pollinations Audio API (https://text.pollinations.ai/...).
 VOICE_SYNTH_ENABLED = os.getenv("VOICE_SYNTH_ENABLED", "1").strip() == "1"
-VOICE_SYNTH_TIMEOUT = float(os.getenv("VOICE_SYNTH_TIMEOUT", "120"))
-# Предпочтительный голос GigaChat: null — голос сервиса по умолчанию.
+VOICE_SYNTH_TIMEOUT = float(os.getenv("VOICE_SYNTH_TIMEOUT", "60"))
+# Голос edge-tts (русский).
+EDGE_TTS_VOICE = os.getenv("EDGE_TTS_VOICE", "ru-RU-SvetlanaNeural")
+# Голос резервного Pollinations Audio.
+POLLINATIONS_TTS_VOICE = os.getenv("POLLINATIONS_TTS_VOICE", "nova")
+# Предпочтительный голос GigaChat (не используется: edge-tts/pollinations вместо него).
 VOICE_SYNTH_VOICE = os.getenv("VOICE_SYNTH_VOICE", "").strip() or None
 
 # --- Ежедневный бонус и рефералы ---
@@ -2202,44 +2220,72 @@ async def gigachat_delete_file(file_id: str) -> None:
 
 
 # === СИНТЕЗ РЕЧИ («🔊 Озвучить ответ») ===
-async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
-    """Озвучивает текст через GigaChat TTS.
+async def _synthesize_edge_tts(text: str) -> bytes | None:
+    """Генерирует .mp3 через edge-tts (русский голос). Возвращает байты или None."""
+    if not _EDGE_TTS_AVAILABLE:
+        return None
+    try:
+        voice = VOICE_SYNTH_VOICE or EDGE_TTS_VOICE
+        com = edge_tts.Communicate(text[:1000], voice=voice)
+        chunks = bytearray()
+        async for chunk in com.stream():
+            if chunk.get("type") == "audio":
+                chunks.extend(chunk.get("data") or b"")
+        data = bytes(chunks)
+        # MP3 начинается с 0xFFFx или ID3; не принимаем пустоту.
+        if len(data) > 1000 and data[:1] == b"\xff":
+            return data
+        logger.warning("edge-tts вернул подозрительно короткий/неожиданный аудио: %d б", len(data))
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("edge-tts не сработал: %s", exc)
+        return None
 
-    Отправляет POST на {GIGACHAT_API_BASE}/tts с JSON-телом; в ответ приходит
-    аудио (обычно ogg/opus или mp3). Возвращает (байты | None, причина отказа).
+
+async def _synthesize_pollinations_tts(text: str) -> bytes | None:
+    """Резерв: Pollinations Audio API (одиночный .mp3 по тексту)."""
+    try:
+        encoded = urllib.parse.quote(text[:1000])
+        url = (
+            f"https://text.pollinations.ai/{encoded}"
+            f"?model=openai-audio&voice={urllib.parse.quote(POLLINATIONS_TTS_VOICE)}"
+        )
+        async with httpx.AsyncClient(
+            timeout=VOICE_SYNTH_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+        ) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+        if resp.status_code != 200:
+            logger.warning("Pollinations TTS: HTTP %s", resp.status_code)
+            return None
+        data = resp.content
+        if len(data) > 1000 and (data[:3] == b"ID3" or data[:1] == b"\xff"):
+            return data
+        logger.warning("Pollinations TTS вернул не аудио: %.120r", data[:120])
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Pollinations TTS не сработал: %s", exc)
+        return None
+
+
+async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
+    """Озвучивает текст. Основной генератор — edge-tts, резерв — Pollinations Audio.
+
+    Возвращает (байты .mp3 | None, причина отказа).
     """
     if not VOICE_SYNTH_ENABLED:
         return None, "disabled"
     text = (text or "").strip()
     if not text:
         return None, "empty"
-    try:
-        token = await get_gigachat_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/octet-stream",
-        }
-        payload: dict = {"model": GIGACHAT_MODEL, "input": text[:2000]}
-        if VOICE_SYNTH_VOICE:
-            payload["voice"] = VOICE_SYNTH_VOICE
-        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=VOICE_SYNTH_TIMEOUT) as client:
-            resp = await client.post(f"{GIGACHAT_API_BASE}/tts", headers=headers, json=payload)
-            if resp.status_code >= 400:
-                logger.error("GigaChat TTS: HTTP %s: %.180s", resp.status_code, resp.text)
-                return None, "unavailable"
-            data = resp.content
-    except Exception as exc:  # noqa: BLE001
-        logger.error("GigaChat TTS: ошибка синтеза: %s", exc)
-        return None, "unavailable"
-
-    if not data:
-        return None, "error"
-    # Убедимся, что это похоже на аудио, а не текст ошибки.
-    if data.lstrip()[:1] in (b"{", b"<"):
-        logger.error("GigaChat TTS вернул не аудио: %.120r", data[:120])
-        return None, "not_audio"
-    return data, ""
+    # Основной: edge-tts (быстро, бесплатно, без ключа).
+    data = await _synthesize_edge_tts(text)
+    if data:
+        return data, ""
+    # Резерв: Pollinations Audio API.
+    data = await _synthesize_pollinations_tts(text)
+    if data:
+        return data, ""
+    return None, "unavailable"
 
 
 # === КАРТИНКИ: KANDINSKY ЧЕРЕZ GIGACHAT ===
@@ -4718,11 +4764,13 @@ async def translate_video_prompt_to_en(prompt: str) -> str:
     """
     sys_prompt = (
         "Ты — кинорежиссёр и промпт-инженер для нейросети видеогенерации. "
-        "Преврати короткую идею пользователя в эффектное кинематографичное английское "
-        "описание видеосцены. Верни ТОЛЬКО описание на английском, без пояснений "
-        "и кавычек. Обязательно добавь в конец: cinematic dynamic camera motion, "
-        "dramatic lighting, smooth motion, photorealistic, ultra detailed, high quality, "
-        "no watermark, no logo, clean edges."
+        "Пользователь просит абсолютно любую видеосцену (природа, машины, люди, "
+        "фантастика, города, животные, реклама, TikTok-тренды, абстракция и т.д.). "
+        "Преврати его идею в эффектное кинематографичное английское описание видеосцены. "
+        "Верни ТОЛЬКО описание на английском, без пояснений и кавычек. "
+        "Обязательно добавь в конец: cinematic tracking shot, dramatic volumetric "
+        "lighting, smooth fluid motion, vibrant colors, photorealistic, 4k, "
+        "ultra detailed, no watermark, no logo."
     )
     try:
         out = (
@@ -4742,8 +4790,8 @@ async def translate_video_prompt_to_en(prompt: str) -> str:
         # Запасной кинематографичный промпт по идее (очищенной от мусора).
         idea = (prompt or "").strip()
         out = (
-            f"{idea}, cinematic dynamic camera motion, dramatic lighting, "
-            f"smooth motion, photorealistic, ultra detailed, high quality"
+            f"{idea}, cinematic tracking shot, dramatic volumetric lighting, "
+            f"smooth fluid motion, vibrant colors, photorealistic, 4k, ultra detailed"
         )
     # Гарантируем запрет водяного знака в самом конце (если модель не добавила).
     if "no watermark" not in out.lower():
@@ -4764,55 +4812,112 @@ def _video_mp4_check(data: bytes) -> bool:
 async def generate_video_bytes(prompt: str) -> tuple[bytes | None, str]:
     """Генерирует .mp4-ролик через Pollinations Video API.
 
-    Возвращает (байты | None, причина отказа). Работает с 9:16 для соцсетей,
-    16:9 по умолчанию. Таймаут 45 секунд.
+    Основной запрос: gen.pollinations.ai/video/{prompt}?model=seedance
+    Резерв (при сбое/ошибке): video.pollinations.ai/prompt/{prompt}?model=wan
+    Параметры: nologo=true, aspectRatio=9:16/16:9, key из POLLINATIONS_API_KEY.
+    Таймаут 90 с. Проверяем реальный контент (.mp4 ftyp и len>10000).
+
+    Возвращает (байты | None, причина отказа).
     """
     en = await translate_video_prompt_to_en(prompt)
     logger.info("Video prompt EN: %s", en)
     low = (prompt or "").lower()
     vertical = any(w in low for w in _VIDEO_VERTICAL_WORDS)
-    width, height = VIDEO_ASPECT_VERTICAL if vertical else VIDEO_ASPECT_LANDSCAPE
+    aspect = "9:16" if vertical else "16:9"
 
     encoded = urllib.parse.quote(en)
-    url = f"{POLLINATIONS_VIDEO_BASE_URL}/{encoded}?width={width}&height={height}&nologo=true"
-    if POLLINATIONS_API_KEY:
-        url += f"&key={urllib.parse.quote(POLLINATIONS_API_KEY)}"
+    key_part = f"&key={urllib.parse.quote(POLLINATIONS_API_KEY)}" if POLLINATIONS_API_KEY else ""
+
+    # Основной URL: gen.../video/{prompt}?model=seedance&nologo=true&aspectRatio=...
+    primary_url = (
+        f"{POLLINATIONS_VIDEO_BASE_URL}/{encoded}"
+        f"?model=seedance&nologo=true&aspectRatio={aspect}"
+    )
+    if key_part:
+        primary_url += key_part
+
+    # Резервный URL: video.../prompt/{prompt}?model=wan&nologo=true&aspectRatio=...
+    fallback_url = (
+        f"{POLLINATIONS_VIDEO_FALLBACK_URL}/{encoded}"
+        f"?model=wan&nologo=true&aspectRatio={aspect}"
+    )
+    if key_part:
+        fallback_url += key_part
 
     headers = {"User-Agent": "Mozilla/5.0"}
-    try:
-        async with httpx.AsyncClient(
-            timeout=VIDEO_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
-        ) as client:
-            resp = await client.get(url, headers=headers)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Не удалось скачать видео (сеть): %s", exc)
-        return None, "error"
 
-    if resp.status_code in (402, 429):
+    async def _fetch(url: str) -> tuple[bytes | None, str]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=VIDEO_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+            ) as client:
+                resp = await client.get(url, headers=headers)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Видео: сетевой сбой (%s): %s", url[:60], exc)
+            return None, "error"
+        if resp.status_code in (402, 429):
+            return None, "limit"
+        if resp.status_code >= 500:
+            logger.warning("Видео-генератор: HTTP %s (%s)", resp.status_code, url[:60])
+            return None, "unavailable"
+        if resp.status_code != 200:
+            logger.warning("Видео-генератор: неожиданный HTTP %s (%s)", resp.status_code, url[:60])
+            return None, "error"
+        data = resp.content
+        # Проверяем, что это реальный MP4 (ftyp) и достаточно большой ролик,
+        # а не HTML-страница ошибки или заглушка.
+        if len(data) <= 10000:
+            logger.warning("Видео-генератор вернул слишком маленький ответ (%d б): %.120r", len(data), data[:120])
+            return None, "not_video"
+        # Ищем ftyp в первых байтах (как требует задача).
+        head = data[:64]
+        if b"ftyp" not in head and not _video_mp4_check(data):
+            logger.warning("Видео-генератор вернул не MP4: %.120r", data[:120])
+            return None, "not_video"
+        return data, ""
+
+    # 1) основной seedance
+    data, reason = await _fetch(primary_url)
+    if data:
+        return data, ""
+    if reason == "limit":
         return None, "limit"
-    if resp.status_code >= 500:
-        logger.warning("Видео-генератор: HTTP %s", resp.status_code)
-        return None, "unavailable"
-    if resp.status_code != 200:
-        logger.warning("Видео-генератор: неожиданный HTTP %s", resp.status_code)
-        return None, "error"
 
-    data = resp.content
-    if not data or not _video_mp4_check(data):
-        logger.error("Видео-генератор вернул не MP4: %.120r", data[:120])
-        return None, "not_video"
-    return data, ""
+    # 2) резерв wan
+    logger.info("Основной видео-запрос не удался (%s), пробуем резерв wan", reason or "error")
+    data, reason = await _fetch(fallback_url)
+    if data:
+        return data, ""
+    return None, reason or "error"
 
 
 async def _deliver_video(target: dict, data: bytes, caption: str) -> bool:
-    """Отправляет байты MP4-ролика вложением видео в MAX."""
+    """Отправляет байты MP4-ролика вложением видео в MAX.
+
+    Небольшая пауза перед отправкой даёт серверу MAX обработать загруженный файл;
+    при первом сбое делается одна быстрая повторная попытка.
+    """
     try:
-        await bot.send_message(
-            text=caption,
-            attachments=[InputMediaBuffer(data, filename="video.mp4", type="video")],
-            **target,
-        )
-        return True
+        # Даём серверу MAX мгновение на обработку ролика.
+        await asyncio.sleep(1.0)
+        try:
+            await bot.send_message(
+                text=caption,
+                attachments=[InputMediaBuffer(data, filename="video.mp4", type="video")],
+                **target,
+            )
+            return True
+        except Exception as first_err:  # noqa: BLE001
+            # Одна повторная попытка после короткой паузы — часто помогает при
+            # временном сбое загрузки.
+            logger.warning("Первая отправка видео не удалась (%s), повтор...", first_err)
+            await asyncio.sleep(2.0)
+            await bot.send_message(
+                text=caption,
+                attachments=[InputMediaBuffer(data, filename="video.mp4", type="video")],
+                **target,
+            )
+            return True
     except Exception as e:  # noqa: BLE001
         logger.error("Не удалось отправить видео вложением: %s", e)
         await send_text(
