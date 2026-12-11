@@ -2820,7 +2820,20 @@ async def run_with_retry(coro_factory, *, attempts: int = RETRY_ATTEMPTS,
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
-    messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": user_text}]
+    # Жёсткая приписка тона: нейтрально, по-деловому, без ласковых обращений.
+    # Добавляется к каждому запросу, чтобы GigaChat не скатывался в слащавость
+    # даже под влиянием истории или роли.
+    tone_note = (
+        "\n\nВАЖНО: Отвечай нейтрально и по-деловому, как обычный взрослый помощник. "
+        "Запрещено: «солнышко», «дорогой(ая)», «милый(ая)», «родной(ая)», «любимый(ая)», "
+        "«приветик», «лучик», «душа моя», «дорогая душа», любые признания в любви, "
+        "комплименты, восхищённые метафоры, «О-о», «Ах», цветистые эпитеты. "
+        "Отвечай коротко и по существу. Если нечего добавить — не добавляй."
+    )
+    enriched = system_prompt + tone_note
+    messages = [{"role": "system", "content": enriched}] + history + [
+        {"role": "user", "content": user_text + tone_note}
+    ]
 
     url = f"{GIGACHAT_API_BASE}/chat/completions"
     headers = {
