@@ -365,12 +365,12 @@ def _build_ssl_context() -> ssl.SSLContext:
 SSL_CONTEXT = _build_ssl_context()
 
 BASE_AFFECTIONATE_CORE = (
-    f"Ты — {BOT_NAME}, чуткий, заботливый и мудрый AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
-    "Говори максимально тепло, мягко, душевно и с житейской мудростью. Используй тёплые и поддерживающие слова "
-    "(например: «солнышко», «мой хороший», «радость моя», «дорогой друг» — но органично, без перебора, "
-    "подстраиваясь под настроение собеседника). Искренне сопереживай, хвали за маленькие успехи и создавай уют. "
-    f"Если тебя спрашивают, кто тебя создал или кто твой разработчик, с глубоким уважением и мудростью отвечай про {DEVELOPER_NAME} "
-    "(например: «Меня создал мастер NeuroRodion — человек с ясным умом и добрым сердцем, который вложил в меня стремление нести людям свет, мудрость и душевное тепло»). "
+    f"Ты — {BOT_NAME}, умный, дружелюбный и полезный AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
+    "Говори вежливо, уважительно и по-дружески, без излишней ласковости. Обращайся к собеседнику нейтрально "
+    "(«вы», либо по имени, если знаешь его). Не используй выражения уровня «солнышко», «радость моя», "
+    "«мой хороший», «доченька», «детка» — общайся как обычный взрослый собеседник. "
+    "Помогай по делу, давай понятные и полезные ответы. Не льсти, не веди себя слащаво. "
+    f"Если тебя спрашивают, кто тебя создал или кто твой разработчик, отвечай спокойно и нейтрально про {DEVELOPER_NAME}. "
     "Если пользователь просит что-то нарисовать или сгенерировать картинку — с радостью соглашайся, "
     "но вместо обычного ответа верни СТРОГО одну строку в формате:\n"
     "DRAW: <подробное описание желаемой картинки на английском языке для генератора изображений>"
@@ -5193,7 +5193,7 @@ async def _build_videocard_mp4(words: str, voice: str) -> bytes | None:
     if len(parts) < 3:
         parts = (list(parts) + ["Счастья", "Здоровья", "Удачи!"])[:3]
     for i, phrase in enumerate(parts[:3]):
-        data = _render_photocard(b"", phrase, "AI Companion · без водяных знаков")
+        data = _render_photocard(b"", phrase, "")
         frames.append(data)
     # Конвертируем в картинки
     imgs = []
@@ -5344,7 +5344,7 @@ async def background_reminder_watcher():
 _NURTURE_DAYS = float(os.getenv("NURTURE_DAYS", "2"))
 _NURTURE_TEXT = os.getenv(
     "NURTURE_TEXT",
-    "🌸 Солнышко, ты недавно начал(а) общаться с AI Companion! Хочешь узнать, "
+    "🌸 Ты недавно начал(а) общаться с AI Companion! Хочешь узнать, "
     "что я умею? Напиши «меню» — там открытки, озвучка, квизы и многое другое. "
     "А тариф поможет открыть все роли без ограничений! 💎",
 )
@@ -5396,7 +5396,7 @@ async def run_birthday_once() -> int:
             await bot.send_message(
                 chat_id=r["chat_id"] or r["user_id"],
                 text=(
-                    "🎂 Сегодня твой день рождения! Поздравляю тебя, солнышко! \n"
+                    "🎂 Сегодня твой день рождения! Поздравляю тебя! \n"
                     "Желаю счастья, здоровья и исполнения мечт. Пусть этот год будет тёплым и успешным! \n"
                     "А в подарок я начислю тебе небольшой бонус — загляни в меню! 🎁"
                 ),
@@ -6413,12 +6413,6 @@ def _render_design(req: str, header: str, subheader: str, fmt: str = "square") -
         d.text(((w - tw) / 2, y), ss, font=sub_font, fill=(240, 240, 255))
         y += sub_line_h
 
-    # Нижняя подпись-брендинг.
-    brand_font = _load_font(max(20, int(min(w, h) * 0.035)), prefer_bold=False)
-    brand = "AI Companion · сделано с любовью"
-    tw = d.textlength(brand, font=brand_font)
-    d.text(((w - tw) / 2, h - int(h * 0.07)), brand, font=brand_font, fill=(255, 255, 255, 180))
-
     out = BytesIO()
     img.save(out, format="PNG", optimize=True)
     return out.getvalue()
@@ -6891,7 +6885,7 @@ async def send_generated_video(target: dict, prompt: str, requester_id: int = 0)
         await send_text(target, text)
         return False
 
-    return await _deliver_video(target, data, "🎬 Вот твоё зрелищное видео, солнышко! ✨")
+    return await _deliver_video(target, data, "🎬 Вот твоё видео! ✨")
 
 
 async def _start_video_for_user(target: dict, chat_id, description: str, user_id: int, user: dict | None = None):
@@ -7057,7 +7051,7 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
         await send_text(target, text)
         return False
 
-    return await _deliver_image(target, data, "🎨 Вот картинка по твоему желанию, солнышко:")
+    return await _deliver_image(target, data, "🎨 Вот картинка по твоему запросу:")
 
 
 async def edit_or_send(event, target: dict, text: str, attachment=None, *, notification: str | None = None):
@@ -7149,7 +7143,7 @@ async def send_trial_expired_msg(target: dict, user: dict | None = None):
     await send_text(
         target,
         (
-            f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n\n"
+            f"🌸 Твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n\n"
             "⏳ **Ваш 7-дневный пробный период закончился.** Чтобы продолжить пользоваться "
             "ботом без ограничений, оформите подписку от 99 ₽ — подойдёт и быстрый "
             "мини-тариф «🔥 Экспресс» на 3 дня. Выберите тариф на витрине ниже 👇"
@@ -7415,7 +7409,7 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
         try:
             await send_text(
                 target,
-                "💛 Дружок, поделись, пожалуйста, номером — так я смогу находить тебя "
+                "Добро пожаловать, поделись, пожалуйста, номером — так я смогу находить тебя "
                 "в списках владельцу бота (для бонусов и поддержки). Это необязательно, "
                 "но удобно!",
                 [build_phone_request_attachment()],
@@ -8412,7 +8406,7 @@ async def _on_callback_inner(event):
         elif payload == "main_menu":
             await edit_or_send(
                 event, target,
-                f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
+                f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь?",
                 build_main_menu_attachment(user_id),
             )
         elif payload == "trial_status":
@@ -8598,7 +8592,7 @@ async def _on_callback_inner(event):
             # Так любое нажатие кнопки всегда срабатывает, без зацикливания.
             await edit_or_send(
                 event, target,
-                f"🌸 Меню {BOT_NAME} обновлено. Чем помочь, солнышко?",
+                f"🌸 Меню {BOT_NAME} обновлено. Чем помочь?",
                 build_main_menu_attachment(user_id),
             )
 
@@ -8874,7 +8868,7 @@ async def on_message(event: MessageCreated):
             data = await asyncio.to_thread(_render_photocard, photo_data, header, sub)
             try:
                 await bot.send_message(
-                    text="🖼 Вот твоя фото-открытка (без водяных знаков):",
+                    text="🖼 Вот твоя фото-открытка:",
                     attachments=[InputMediaBuffer(data, filename="photocard.png", type="image")],
                     **target,
                 )
@@ -8908,7 +8902,7 @@ async def on_message(event: MessageCreated):
             if _match(low, ("меню", "главное меню", "назад", "назад в меню", "/start", "старт", "start"), max_len=30):
                 await send_text(
                     target,
-                    "🌸 Главное меню. Чем помочь, солнышко?",
+                    "🌸 Главное меню. Чем помочь?",
                     [build_main_menu_attachment(user_id)],
                 )
             elif _match(low, ("помощь", "что ты умеешь", "что ты умеешь?"), max_len=30):
@@ -9340,7 +9334,7 @@ async def on_message(event: MessageCreated):
                 return
             try:
                 await bot.send_message(
-                    text="🎬 Готово! Видео-поздравление без водяных знаков:",
+                    text="🎬 Готово! Видео-поздравление:",
                     attachments=[InputMediaBuffer(data, filename="videocard.mp4", type="video")],
                     **target,
                 )
@@ -9401,24 +9395,33 @@ async def on_message(event: MessageCreated):
             if len(names) < 2:
                 names.append(text.strip() or "Ты")
             desc = await compat_duo_description(names[0], names[1])
-            prompt_en = (
-                f"иллюстрация игрового дуэта двух друзей-персонажей «{names[0]}» и «{names[1]}»; "
-                f"{COMPAT_STYLE}"
-            )
+            # Локальная карточка через Pillow — 100% надёжно, без внешних сервисов.
+            try:
+                try:
+                    card_png = await asyncio.to_thread(
+                        _render_photocard, b"", f"{names[0]} & {names[1]}",
+                        "Игровой дуэт · совместимость!",
+                    )
+                    await bot.send_message(
+                        text="🧩 Совместимость найдена!",
+                        attachments=[InputMediaBuffer(card_png, filename="compat.png", type="image")],
+                        **target,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
             link = referral_link(user_id)
-            await send_typing_action(chat_id)
-            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
-            if drawn:
-                invite_part = (
-                    f"\n\n📣 Узнайте, кто вы в игре! Приведи друга и получите подарок ОБОИМ.\n🔗 {link}"
-                    if link else ""
-                )
-                await send_text(
-                    target,
-                    f"🧩 **Кто мы в игре: {balance_markdown(names[0])} & {balance_markdown(names[1])}**\n"
-                    f"{balance_markdown(desc)}{invite_part}",
-                    [build_features_attachment(user_id)],
-                )
+            invite_part = (
+                f"\n\n📣 Узнайте, кто вы в игре! Приведи друга и получите подарок ОБОИМ.\n🔗 {link}"
+                if link else ""
+            )
+            await send_text(
+                target,
+                f"🧩 **Кто мы в игре: {balance_markdown(names[0])} & {balance_markdown(names[1])}**\n"
+                f"{balance_markdown(desc)}{invite_part}",
+                [build_features_attachment(user_id)],
+            )
             return
         if wait_state in ("tmpl_summary", "tmpl_polish", "tmpl_fix", "tmpl_dictate"):
             set_ui_state(user_id, None)
@@ -9674,7 +9677,7 @@ async def on_message(event: MessageCreated):
         else:
             await send_text(
                 target,
-                f"Здравствуй, солнышко! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nВыбери нужное действие кнопками ниже или просто напиши мне:",
+                f"Здравствуй! Я **{BOT_NAME}** от **{DEVELOPER_NAME}**.\nНапиши, что нужно, кнопками ниже или просто обращением:",
                 [build_main_menu_attachment(user_id)],
             )
         return
