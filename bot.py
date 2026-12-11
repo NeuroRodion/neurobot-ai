@@ -1383,19 +1383,19 @@ def build_admin_panel_attachment(user_id: int = 0):
     nsfw_state = "ВКЛ ✅" if is_nsfw_filter_enabled() else "ВЫКЛ ❌"
     rows = [
         [
-            CallbackButton(text=f"🛡️ Анти-спам: {antispam_state}", payload="admin_antispam", intent=Intent.POSITIVE if antispam_state == "Вкл" else Intent.NEGATIVE),
-            CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
+            CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
+            CallbackButton(text="🗑️ Удалить промокод", payload="admin_promo_delete"),
         ],
         [
             CallbackButton(text=f"🛡️ Фильтр 18+: {nsfw_state}", payload="admin_nsfw_toggle"),
-            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
+            CallbackButton(text=f"🛡️ Анти-спам: {antispam_state}", payload="admin_antispam", intent=Intent.POSITIVE if antispam_state == "Вкл" else Intent.NEGATIVE),
         ],
         [
             CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
-            CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
+            CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
         ],
         [
-            CallbackButton(text="🗑️ Удалить промокод", payload="admin_promo_delete"),
+            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
             CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
         ],
         [
