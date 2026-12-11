@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 # нижнего края картинок (убираем возможный водяной знак). Если пакет не установлен,
 # бот продолжает работать и просто возвращает картинку без обрезки.
 try:  # noqa: C901
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
     _PIL_AVAILABLE = True
 except Exception:  # noqa: BLE001
     Image = None  # type: ignore
@@ -2289,12 +2289,16 @@ async def gigachat_delete_file(file_id: str) -> None:
 
 
 # === СИНТЕЗ РЕЧИ («🔊 Озвучить ответ») ===
-async def _synthesize_edge_tts(text: str) -> bytes | None:
-    """Генерирует .mp3 через edge-tts (русский голос). Возвращает байты или None."""
+async def _synthesize_edge_tts(text: str, voice: str | None = None) -> bytes | None:
+    """Генерирует .mp3 через edge-tts (русский голос). Возвращает байты или None.
+
+    `voice` — переопределить голос (например 'ru-RU-SvetlanaNeural' /
+    'ru-RU-DmitryNeural'). По умолчанию берётся VOICE_SYNTH_VOICE или EDGE_TTS_VOICE.
+    """
     if not _EDGE_TTS_AVAILABLE:
         return None
     try:
-        voice = VOICE_SYNTH_VOICE or EDGE_TTS_VOICE
+        voice = voice or VOICE_SYNTH_VOICE or EDGE_TTS_VOICE
         com = edge_tts.Communicate(text[:1000], voice=voice)
         chunks = bytearray()
         async for chunk in com.stream():
@@ -3349,8 +3353,8 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="👤 Профиль", payload="open_profile")
         ],
         [
-            CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
-            CallbackButton(text="🎬 Создать видео", payload="video_hint"),
+            CallbackButton(text="🎨 Открытки и Баннеры", payload="design:open"),
+            CallbackButton(text="🎙 Озвучить текст", payload="tts:open"),
         ],
         [
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
@@ -5071,8 +5075,382 @@ async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
         return False
 
 
+# === ЛОКАЛЬНАЯ ДИЗАЙН-СТУДИЯ (открытки и баннеры на Pillow) ===
+# 100% безотказно: без внешних генераторов картинок. GigaChat-Lite придумывает
+# короткий яркий заголовок, плюс локальный движок Pillow рисует стильный макет.
+# Два женских и мужских голоса для озвучки — голоса edge-tts используются и тут
+# как справочник, но текст придумывает GigaChat (см. ниже).
+DESIGN_GIGACHAT_MODEL = os.getenv("DESIGN_GIGACHAT_MODEL", "GigaChat-Lite").strip()
+DESIGN_LITE_TIMEOUT = float(os.getenv("DESIGN_LITE_TIMEOUT", "8"))
+DESIGN_IMAGE_TIMEOUT = float(os.getenv("DESIGN_IMAGE_TIMEOUT", "12"))
+
+# Кнопки-запуск дизайн-студии (пейлоады).
+DESIGN_OPEN_PAYLOAD = "design:open"
+DESIGN_ACTION_PAYLOAD = "design:action"
+# Голоса озвучки (мужской/женский) — используем предустановленные edge-tts.
+TTS_VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "ru-RU-SvetlanaNeural").strip()
+TTS_VOICE_MALE = os.getenv("TTS_VOICE_MALE", "ru-RU-DmitryNeural").strip()
+
+# Маппинг «формат запроса -> размер в px» для Pillow-макета.
+_DESIGN_FMT_PX = {
+    "square": (1080, 1080),
+    "vertical": (1080, 1920),
+    "horizontal": (1920, 1080),
+}
+
+# Слова-маркеры формата, которые пользователь мог приписать к запросу.
+_DESIGN_FMT_TRIGGERS = {
+    "vertical": ("тикток", "тик ток", "tiktok", "сторис", "reels", "рилс", "вертикаль", "для рекл"),
+    "horizontal": ("баннер", "афиша", "обложка", "ютуб", "youtube", "горизонталь", "для ютуба", "реклам"),
+}
+
+
+def _detect_design_format(req: str) -> str:
+    """Определяет формат макета ('square'|'vertical'|'horizontal') по тексту запроса."""
+    low = (req or "").lower()
+    for fmt, words in _DESIGN_FMT_TRIGGERS.items():
+        if any(w in low for w in words):
+            return fmt
+    return "square"
+
+
+def _extract_quoted_user_text(req: str) -> str | None:
+    """Возвращает текст в кавычках «...»/'...' из запроса (если пользователь сам
+    указал заголовок). Иначе None — заголовок придумает GigaChat."""
+    m = re.search(r"[«\"'](.{1,80})[»\"']", req)
+    if m:
+        return m.group(1).strip()
+    return None
+
+
+async def _design_copy_with_lite(req: str) -> tuple[str, str]:
+    """GigaChat-Lite за ~2 секунды придумывает короткий яркий заголовок и
+    подзаголовок на русском. При любом сбое возвращаем безопасные заготовки,
+    чтобы студия работала 100% автономно."""
+    default_h, default_s = _design_default_copy(req)
+    try:
+        messages = [
+            {"role": "system", "content": (
+                "Ты — креативный копирайтер-дизайнер. По теме создай КОРОТКИЙ яркий "
+                "заголовок (до 6 слов) и подзаголовок (до 10 слов) на русском языке "
+                "для открытки/баннера. Ответь СТРОГО в двух строках без лишнего текста "
+                "и без кавычек:\nЗАГОЛОВОК: ...\nПОДЗАГОЛОВОК: ..."
+            )},
+            {"role": "user", "content": f"Тема/повод: {req[:300]}"},
+        ]
+        out = await gigachat_chat(messages, model=DESIGN_GIGACHAT_MODEL, timeout=DESIGN_LITE_TIMEOUT)
+        h, s = default_h, default_s
+        for line in out.splitlines():
+            line = line.strip()
+            if line.lower().startswith("заголовок") or line.lower().startswith("заголовок:"):
+                h = line.split(":", 1)[1].strip() or h
+            elif line.lower().startswith("подзаголовок") or line.lower().startswith("подзаголовок:"):
+                s = line.split(":", 1)[1].strip() or s
+        if h and s:
+            return h[:80], s[:140]
+        return default_h, default_s
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("GigaChat-Lite не придумал текст (использую заготовку): %s", exc)
+        return default_h, default_s
+
+
+def _design_default_copy(req: str) -> tuple[str, str]:
+    """Безопасная заготовка (на случай сбоя GigaChat): заголовок/подзаголовок."""
+    low = (req or "").strip()
+    if not low:
+        return "Тёплые пожелания", "С любовью и заботой о тебе"
+    return "С праздником!", "Пусть сбудется всё задуманное"
+
+
+def _font_path(prefer_bold: bool = True) -> str:
+    """Находит жирный шрифт с поддержкой кириллицы. Сначала DejaVuSans-Bold,
+    затем системные Arial Bold / Segoe UI Bold (без квадратиков)."""
+    candidates = [
+        r"C:\Windows\Fonts\DejaVuSans-Bold.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\DejaVuSans.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    if not prefer_bold:
+        candidates = [
+            r"C:\Windows\Fonts\DejaVuSans.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\segoeui.ttf",
+        ] + candidates
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return r"C:\Windows\Fonts\arial.ttf"
+
+
+def _load_font(size: int, prefer_bold: bool = True) -> ImageFont.FreeTypeFont:
+    try:
+        return ImageFont.truetype(_font_path(prefer_bold), size)
+    except Exception:  # noqa: BLE001
+        return ImageFont.load_default()
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
+    """Разбивает текст на строки по ширине, не ломая кириллицу и слова."""
+    if not text:
+        return [""]
+    words = text.split()
+    lines, cur = [], ""
+    for w in words:
+        trial = (cur + " " + w).strip()
+        if draw.textlength(trial, font=font) <= max_width:
+            cur = trial
+        else:
+            if cur:
+                lines.append(cur)
+            # Слово длиннее width — принудительно переносим по символам.
+            if draw.textlength(w, font=font) > max_width:
+                part = ""
+                for ch in w:
+                    if draw.textlength(part + ch, font=font) > max_width:
+                        lines.append(part)
+                        part = ch
+                    else:
+                        part += ch
+                cur = part
+            else:
+                cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [text]
+
+
+def _design_hsl_to_rgb(h_: float, s_: float, l_: float) -> tuple[int, int, int]:
+    """HSL -> RGB (для приятных палитр градиентов)."""
+    c = (1 - abs(2 * l_ - 1)) * s_
+    x = c * (1 - abs((h_ / 60) % 2 - 1))
+    m = l_ - c / 2
+    if h_ < 60:
+        r, g, b = c, x, 0
+    elif h_ < 120:
+        r, g, b = x, c, 0
+    elif h_ < 180:
+        r, g, b = 0, c, x
+    elif h_ < 240:
+        r, g, b = 0, x, c
+    elif h_ < 300:
+        r, g, b = x, 0, c
+    else:
+        r, g, b = c, 0, x
+    return (int((r + m) * 255), int((g + m) * 255), int((b + m) * 255))
+
+
+def _design_palette(req: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Подбирает 2 цвета градиента по поводу (праздник, любовь, бизнес и т.п.)."""
+    low = (req or "").lower()
+    if any(w in low for w in ("день рождени", "с днём рождени", "юбилей", "праздник", "новый год", "новогод")):
+        return (255, 175, 64), (255, 82, 82)        # тёплый золотисто-красный
+    if any(w in low for w in ("люблю", "любов", "свадьб", "women", "девушк", "8 мар", "валентин", "весна")):
+        return (255, 128, 171), (128, 82, 255)      # розово-фиолетовый
+    if any(w in low for w in ("бизнес", "работ", "офис", "конференц", "продаж", "скидк", "стартап", "бренд")):
+        return (36, 156, 255), (20, 40, 140)        # синий
+    if any(w in low for w in ("покуп", "магазин", "скид", "распродаж", "акци", "баннер")):
+        return (255, 80, 120), (120, 20, 160)       # красный-фиолет
+    if any(w in low for w in ("природа", "цветы", "поздрав", "доброе утро", "спасибо", "тёпл")):
+        return (80, 210, 130), (36, 156, 255)       # зелёно-синий
+    return (80, 140, 255), (150, 60, 220)           # фирменный светло- синий→фиолет
+
+
+def _render_design(req: str, header: str, subheader: str, fmt: str = "square") -> bytes:
+    """Синхронный движок Pillow: рисует стильный макет и возвращает PNG-байты.
+
+    Дизайн: глубокий градиентный фон со свечением, декоративная рамка-карточка,
+    световые акценты, крупная чёткая кириллица. Работает без внешних генераторов.
+    """
+    w, h = _DESIGN_FMT_PX.get(fmt, (1080, 1080))
+    c1, c2 = _design_palette(req)
+
+    # Глубокий вертикальный градиент.
+    img = Image.new("RGB", (w, h), c1)
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        r = int(c1[0] + (c2[0] - c1[0]) * t)
+        g = int(c1[1] + (c2[1] - c1[1]) * t)
+        b = int(c1[2] + (c2[2] - c1[2]) * t)
+        d.line((0, y, w, y), fill=(r, g, b))
+
+    # Мягкое свечение (световые акценты) по углам через blur-маску.
+    glow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow_layer)
+    for cx, cy, rad, alpha in [
+        (w * 0.12, h * 0.10, int(min(w, h) * 0.55), 70),
+        (w * 0.88, h * 0.88, int(min(w, h) * 0.5), 60),
+        (w * 0.92, h * 0.06, int(min(w, h) * 0.3), 45),
+    ]:
+        gd.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 255, 255, alpha))
+    glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(max(10, min(w, h) // 3)))
+    img = Image.alpha_composite(img.convert("RGBA"), glow_layer).convert("RGB")
+    d = ImageDraw.Draw(img)
+
+    # Декоративная карточка-рамка (скруглённая внутренняя рамка с тонкой обводкой).
+    margin = int(min(w, h) * 0.05)
+    d.rounded_rectangle((margin, margin, w - margin, h - margin),
+                        radius=int(min(w, h) * 0.045),
+                        outline=(255, 255, 255, int(255 * 0.55)),
+                        width=max(2, int(min(w, h) * 0.012)))
+
+    # Декоративные точки-разделители.
+    small = max(3, int(min(w, h) * 0.02))
+    dot_y = int(h * 0.30)
+    for i in range(3):
+        x = w // 2 + (i - 1) * int(min(w, h) * 0.06)
+        d.ellipse((x - small, dot_y - small, x + small, dot_y + small), fill=(255, 255, 255, 220))
+
+    # Подзаголовок (средний, аккуратный перенос).
+    sub_font = _load_font(max(26, int(min(w, h) * 0.045)), prefer_bold=False)
+    sub_lines = _wrap_text(d, subheader, sub_font, int(w * 0.78))
+    sub_line_h = int(min(w, h) * 0.07)
+    sub_block_h = len(sub_lines) * sub_line_h
+    sub_y = int(h * 0.42)
+
+    # Заголовок (крупный жирный).
+    head_font = _load_font(int(min(w, h) * 0.13), prefer_bold=True)
+    head_lines = _wrap_text(d, header, head_font, int(w * 0.82))
+    head_line_h = int(min(w, h) * 0.145)
+
+    # Блок с рамкой вокруг текста (стильная карточка).
+    text_w = int(w * 0.86)
+    card_top = int(h * 0.10)
+    card_bottom = int(h * 0.78)
+    card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle((int(w * 0.02), card_top, w - int(w * 0.02), card_bottom),
+                         radius=int(min(w, h) * 0.05), fill=(255, 255, 255, 34),
+                         outline=(255, 255, 255, 110), width=max(2, int(min(w, h) * 0.008)))
+    img = Image.alpha_composite(img.convert("RGBA"), card).convert("RGB")
+    d = ImageDraw.Draw(img)
+
+    # Заголовок по центру над подзаголовком.
+    head_block_h = len(head_lines) * head_line_h
+    total_h = head_block_h + sub_block_h + int(min(w, h) * 0.05)
+    y = int((h - total_h) / 2)
+    for ln in head_lines:
+        tw = d.textlength(ln, font=head_font)
+        d.text(((w - tw) / 2, y), ln, font=head_font, fill=(255, 255, 255))
+        y += head_line_h
+    y += int(min(w, h) * 0.04)
+    for ss in sub_lines:
+        tw = d.textlength(ss, font=sub_font)
+        d.text(((w - tw) / 2, y), ss, font=sub_font, fill=(240, 240, 255))
+        y += sub_line_h
+
+    # Нижняя подпись-брендинг.
+    brand_font = _load_font(max(20, int(min(w, h) * 0.035)), prefer_bold=False)
+    brand = "AI Companion · сделано с любовью"
+    tw = d.textlength(brand, font=brand_font)
+    d.text(((w - tw) / 2, h - int(h * 0.07)), brand, font=brand_font, fill=(255, 255, 255, 180))
+
+    out = BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+async def send_design_image(target: dict, req: str, requester_id: int = 0) -> bool:
+    """Полный цикл Дизайн-студии: GigaChat-Lite придумывает текст, Pillow рисует.
+
+    1) Если пользователь сам дал заголовок в кавычках — берём его.
+    2) Иначе GigaChat-Lite сочиняет заголовок + подзаголовок (за ~2с).
+    3) Pillow в asyncio.to_thread рендерит макет (за ~0.3с) — без внешних API.
+    Возвращает True, если изображение отправлено пользователю.
+    """
+    fmt = _detect_design_format(req)
+    chat_id = (target or {}).get("chat_id")
+    if chat_id:
+        await send_typing_action(chat_id)
+    await send_text(target, "🎨 Дизайн-студия собирает макет, секунду...", None, notify=False)
+
+    user_text = _extract_quoted_user_text(req)
+    if user_text:
+        header, sub = user_text, ""
+    else:
+        header, sub = await _design_copy_with_lite(req)
+
+    data = await asyncio.to_thread(_render_design, req, header, sub, fmt)
+    mime = detect_image_mime(data) or "image/png"
+    ext = IMAGE_EXTENSIONS.get(mime, "png")
+    try:
+        await bot.send_message(
+            text=f"🖼 Готово! Вот стильная {'открытка' if fmt != 'horizontal' else 'открытка/баннер'} по теме «{req[:80]}»:",
+            attachments=[InputMediaBuffer(data, filename=f"design.{ext}", type="image")],
+            **target,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить дизайн-макет: %s", e)
+        await send_text(target, "🎨 Макет готов, но отправить не вышло — сервис вложений ошибся. Попробуй ещё раз! 🌸")
+        return False
+
+
+# === ОЗВУЧКА ТЕКСТА (локально через edge-tts) ===
+# Кнопка «Озвучить текст»: пользователь выбирает голос, вводит текст — получает
+# чистый .mp3. Никаких внешних нестабильных генераторов, только edge-tts.
+TTS_OPEN_PAYLOAD = "tts:open"
+TTS_VOICE_FEMALE_BTN = "tts:voice:female"
+TTS_VOICE_MALE_BTN = "tts:voice:male"
+# wait_state, в котором бот ждёт текст для озвучки (после выбора голоса).
+TTS_WAIT_STATE = "tts_text"
+
+
+def build_tts_attachment():
+    """Клавиатура выбора голоса для озвучки: Женский (Светлана) / Мужской (Дмитрий)."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="👩 Женский (Светлана)", payload=TTS_VOICE_FEMALE_BTN),
+            CallbackButton(text="👨 Мужской (Дмитрий)", payload=TTS_VOICE_MALE_BTN),
+        ],
+        [
+            CallbackButton(text="🌸 Главное меню", payload="main_menu"),
+        ],
+    ]).pack()
+
+
+async def _deliver_tts_mp3(target: dict, data: bytes, caption: str) -> bool:
+    """Отправляет синтезированный .mp3 как голосовое вложение MAX."""
+    try:
+        await bot.send_message(
+            text=caption,
+            attachments=[InputMediaBuffer(data, filename="voice.mp3", type="audio")],
+            **target,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить озвучку: %s", e)
+        await send_text(target, "🔊 Озвучил текст, но не смог отправить аудио — сервис вложений ошибся. Попробуй ещё раз! 🌸")
+        return False
+
+
+async def send_tts_for_user(target: dict, text: str, voice: str, requester_id: int = 0) -> bool:
+    """Генерирует .mp3 через edge-tts выбранным голосом и отправляет пользователю."""
+    async def _synth():
+        return await _synthesize_edge_tts(text, voice=voice)
+    data = await _synth()
+    if not data:
+        await send_text(target, "🔊 Не получилось озвучить — сервис синтеза временно недоступен. Попробуй чуть позже! 🌸")
+        return False
+    return await _deliver_tts_mp3(target, data, "🎙 Готово, вот озвучка:")
+
+
 # === ГЕНЕРАЦИЯ ВИДЕО (AI .mp4 через Pollinations Video API) ===
 # Команды-триггеры, запускающие генерацию видео прямо из чата.
+# Прямые команды на дизайн: «сделай открытку/баннер/обложку/объявление ...».
+_DESIGN_CMD_RE = re.compile(
+    r"^\s*(?:сделай|создай|сгенер|сгенерируй)\s+(?:мне\s+)?"
+    r"(?:красив\w+|стильн\w+|ярк\w+)?\s*(?:открытк\w+|баннер\w+|обложк\w+|объявлени\w+|плакат\w+|афиш\w+)"
+    r"(?:\.|:)?\s*(.*)$",
+    re.IGNORECASE,
+)
+# Прямые команды на озвучку: «озвучь / озвучи / озвучка / синтез ...».
+_TTS_CMD_RE = re.compile(
+    r"^\s*(?:озвучь|озвучи|озвуч|синтезируй|синтез)\b\s*(?:мой\s+|этот\s+|текст\s+|это\s+)?(.*)$",
+    re.IGNORECASE,
+)
 VIDEO_START_TRIGGERS = (
     "сделай видео", "создай видео", "сгенерируй видео", "снять видео",
     "сделай ролик", "создай ролик", "сгенерируй ролик",
@@ -5899,14 +6277,13 @@ def build_start_message(user: dict) -> str:
     return (
         f"Привет! Я AI Companion — твой личный ИИ-помощник в MAX ✨\n"
         "\n"
-        "● Создам уникальное изображение, обложку для TikTok или рекламное объявление: "
-        "напишите в чат «Нарисуй» и опишите объект, фон и стиль картинки\n"
-        "● Сгенерирую красивое видео по вашему описанию: напишите «Создай видео» "
-        "или нажмите кнопку ниже\n"
-        "● Озвучу любой текст естественным русским голосом и расшифрую голосовое в текст\n"
+        "● Создам стильные открытки, обложки для TikTok и рекламные баннеры на русском языке: "
+        "напиши «сделай открытку» / «сделай баннер» или нажми кнопку ниже\n"
+        "● Профессионально озвучу любой текст естественным русским голосом и расшифрую "
+        "голосовое в текст: нажми «🎙 Озвучить текст»\n"
         "● Отвечу на любой вопрос — от прогноза погоды до исторических фактов\n"
-        "● Составлю письмо коллеге или поздравление: опишите ситуацию — и я придумаю "
-        "текст в нужном формате\n"
+        "● Напишу поздравление, пост для соцсетей или помогу с учёбой: опиши ситуацию — "
+        "и я составлю текст в нужном формате\n"
         "\n"
         f"🎁 Первые 7 дней — полностью бесплатно (ваш остаток: {trial_info}), "
         f"далее подписка {tariff_line}.\n"
@@ -6640,28 +7017,47 @@ async def _on_callback_inner(event):
                 return
             report = await asyncio.to_thread(get_admin_sales_report)
             await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
-        elif payload == "draw_hint":
-            set_awaiting_draw(user_id, True)
+        elif payload == DESIGN_OPEN_PAYLOAD:
+            set_ui_state(user_id, {"wait": "design_desc"})
             await edit_or_send(
                 event, target,
-                "🎨 Хорошо! Просто напиши следующим сообщением, что нарисовать, — "
-                "я сразу возьмусь за кисть.\n\n"
-                "Например: «кот-космонавт в неоновом космосе» или "
-                "«тёплая иллюстрация: девушка с ноутбуком в кофейне».\n"
-                "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸\n"
-                "Передумал(а)? Нажми «🌸 Меню» или напиши любую другую просьбу.",
-                build_main_menu_attachment(user_id),
-            )
-        elif payload == "video_hint":
-            set_ui_state(user_id, {"wait": "video_desc"})
-            await edit_or_send(
-                event, target,
-                "🎬 Опишите, какое видео создать (например: \"неоновый спорткар дрифтует "
-                "по ночному городу\" или \"киберпанк-девушка под дождём\").\n\n"
-                "Можно добавить формат: «для тик тока» (вертикальное 9:16) или "
-                "«для ютуба» (широкое 16:9). Генерация занимает 15–35 секунд. 🌸\n"
+                "🎨 **Дизайн-студия: открытки и баннеры**\n"
+                "Я быстро создам стильную открытку, обложку для TikTok или рекламный баннер "
+                "с приветствием/заголовком на русском языке.\n\n"
+                "Напиши тему или повод (например: «с днём рождения», «скидка 20% на технику», "
+                "«обложка для TikTok про путешествия»).\n"
+                "Можно сразу указать формат:\n"
+                "▫️ квадрат 1:1 — по умолчанию;\n"
+                "▫️ «для тик тока / вертикаль» — 9:16;\n"
+                "▫️ «баннер / обложка / ютуб» — широкий 16:9.\n\n"
+                "Хочешь свой текст на макете — напиши его в кавычках «...». "
                 "Передумал(а)? Нажми «🌸 Меню».",
                 build_main_menu_attachment(user_id),
+            )
+        elif payload == TTS_OPEN_PAYLOAD:
+            await edit_or_send(
+                event, target,
+                "🎙 **Озвучить текст**\n"
+                "Я озвучу любой текст чистым естественным русским голосом: поздравление, "
+                "текст для TikTok/Shorts, статью или сказку.\n\n"
+                "Сначала выбери голос 👇",
+                build_tts_attachment(),
+            )
+        elif payload == TTS_VOICE_FEMALE_BTN:
+            set_ui_state(user_id, {"wait": TTS_WAIT_STATE, "tts_voice": TTS_VOICE_FEMALE})
+            await edit_or_send(
+                event, target,
+                "👩 Выбран женский голос **Светлана**.\nТеперь напиши текст для озвучки "
+                "(поздравление, описание, сказку...) — и я сразу пришлю готовое голосовое. 🌸",
+                build_tts_attachment(),
+            )
+        elif payload == TTS_VOICE_MALE_BTN:
+            set_ui_state(user_id, {"wait": TTS_WAIT_STATE, "tts_voice": TTS_VOICE_MALE})
+            await edit_or_send(
+                event, target,
+                "👨 Выбран мужской голос **Дмитрий**.\nТеперь напиши текст для озвучки — "
+                "и я сразу пришлю готовое голосовое. 🌸",
+                build_tts_attachment(),
             )
         elif payload == "main_menu":
             await edit_or_send(
@@ -7101,7 +7497,8 @@ async def on_message(event: MessageCreated):
         creative_states = (
             "avatar_style", "avatar_desc", "video_desc", "meme_desc", "explain_topic",
             "roast_name", "compat_names", "tmpl_summary", "tmpl_polish", "tmpl_fix",
-            "tmpl_dictate", "refund_reason", "refund_confirm",
+            "tmpl_dictate", "refund_reason", "refund_confirm", "design_desc",
+            TTS_WAIT_STATE,
         )
         if wait_state in creative_states and _match(low, meta_phrases, max_len=30):
             set_ui_state(user_id, None)
@@ -7279,6 +7676,39 @@ async def on_message(event: MessageCreated):
             set_ui_state(user_id, None)
             await _start_video_for_user(target, chat_id, text, user_id, user)
             return
+        if wait_state == "design_desc":
+            set_ui_state(user_id, None)
+            # Проверка доступа (триал/подписка/бан) перед работой.
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            drawn = await send_design_image(target, text, requester_id=user_id)
+            if drawn:
+                await send_text(
+                    target,
+                    "🖼 Готово! Сделать ещё открытку/баннер или что-то поправить?",
+                    build_main_menu_attachment(user_id),
+                )
+            return
+        if wait_state == TTS_WAIT_STATE:
+            voice = ui_state.get("tts_voice") or TTS_VOICE_FEMALE
+            set_ui_state(user_id, None)
+            # Проверка доступа (триал/подписка/бан) перед озвучкой.
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            if int(user.get("awaiting_draw") or 0) == 1:
+                set_awaiting_draw(user_id, False)
+            sent = await send_tts_for_user(target, text, voice)
+            if sent:
+                await send_text(
+                    target,
+                    "🎙 Ещё что-то озвучить? Нажми «Озвучить текст» в меню или напиши любой вопрос!",
+                    build_main_menu_attachment(user_id),
+                )
+            return
         if wait_state == "meme_desc":
             set_ui_state(user_id, None)
             await send_typing_action(chat_id)
@@ -7384,33 +7814,21 @@ async def on_message(event: MessageCreated):
     # а «кот в шляпе» (без глагола «нарисуй») уходит в генератор картинки.
     pending_draw = bool(text) and int(user.get("awaiting_draw") or 0) == 1
     if pending_draw:
-        # Если пользователь написал приветствие/меню/отмену — выходим из режима
-        # рисования и отвечаем как обычно (не рисуем «привет»).
-        meta_draw = _match(lower_text, (
+        # Старая кнопка «Нарисовать картинку» заменена на «Открытки и Баннеры».
+        # Если у пользователя ещё остался включённый режим ожидания — мягко
+        # переводим его на Дизайн-студию (без ложного рисования по фигурам речи).
+        set_awaiting_draw(user_id, False)
+        if _match(lower_text, (
             "привет", "здравствуй", "хай", "ку", "меню", "главное меню", "отмена",
             "отмени", "назад", "помощь", "что ты умеешь", "как дела", "/start", "start",
-        ), max_len=30)
-        if meta_draw:
-            # Приветствие/меню/отмена — выходим из режима рисования и ВОЗВРАЩАЕМСЯ
-            # в обычный ИИ-чат ниже (не рисуем картинку и не молчим).
-            set_awaiting_draw(user_id, False)
+        ), max_len=30):
+            # Приветствие/меню — уходим в обычный ИИ-чат ниже (не рисуем).
+            pass
         else:
-            set_awaiting_draw(user_id, False)
-            # Гарантированная отрисовка: после кнопки «Нарисовать картинку» ЛЮБОЕ
-            # следующее текстовое сообщение сразу идёт в генератор без лишних проверок
-            # и без перехвата командами («меню», «профиль» и т.п.).
-            track_usage(user_id, "kandinsky")
-            save_history(user_id, "assistant", f"[запрос картинки: {text[:200]}]")
-            try:
-                drawn = await send_generated_image(target, text[:400], requester_id=user_id)
-                if not drawn:
-                    logger.info("Картинка не выдана пользователю %s", user_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Ошибка генерации картинки по кнопке для %s: %s", user_id, exc)
-                await send_text(
-                    target,
-                    "⚠️ Сервер нейросети сейчас немного перегружен. Пожалуйста, повторите ваш запрос через 5–10 секунд — я на связи!"
-                )
+            drawn = await send_design_image(target, text[:400], requester_id=user_id)
+            if drawn:
+                await send_text(target, "🖼 Готово! Сделать ещё или что-то поправить?",
+                                [build_main_menu_attachment(user_id)])
             return
 
     # Голосовые: сначала готовая транскрипция MAX, затем GigaChat Audio.
@@ -7598,6 +8016,51 @@ async def on_message(event: MessageCreated):
         )
         return
 
+    # Прямые команды на открытки/баннеры: «сделай открытку ...» и т.п.
+    design_match = _DESIGN_CMD_RE.match(text)
+    if design_match:
+        desc = (design_match.group(1) or "").strip(" .:,")
+        if not desc:
+            # Команда есть, но темы нет — открываем Дизайн-студию.
+            set_ui_state(user_id, {"wait": "design_desc"})
+            await send_text(target, (
+                "🎨 **Дизайн-студия** — напиши тему/повод для открытки или баннера!\n"
+                "Например: «с днём рождения маме», «скидка на технику», "
+                "«обложка для TikTok про спорт».\n"
+                "Формат можно указать: «для тик тока» (9:16) или «баннер» (16:9). 🌸"
+            ), [build_main_menu_attachment(user_id)])
+        else:
+            # Проверка доступа (триал/подписка/бан) перед работой.
+            allowed, deny_reason = check_user_access(user)
+            if not allowed:
+                await send_text(target, deny_reason, [build_tariffs_attachment(user_id)])
+                return
+            drawn = await send_design_image(target, desc, requester_id=user_id)
+            if drawn:
+                await send_text(target, "🖼 Готово! Сделать ещё или что-то поправить?",
+                                [build_main_menu_attachment(user_id)])
+        return
+
+    # Прямые команды на озвучку: «озвучь ...» / «озвучь текст ...».
+    tts_match = _TTS_CMD_RE.match(text)
+    if tts_match:
+        tts_text = (tts_match.group(1) or "").strip(" .:,")
+        if not tts_text or tts_text.lower() in ("текст",):
+            # Нет текста — открываем выбор голоса.
+            await send_text(target, (
+                "🎙 **Озвучить текст**\nНе увидел, какой текст озвучить. Сначала выбери "
+                "голос 👇, затем напиши текст для озвучки."
+            ), [build_tts_attachment()])
+        else:
+            allowed, deny_reason = check_user_access(user)
+            if not allowed:
+                await send_text(target, deny_reason, [build_tariffs_attachment(user_id)])
+                return
+            sent = await send_tts_for_user(target, tts_text, TTS_VOICE_FEMALE)
+            if sent:
+                set_ui_state(user_id, None)
+        return
+
     # Прямые команды на видео: «сделай видео про ...», «видео: ...» и т.п.
     video_desc = detect_video_request(text)
     if video_desc:
@@ -7635,27 +8098,31 @@ async def on_message(event: MessageCreated):
 
     char_info = CHARACTERS.get(user["active_mode"], CHARACTERS[DEFAULT_MODE])
 
-    # Просьбу «нарисуй…» распознаём сами и идём в генератор сразу: иначе всё
-    # зависело от того, соизволит ли модель вернуть метку DRAW:, и картинки
-    # появлялись через раз. После кнопки «Нарисовать картинку» описанием
-    # считается любое следующее сообщение — даже без слова «нарисуй».
+    # Просьбу «нарисуй…» распознаём сами и идём в локальную Дизайн-студию сразу:
+    # раньше картинки зависели от нестабильного внешнего генератора, теперь 100%
+    # надёжный Pillow-движок выдаёт стильную открытку/баннер за ~0,3 секунды.
     draw_prompt = detect_draw_request(text)
     if pending_draw and not draw_prompt:
         draw_prompt = text[:400]
+
+    if draw_prompt:
+        drawn = await send_design_image(target, draw_prompt, requester_id=user_id)
+        if drawn:
+            await send_text(target, "🖼 Готово! Сделать ещё или что-то поправить?",
+                            [build_main_menu_attachment(user_id)])
+        return
 
     stop_typing = asyncio.Event()
     typing_task = asyncio.create_task(typing_loop(chat_id, stop_typing))
 
     try:
-        reply = "" if draw_prompt else await ask_gigachat(user_id, char_info["prompt"], text)
+        reply = await ask_gigachat(user_id, char_info["prompt"], text)
 
-        if draw_prompt or reply.startswith("DRAW:"):
-            prompt_en = draw_prompt or reply.replace("DRAW:", "").strip()
+        if reply.startswith("DRAW:"):
+            prompt_en = reply.replace("DRAW:", "").strip()
             save_history(user_id, "assistant", f"[запрос картинки: {prompt_en}]")
             track_usage(user_id, "kandinsky")
-            drawn = await send_generated_image(target, prompt_en, requester_id=user_id)
-            # Лимит не возвращаем: GigaChat на ответ уже потратился, иначе
-            # отказ картинки стал бы бесплатной лазейкой для бесконечных запросов.
+            drawn = await send_design_image(target, prompt_en, requester_id=user_id)
             if not drawn:
                 logger.info("Картинка не выдана пользователю %s", user_id)
         else:
