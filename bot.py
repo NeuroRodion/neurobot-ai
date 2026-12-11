@@ -1274,10 +1274,17 @@ def get_usage_report() -> str:
     names = {
         "text": "💬 Текст",
         "kandinsky": "🎨 Kandinsky",
+        "video": "🎬 Видео",
         "voice": "🎤 Голос",
         "features": "✨ Фишки и роли",
         "templates": "🧩 Шаблоны",
         "promo": "🎟 Промокоды",
+        "design": "🎨 Открытки/Баннеры",
+        "quiz": "📚 Квиз",
+        "photocard": "🖼 Фото-открытка",
+        "videocard": "🎞 Видео-поздравление",
+        "reminders": "⏰ Напоминания",
+        "fortune": "🎯 Судьба дня",
     }
     lines = [
         "📊 **Популярность функций**",
@@ -1523,6 +1530,216 @@ def _table_exists(name: str) -> bool:
         ).fetchone() is not None
 
 
+# === АДМИН-ИНСТРУМЕНТЫ: ПРОФИЛЬ / ПОИСК / ТАРИФЫ / CSV / СЧЁТЧИКИ / ЧИСТКА ===
+_ADMIN_FONTEND = None
+
+
+def format_user_line(u: dict) -> str:
+    """Одна строка профиля пользователя для админа."""
+    name = (u.get("first_name") or "").strip() or "Без имени"
+    uname = f" (@{u['username']})" if u.get("username") else ""
+    plan = (u.get("plan") or "free").upper()
+    active_mode = CHARACTERS.get(u.get("active_mode"), {}).get("name", u.get("active_mode"))
+    trial_line = format_dt_ru(u.get("trial_until"))
+    plan_line = format_dt_ru(u.get("plan_until"))
+    banned = "🚫 ЗАБАНЕН" if int(u.get("is_banned") or 0) == 1 else "✅ активен"
+    return (
+        f"👤 **{name}**{uname}\n"
+        f"• ID: `{u['user_id']}`\n"
+        f"• Тариф: **{plan}** {('(до ' + plan_line + ')') if plan_line else ''}\n"
+        f"• Пробный: {trial_line or '—'}\n"
+        f"• Роль: {active_mode}\n"
+        f"• Сегодня: {int(u.get('daily_used') or 0)} сообщ. · за месяц: {int(u.get('monthly_used') or 0)}\n"
+        f"• Открытые роли: {u.get('unlocked_modes') or '[]'}\n"
+        f"• Статус: {banned}\n"
+        f"• Заходил: {format_dt_ru(u.get('last_active_at'))}"
+    )
+
+
+def get_profile_by_id(user_id: int) -> str:
+    """Профиль пользователя по ID."""
+    if user_id in (0,):
+        return "❌ Некорректный ID."
+    u = get_user_by_id(int(user_id))
+    if not u:
+        return f"❌ Пользователь с ID `{user_id}` не найден."
+    return format_user_line(u)
+
+
+def search_users(query: str, limit: int = 10) -> str:
+    """Поиск пользователя по имени, юзернейму или части ID."""
+    q = (query or "").strip().lower()
+    if not q:
+        return "❌ Укажи имя, ник или ID для поиска."
+    if q.lstrip("-").isdigit():
+        u = get_user_by_id(int(q))
+        if u:
+            return format_user_line(u)
+        return f"❌ Пользователь с ID `{q}` не найден."
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM users WHERE LOWER(first_name) LIKE ? OR LOWER(username) LIKE ? LIMIT ?",
+            (f"%{q}%", f"%{q}%", limit),
+        ).fetchall()]
+    if not rows:
+        return f"❌ По запросу «{query}» никого не найдено."
+    parts = ["🔍 **Найдено пользователей:**", ""]
+    for u in rows:
+        name = (u.get("first_name") or "").strip() or "Без имени"
+        uname = f" (@{u['username']})" if u.get("username") else ""
+        parts.append(f"• ID `{u['user_id']}` — **{name}**{uname} · {u.get('plan','free').upper()}")
+    parts.append("\n🔎 Чтобы открыть профиль, нажми «Профиль по ID» и введи точный ID.")
+    return "\n".join(parts)
+
+
+def get_tariffs_report() -> str:
+    """Сколько пользователей на каждом тарифе + конверсия триал→оплата."""
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT plan, COUNT(*) AS cnt FROM users GROUP BY plan ORDER BY cnt DESC"
+        ).fetchall()]
+        total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        paid = conn.execute("SELECT COUNT(*) FROM users WHERE plan IN ('basic','premium','express')").fetchone()[0]
+        paid_today = conn.execute(
+            "SELECT COUNT(*) FROM payments WHERE status='succeeded' AND created_at LIKE ?",
+            (datetime.now().strftime("%Y-%m-%d") + "%",),
+        ).fetchone()[0]
+    lines = ["📊 **Отчёт по тарифам**", f"Всего пользователей: **{total}**", ""]
+    for r in rows:
+        lines.append(f"• {r['plan'].upper()}: **{r['cnt']}**")
+    lines.append("")
+    conv = (paid / total * 100) if total else 0
+    lines.append(f"💰 Оплативших подписку: **{paid}** ({conv:.1f}%)")
+    lines.append(f"📅 Оплат успешно сегодня: **{paid_today}**")
+    return "\n".join(lines)
+
+
+def build_users_csv_bytes() -> bytes:
+    """Экспортирует всех пользователей в CSV (UTF-8 BOM для Excel)."""
+    import csv as _csv
+    from io import StringIO
+    with db() as conn:
+        cur = conn.execute("SELECT * FROM users ORDER BY created_at")
+        rows = [dict(r) for r in cur.fetchall()]
+    buf = StringIO()
+    if not rows:
+        header = "user_id,chat_id,username,first_name,plan,plan_until,trial_until,active_mode,daily_used,monthly_used,created_at,last_active_at"
+        buf.write(header + "\n")
+    else:
+        cols = list(rows[0].keys())
+        w = _csv.DictWriter(buf, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def grant_mode_access(user_id: int, mode_key: str) -> str:
+    """Открывает пользователю конкретную PRO-роль навсегда."""
+    u = get_user_by_id(int(user_id))
+    if not u:
+        return "❌ Пользователь не найден."
+    if mode_key not in CHARACTERS:
+        return "❌ Роль не найдена."
+    unlocked = json.loads(u.get("unlocked_modes") or "[]")
+    if mode_key not in unlocked:
+        unlocked.append(mode_key)
+        with db() as conn:
+            conn.execute("UPDATE users SET unlocked_modes = ? WHERE user_id = ?",
+                         (json.dumps(unlocked), int(user_id)))
+    return f"✅ Роль **{CHARACTERS[mode_key]['name']}** открыта для `{int(user_id)}` навсегда."
+
+
+def reset_user_counters(user_id: int) -> str:
+    """Обнуляет счётчики сообщений пользователя (ежедневный/месячный)."""
+    with db() as conn:
+        cur = conn.execute(
+            "UPDATE users SET daily_used = 0, monthly_used = 0 WHERE user_id = ?", (int(user_id),)
+        )
+        return f"✅ Счётчики пользователя `{user_id}` сброшены." if cur.rowcount else "❌ Пользователь не найден."
+
+
+def clear_user_history(user_id: int) -> str:
+    """Удаляет историю диалога пользователя."""
+    with db() as conn:
+        cur = conn.execute("DELETE FROM history WHERE user_id = ?", (int(user_id),))
+    removed = cur.rowcount
+    return f"🧹 История пользователя `{user_id}` очищена (удалено {removed} сообщений)."
+
+
+def purge_inactive_users(days: int = 90) -> tuple[int, int]:
+    """Удаляет неактивных пользователей (нет оплат и не было активности N дней).
+    Возвращает (удалено_истории, удалено_пользователей)."""
+    threshold = (datetime.now() - timedelta(days=max(7, days))).isoformat()
+    with db() as conn:
+        inactive = [dict(r) for r in conn.execute(
+            "SELECT user_id FROM users WHERE user_id <> ? AND last_active_at < ? "
+            "AND plan NOT IN ('basic','premium','express') AND created_at < ?",
+            (ADMIN_ID, threshold, threshold),
+        ).fetchall()]
+        ids = [r["user_id"] for r in inactive]
+        if not ids:
+            return 0, 0
+        ph = ",".join("?" * len(ids))
+        conn.execute(f"DELETE FROM history WHERE user_id IN ({ph})", ids)
+        h_del = conn.execute("SELECT changes()").fetchone()[0]
+        cur = conn.execute(f"DELETE FROM users WHERE user_id IN ({ph})", ids)
+        return h_del, cur.rowcount
+
+
+def get_active_reminders(limit: int = 20) -> str:
+    """Список активных (pending) напоминаний всех пользователей."""
+    with db() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT r.id, r.user_id, r.text, r.remind_at, u.first_name, u.username "
+            "FROM reminders r LEFT JOIN users u ON u.user_id = r.user_id "
+            "WHERE r.status='pending' ORDER BY r.remind_at ASC LIMIT ?", (limit,)
+        ).fetchall()]
+    if not rows:
+        return "📨 Активных напоминаний пока нет."
+    lines = ["📨 **Активные напоминания**", ""]
+    for r in rows:
+        name = (r.get("first_name") or "").strip() or "Аноним"
+        at = format_dt_ru(r.get("remind_at"))
+        lines.append(f"• `{r['id']}` | {name} (ID {r['user_id']}) | на {at}\n  📌 {r['text']}")
+    lines.append("\nЧтобы снять напоминание, удали его из БД или дождись отправки.")
+    return "\n".join(lines)
+
+
+# Переключатели фич (вкл/выкл через bot_settings, меняются на лету).
+_FEATURE_TOGGLE_KEYS = {
+    "design": ("feature_design", "🎨 Открытки и Баннеры"),
+    "tts": ("feature_tts", "🎙 Озвучить текст"),
+    "quiz": ("feature_quiz", "📚 Квиз по учёбе"),
+    "photocard": ("feature_photocard", "🖼 Фото-открытка"),
+    "videocard": ("feature_videocard", "🎞 Видео-поздравление"),
+    "reminders": ("feature_reminders", "⏰ Напоминания"),
+    "fortune": ("feature_fortune", "🎯 Судьба дня"),
+}
+
+
+def feature_enabled(key: str) -> bool:
+    skey = _FEATURE_TOGGLE_KEYS.get(key, (key, key))[0]
+    return get_bool_setting(skey, True)
+
+
+def _feature_toggle_status() -> str:
+    lines = ["🎚 **Переключатели фич**", "Вкл/выкл функции одним нажатием:", ""]
+    for key, (skey, label) in _FEATURE_TOGGLE_KEYS.items():
+        on = get_bool_setting(skey, True)
+        lines.append(f"{'🟢' if on else '🔴'} {label}: {'ВКЛ' if on else 'ВЫКЛ'}  ·  «{skey}»")
+    lines.append("\nНажми кнопку фичи, чтобы переключить состояние.")
+    return "\n".join(lines)
+
+
+def _toggle_feature(key: str) -> str:
+    skey, label = _FEATURE_TOGGLE_KEYS.get(key, (key, key))
+    now = get_bool_setting(skey, True)
+    set_bool_setting(skey, not now)
+    return f"🎚 **{label}** теперь {'ВЫКЛЮЧЕН' if now else 'ВКЛЮЧЕН'}"
+
+
 def build_admin_panel_attachment(user_id: int = 0):
     """Панель владельца «🔐 Сводка»: ровно 12 кнопок управления, только для ADMIN_ID.
 
@@ -1556,6 +1773,26 @@ def build_admin_panel_attachment(user_id: int = 0):
         [
             CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
             CallbackButton(text="📈 Аналитика фич", payload="admin_features"),
+        ],
+        [
+            CallbackButton(text="👤 Профиль по ID", payload="admin_profile"),
+            CallbackButton(text="🔍 Поиск юзера", payload="admin_search"),
+        ],
+        [
+            CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
+            CallbackButton(text="🚫 Разрешить роль", payload="admin_mode"),
+        ],
+        [
+            CallbackButton(text="📊 Отчёт по тарифам", payload="admin_plans"),
+            CallbackButton(text="📤 Скачать CSV юзеров", payload="admin_csv"),
+        ],
+        [
+            CallbackButton(text="🎚 Переключатели фич", payload="admin_ftoggles"),
+            CallbackButton(text="📨 Активные напоминания", payload="admin_reminders"),
+        ],
+        [
+            CallbackButton(text="🔄 Сброс счётчиков", payload="admin_reset"),
+            CallbackButton(text="🧹 Чистка данных", payload="admin_cleanup"),
         ],
         [
             CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
@@ -7066,6 +7303,77 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             await edit_or_send(event, target, get_new_features_analytics(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_profile":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_profile_id"})
+            await edit_or_send(event, target, "👤 **Профиль по ID**\nВведи числовой ID пользователя — покажу его подписку, лимиты, роль и статистику.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_search":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_search_q"})
+            await edit_or_send(event, target, "🔍 **Поиск пользователя**\nВведи имя, ник или часть ID — найду список совпадений.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_msg":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_msg_id"})
+            await edit_or_send(event, target, "💬 **Написать пользователю**\n1) Введи ID пользователя.\n2) Затем я попрошу текст сообщения.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_mode":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_mode_id"})
+            await edit_or_send(event, target, "🚫 **Разрешить PRO-роль**\n1) Введи ID пользователя.\n2) Напиши ключ роли (например: business, smm_creator, tiktok, tutor, avito, marketer, coder, interview, economist).", build_admin_panel_attachment(user_id))
+        elif payload == "admin_plans":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_tariffs_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_csv":
+            if not is_admin(user_id):
+                return
+            data = await asyncio.to_thread(build_users_csv_bytes)
+            try:
+                await bot.send_message(
+                    text="📤 Список пользователей (CSV):",
+                    attachments=[InputMediaBuffer(data, filename="users.csv", type="file")],
+                    **target,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error("CSV не отправился: %s", exc)
+                await edit_or_send(event, target, "❌ Не удалось отправить CSV.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_ftoggles":
+            if not is_admin(user_id):
+                return
+            rows = []
+            for key in _FEATURE_TOGGLE_KEYS:
+                on = feature_enabled(key)
+                rows.append([CallbackButton(text=f"{'🟢' if on else '🔴'} {_FEATURE_TOGGLE_KEYS[key][1]}", payload=f"admin_ft:{key}")])
+            rows.append([CallbackButton(text="⬅️ Админ-панель", payload="admin_panel")])
+            await edit_or_send(event, target, _feature_toggle_status(), ButtonsPayload(buttons=rows).pack())
+        elif payload.startswith("admin_ft:"):
+            if not is_admin(user_id):
+                return
+            key = payload.split(":", 1)[1]
+            msg = _toggle_feature(key)
+            rows = []
+            for k in _FEATURE_TOGGLE_KEYS:
+                on = feature_enabled(k)
+                rows.append([CallbackButton(text=f"{'🟢' if on else '🔴'} {_FEATURE_TOGGLE_KEYS[k][1]}", payload=f"admin_ft:{k}")])
+            rows.append([CallbackButton(text="⬅️ Админ-панель", payload="admin_panel")])
+            await edit_or_send(event, target, msg + "\n\n" + _feature_toggle_status(), ButtonsPayload(buttons=rows).pack())
+        elif payload == "admin_reminders":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_active_reminders(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_reset":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_reset_id"})
+            await edit_or_send(event, target, "🔄 **Сброс счётчиков**\nВведи ID пользователя, у которого сбросить дневной/месячный лимит сообщений.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_cleanup":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_cleanup_id"})
+            await edit_or_send(event, target, "🧹 **Чистка данных**\nВведи ID пользователя, чтобы удалить его историю диалога.\n\nИли напиши `все 90` — удалить пользователей без активности за 90 дней (без оплат).", build_admin_panel_attachment(user_id))
         elif payload == "admin_promo":
             if not is_admin(user_id):
                 return
@@ -7399,6 +7707,9 @@ async def _on_callback_inner(event):
                 build_features_attachment(user_id),
             )
         elif payload == "feature:quiz":
+            if not feature_enabled("quiz"):
+                await edit_or_send(event, target, "🔕 Эта фича временно отключена владельцем. Попробуй позже! 🌸", build_features_attachment(user_id))
+                return
             set_ui_state(user_id, {"wait": "quiz_topic"})
             await edit_or_send(
                 event, target,
@@ -7409,6 +7720,9 @@ async def _on_callback_inner(event):
                 build_features_attachment(user_id),
             )
         elif payload == "feature:photocard":
+            if not feature_enabled("photocard"):
+                await edit_or_send(event, target, "🔕 Эта фича временно отключена владельцем. Попробуй позже! 🌸", build_features_attachment(user_id))
+                return
             set_ui_state(user_id, {"wait": "photocard_photo"})
             await edit_or_send(
                 event, target,
@@ -7419,6 +7733,9 @@ async def _on_callback_inner(event):
                 build_features_attachment(user_id),
             )
         elif payload == "feature:videocard":
+            if not feature_enabled("videocard"):
+                await edit_or_send(event, target, "🔕 Эта фича временно отключена владельцем. Попробуй позже! 🌸", build_features_attachment(user_id))
+                return
             set_ui_state(user_id, {"wait": "videocard_desc"})
             await edit_or_send(
                 event, target,
@@ -7428,11 +7745,17 @@ async def _on_callback_inner(event):
                 build_features_attachment(user_id),
             )
         elif payload == "feature:fortune":
+            if not feature_enabled("fortune"):
+                await edit_or_send(event, target, "🔕 Эта фича временно отключена владельцем. Попробуй позже! 🌸", build_features_attachment(user_id))
+                return
             track_usage(user_id, "fortune")
             await edit_or_send(event, target, build_fortune_text(user), build_features_attachment(user_id))
         elif payload == "quiz_leaders":
             await edit_or_send(event, target, get_quiz_leaderboard(), build_features_attachment(user_id))
         elif payload == "reminder:ask":
+            if not feature_enabled("reminders"):
+                await edit_or_send(event, target, "🔕 Напоминания временно отключены владельцем. Попробуй позже! 🌸", build_admin_panel_attachment(user_id))
+                return
             set_ui_state(user_id, {"wait": "reminder_text"})
             await edit_or_send(
                 event, target,
@@ -7514,6 +7837,9 @@ async def _on_callback_inner(event):
             report = await asyncio.to_thread(get_admin_sales_report)
             await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
         elif payload == DESIGN_OPEN_PAYLOAD:
+            if not feature_enabled("design"):
+                await edit_or_send(event, target, "🔕 Дизайн-студия временно отключена владельцем. Попробуй позже! 🌸", build_main_menu_attachment(user_id))
+                return
             set_ui_state(user_id, {"wait": "design_desc"})
             await edit_or_send(
                 event, target,
@@ -7531,6 +7857,9 @@ async def _on_callback_inner(event):
                 build_main_menu_attachment(user_id),
             )
         elif payload == TTS_OPEN_PAYLOAD:
+            if not feature_enabled("tts"):
+                await edit_or_send(event, target, "🔕 Озвучка временно отключена владельцем. Попробуй позже! 🌸", build_main_menu_attachment(user_id))
+                return
             await edit_or_send(
                 event, target,
                 "🎙 **Озвучить текст**\n"
@@ -8074,7 +8403,7 @@ async def on_message(event: MessageCreated):
             fresh = get_or_create_user(user_id, chat_id or 0)
             await send_text(target, result, [build_profile_attachment()])
             return
-        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text"):
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_profile_id", "admin_search_q", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id"):
             # Все админ-многошаговые состояния доступны только владельцу.
             if not is_admin(user_id):
                 set_ui_state(user_id, None)
@@ -8195,6 +8524,73 @@ async def on_message(event: MessageCreated):
             record_event("broadcast", f"segment={st.get('segment')} sent={sent} skipped={skipped} failed={failed}")
             await send_text(target, f"📢 Рассылка завершена.\n• Отправлено: **{sent}**\n• Пропущено: **{skipped}**\n• Ошибки: **{failed}**",
                             [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_profile_id":
+            set_ui_state(user_id, None)
+            await send_text(target, get_profile_by_id(text.strip()), [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_search_q":
+            set_ui_state(user_id, None)
+            await send_text(target, search_users(text.strip()), [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_msg_id":
+            val = text.strip()
+            if val.isdigit():
+                set_ui_state(user_id, {"wait": "admin_msg_text", "target_id": int(val)})
+                await send_text(target, f"💬 Пользователь `{val}`. Теперь напиши текст сообщения:", [build_admin_panel_attachment(user_id)])
+            else:
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Некорректный ID. Попробуй ещё раз.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_msg_text":
+            tg = ui_state["target_id"]
+            message = text.strip()
+            set_ui_state(user_id, None)
+            if not message:
+                await send_text(target, "❌ Пустое сообщение.", [build_admin_panel_attachment(user_id)])
+                return
+            try:
+                await bot.send_message(user_id=tg, text=f"📨 Сообщение от владельца {BOT_NAME}:\n\n{message}")
+                await send_text(target, f"✅ Отправлено пользователю `{tg}`.", [build_admin_panel_attachment(user_id)])
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Не удалось отправить сообщение %s: %s", tg, exc)
+                await send_text(target, f"❌ Не удалось отправить `{tg}`. Либо ID неверный, либо юзер не запускал бота.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_mode_id":
+            val = text.strip()
+            if val.isdigit():
+                set_ui_state(user_id, {"wait": "admin_mode_key", "target_id": int(val)})
+                await send_text(target, f"🚫 Пользователь `{val}`. Напиши ключ PRO-роли (например: business, smm_creator, avito, tiktok, tutor):", [build_admin_panel_attachment(user_id)])
+            else:
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Некорректный ID.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_mode_key":
+            tg = ui_state["target_id"]
+            mode_key = text.strip()
+            set_ui_state(user_id, None)
+            res = grant_mode_access(tg, mode_key)
+            await send_text(target, res, [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_reset_id":
+            set_ui_state(user_id, None)
+            await send_text(target, reset_user_counters(text.strip()), [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_cleanup_id":
+            val = text.strip().lower()
+            set_ui_state(user_id, None)
+            if val.startswith("все") or val.startswith("all"):
+                days = 90
+                try:
+                    days = int(re.sub(r"[^\d]", "", val) or 90)
+                except ValueError:
+                    days = 90
+                h_del, u_del = purge_inactive_users(days)
+                await send_text(target, f"🧹 Чистка завершена.\n• Удалено истории: **{h_del}**\n• Удалено неактивных юзеров: **{u_del}**", [build_admin_panel_attachment(user_id)])
+            elif val.isdigit():
+                await send_text(target, clear_user_history(val), [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Некорректный ввод. Формат: ID пользователя или `все 90`.", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "avatar_style":
             # Пользователь начал печатать вместо выбора стиля — поможем.
@@ -8647,6 +9043,9 @@ async def on_message(event: MessageCreated):
     # Прямые команды на открытки/баннеры: «сделай открытку ...» и т.п.
     design_match = _DESIGN_CMD_RE.match(text)
     if design_match:
+        if not feature_enabled("design"):
+            await send_text(target, "🔕 Дизайн-студия временно отключена владельцем. Попробуй позже! 🌸", [build_main_menu_attachment(user_id)])
+            return
         desc = (design_match.group(1) or "").strip(" .:,")
         if not desc:
             # Команда есть, но темы нет — открываем Дизайн-студию.
@@ -8672,6 +9071,9 @@ async def on_message(event: MessageCreated):
     # Прямые команды на озвучку: «озвучь ...» / «озвучь текст ...».
     tts_match = _TTS_CMD_RE.match(text)
     if tts_match:
+        if not feature_enabled("tts"):
+            await send_text(target, "🔕 Озвучка временно отключена владельцем. Попробуй позже! 🌸", [build_main_menu_attachment(user_id)])
+            return
         tts_text = (tts_match.group(1) or "").strip(" .:,")
         if not tts_text or tts_text.lower() in ("текст",):
             # Нет текста — открываем выбор голоса.
