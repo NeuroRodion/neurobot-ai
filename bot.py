@@ -700,6 +700,13 @@ def init_db():
             "antispam_until TEXT",
             # Телефон пользователя (для админ-поиска и поддержки), строка.
             "phone TEXT",
+            # Персональный лимит сообщений (0 = системный лимит плана).
+            "personal_limit INTEGER DEFAULT 0",
+            # День рождения пользователя (MM-DD) — для автопоздравлений.
+            "birthday TEXT",
+            # Прогрев (авто-рассылка): сколько дней прошло и отправлено ли.
+            "nurture_created TEXT",
+            "nurture_sent INTEGER DEFAULT 0",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -759,8 +766,12 @@ def init_db():
         c.execute(
             "CREATE TABLE IF NOT EXISTS promocodes ("
             "code TEXT PRIMARY KEY, bonus_days INTEGER, max_uses INTEGER DEFAULT 1, "
-            "used_count INTEGER DEFAULT 0, created_at TEXT)"
+            "used_count INTEGER DEFAULT 0, expires_at TEXT, created_at TEXT)"
         )
+        try:
+            c.execute("ALTER TABLE promocodes ADD COLUMN expires_at TEXT")
+        except sqlite3.OperationalError:
+            pass
         # === ЛОГ СОБЫТИЙ (авто-дожим, рассылка) ===
         c.execute(
             "CREATE TABLE IF NOT EXISTS bot_events ("
@@ -1939,20 +1950,36 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="📨 Активные напоминания", payload="admin_reminders"),
         ],
         [
-            CallbackButton(text="🔄 Сброс счётчиков", payload="admin_reset"),
-            CallbackButton(text="🧹 Чистка данных", payload="admin_cleanup"),
+            CallbackButton(text="💰 Выручка по дням", payload="admin_rev"),
+            CallbackButton(text="📅 Отчёт за сегодня", payload="admin_today"),
         ],
         [
+            CallbackButton(text="🔄 Возвраты (рефанды)", payload="admin_refunds"),
+            CallbackButton(text="🎯 A/B тест приветствия", payload="admin_ab"),
+        ],
+        [
+            CallbackButton(text="📢 Авто-прогрев", payload="admin_nurture"),
+            CallbackButton(text="🎂 Дни рождения", payload="admin_bday"),
+        ],
+        [
+            CallbackButton(text="🔥 Персональный лимит", payload="admin_limit"),
+            CallbackButton(text="🔄 Сброс счётчиков", payload="admin_reset"),
+        ],
+        [
+            CallbackButton(text="🧹 Чистка данных", payload="admin_cleanup"),
             CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
-            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
         ],
         [
             CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
-            CallbackButton(text="🎥 Приветственное видео", payload="admin_welcome_video"),
+            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
         ],
         [
+            CallbackButton(text="🎥 Приветственное видео", payload="admin_welcome_video"),
             CallbackButton(text="🗑 Удалить стартовое видео", payload="admin_welcome_video_del"),
+        ],
+        [
             CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
+            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
         ],
         [
             CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
@@ -2165,9 +2192,147 @@ def get_admin_sales_report(limit: int = 15) -> str:
     return "\n".join(lines)
 
 
+# === НОВЫЕ АДМИН-ИНСТРУМЕНТЫ: ВЫРУЧКА / СВОДКА / РЕФАНДЫ / ЛИМИТЫ / ДНИ РОЖДЕНИЯ ===
+def get_revenue_report(days: int | None = None) -> str:
+    """Выручка по дням: за 7 или 30 дней + средний чек. days=None — за всё время."""
+    base = datetime.now()
+    if days:
+        since = (base - timedelta(days=days)).strftime("%Y-%m-%d")
+        since_iso = (base - timedelta(days=days)).isoformat()
+        label = f"за {days} дн."
+    else:
+        since = "0000-00-00"
+        since_iso = "0000-00-00"
+        label = "за всё время"
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS rev "
+            "FROM payments WHERE status = 'succeeded' AND created_at >= ? "
+            "GROUP BY day ORDER BY day ASC", (since_iso,)
+        ).fetchall()]
+        total_row = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount),0) FROM payments "
+            "WHERE status='succeeded' AND created_at >= ?", (since_iso,)
+        ).fetchone()
+    paid, revenue = total_row[0], total_row[1]
+    avg = round(revenue / paid, 2) if paid else 0
+    lines = [f"💰 **Выручка {label}**", f"• Оплат: **{paid}** · сумма: **{revenue} ₽**", f"• Средний чек: **{avg} ₽**", "", "📅 **По дням:**"]
+    week_map = {1: "Пн", 2: "Вт", 3: "Ср", 4: "Чт", 5: "Пт", 6: "Сб", 7: "Вс"}
+    if not rows:
+        lines.append("• Продаж за период не было.")
+    for r in rows:
+        d = r["day"]
+        try:
+            dt = datetime.fromisoformat(d)
+            wd = week_map.get(dt.isoweekday(), "")
+        except Exception:
+            wd = ""
+        lines.append(f"• {d} ({wd}): **{r['rev']} ₽** · {r['cnt']} оплат")
+    return "\n".join(lines)
+
+
+def get_today_report() -> str:
+    """Утренняя сводка за сегодня: новые/активные/оплаты/выручка."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    day_iso = datetime.now().strftime("%Y-%m-%d")
+    with db() as conn:
+        new_today = conn.execute("SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{today}%",)).fetchone()[0]
+        active24 = conn.execute("SELECT COUNT(*) FROM users WHERE last_active_at >= ?",
+                                ((datetime.now() - timedelta(hours=24)).isoformat(),)).fetchone()[0]
+        paid_today = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM payments "
+                                  "WHERE status='succeeded' AND created_at LIKE ?", (f"{day_iso}%",)).fetchone()
+        total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        refunds_pending = conn.execute("SELECT COUNT(*) FROM refunds WHERE status='pending'").fetchone()[0]
+    return (
+        f"📅 **Сводка за сегодня ({today})**\n"
+        f"• Новых пользователей: **{new_today}**\n"
+        f"• Активных за 24 ч: **{active24}**\n"
+        f"• Всего пользователей: **{total_users}**\n"
+        f"• Оплат сегодня: **{paid_today[0]}** на **{paid_today[1]} ₽**\n"
+        f"• Ожидают возврата: **{refunds_pending}**\n"
+        "Выбери действие в панели 👇"
+    )
+
+
+def get_pending_refunds(limit: int = 15) -> str:
+    """Список заявок на возврат со статусом pending."""
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT r.*, u.first_name, u.username FROM refunds r "
+            "LEFT JOIN users u ON u.user_id = r.user_id "
+            "WHERE r.status='pending' ORDER BY r.requested_at ASC LIMIT ?", (limit,)
+        ).fetchall()]
+    if not rows:
+        return "🔄 Заявок на возврат нет — всё чисто!"
+    lines = ["🔄 **Заявки на возврат (ожидают решения)**", ""]
+    for r in rows:
+        who = (r.get("first_name") or f"ID {r['user_id']}").strip()
+        uname = f" (@{r['username']})" if r.get("username") else ""
+        lines.append(f"#{r['id']} · {who}{uname} · {r['amount']} ₽ · «{r.get('reason','')[:40]}»")
+        lines.append(f"   [{format_dt_ru(r.get('requested_at'))}] — жми: ✅ Подтвердить / ❌ Отклонить")
+    lines.append("\nНажми «решить» под нужной заявкой.")
+    return "\n".join(lines)
+
+
+def build_refunds_actions_attachment(rows: list[dict]):
+    buttons = []
+    for r in rows:
+        buttons.append([
+            CallbackButton(text=f"✅ #{r['id']} подтвердить", payload=f"refund_ok:{r['id']}"),
+            CallbackButton(text=f"❌ #{r['id']} отклонить", payload=f"refund_no:{r['id']}"),
+        ])
+    buttons.append([CallbackButton(text="⬅️ Админ-панель", payload="admin_panel")])
+    return ButtonsPayload(buttons=buttons).pack()
+
+
+def get_pending_refund_rows(limit: int = 8) -> list[dict]:
+    with db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM refunds WHERE status='pending' ORDER BY requested_at ASC LIMIT ?", (limit,)
+        ).fetchall()]
+
+
+def set_personal_limit(user_id: int, limit: int) -> str:
+    """Задаёт персональный лимит сообщений пользователю (0 = системный)."""
+    with db() as conn:
+        cur = conn.execute("UPDATE users SET personal_limit = ? WHERE user_id = ?", (max(0, limit), int(user_id)))
+        if cur.rowcount == 0:
+            return "❌ Пользователь не найден."
+    return f"✅ Персональный лимит для `{user_id}`: **{max(0,limit)}** сообщ./период."
+
+
+# --- Дни рождения ---
+def set_birthday(user_id: int, raw: str) -> str:
+    """Сохраняет день рождения (формат MM-DD или DD.MM). Пользовательская команда."""
+    raw = (raw or "").strip()
+    m = re.match(r"(\d{1,2})\.(\d{1,2})", raw)
+    if m:
+        dd, mm = int(m.group(1)), int(m.group(2))
+    elif re.match(r"\d{1,2}-\d{1,2}", raw):
+        mm, dd = raw.split("-", 1)[0], raw.split("-", 1)[1]
+        mm, dd = int(mm), int(dd)
+    else:
+        return "❌ Формат: `ММ-ДД` или `ДД.ММ`, например `05-20` или `20.05`."
+    if dd < 1 or dd > 31 or mm < 1 or mm > 12:
+        return "❌ Неверная дата. Проверь день и месяц."
+    bday = f"{int(mm):02d}-{int(dd):02d}"
+    with db() as conn:
+        conn.execute("UPDATE users SET birthday = ? WHERE user_id = ?", (bday, user_id))
+    return f"✅ День рождения сохранён: **{int(dd):02d}.{int(mm):02d}**! В этот день я обязательно поздравлю тебя 🎂"
+
+
 def check_user_access(user: dict) -> tuple[bool, str]:
     if is_admin(user["user_id"]):
         return True, ""
+
+    # Персональный лимит (задан админом) имеет приоритет над системным.
+    personal = int(user.get("personal_limit") or 0)
+    if personal > 0:
+        used = int(user.get("monthly_used") or 0)
+        if used < personal:
+            return True, ""
+        return False, f"⏳ Персональный лимит сообщений ({personal}) исчерпан. Обратитесь к владельцу бота."
+
     if int(user.get("is_banned") or 0) == 1:
         return False, "banned"
 
@@ -4192,18 +4357,19 @@ def record_event(kind: str, detail: str = ""):
 
 
 # === ПРОМОКОДЫ ===
-def create_promocode(code: str, bonus_days: int, max_uses: int = 1) -> str:
+def create_promocode(code: str, bonus_days: int, max_uses: int = 1, expires_at: str = "") -> str:
     code = (code or "").strip().upper()
     if not code:
         return "empty"
     bonus_days = max(int(bonus_days or 0), 0)
+    expires_at = (expires_at or "").strip() or None
     with db() as conn:
         exists = conn.execute("SELECT 1 FROM promocodes WHERE code = ?", (code,)).fetchone()
         if exists:
             return "exists"
         conn.execute(
-            "INSERT INTO promocodes (code, bonus_days, max_uses, used_count, created_at) "
-            "VALUES (?, ?, ?, 0, ?)", (code, bonus_days, max_uses, datetime.now().isoformat()),
+            "INSERT INTO promocodes (code, bonus_days, max_uses, used_count, expires_at, created_at) "
+            "VALUES (?, ?, ?, 0, ?, ?)", (code, bonus_days, max_uses, expires_at, datetime.now().isoformat()),
         )
     return "ok"
 
@@ -4220,6 +4386,13 @@ def apply_promocode(user: dict, code: str) -> str:
         row = conn.execute("SELECT * FROM promocodes WHERE code = ?", (code,)).fetchone()
         if not row:
             return "❌ Такого промокода не существует."
+        if row["expires_at"]:
+            try:
+                exp = datetime.fromisoformat(row["expires_at"])
+                if datetime.now() > exp:
+                    return "❌ Срок действия этого промокода истёк."
+            except (TypeError, ValueError):
+                pass
         if int(row["used_count"]) >= int(row["max_uses"]):
             return "❌ Лимит активаций этого промокода исчерпан."
         bonus_days = int(row["bonus_days"])
@@ -4243,15 +4416,22 @@ def apply_promocode(user: dict, code: str) -> str:
 def get_promocode_list() -> str:
     with db() as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT code, bonus_days, max_uses, used_count, created_at "
+            "SELECT code, bonus_days, max_uses, used_count, expires_at, created_at "
             "FROM promocodes ORDER BY created_at DESC LIMIT 20"
         ).fetchall()]
     if not rows:
         return "🎟 Промокодов пока нет."
     lines = ["🎟 **Созданные промокоды:**"]
     for r in rows:
+        exp = ""
+        if r.get("expires_at"):
+            try:
+                exp_dt = datetime.fromisoformat(r["expires_at"])
+                exp = " · ❌ истёк" if datetime.now() > exp_dt else f" · до {exp_dt.strftime('%d.%m.%Y')}"
+            except (TypeError, ValueError):
+                exp = ""
         lines.append(
-            f"• `{r['code']}` · +{r['bonus_days']} дн. · активаций {r['used_count']}/{r['max_uses']}"
+            f"• `{r['code']}` · +{r['bonus_days']} дн. · активаций {r['used_count']}/{r['max_uses']}{exp}"
         )
     return "\n".join(lines)
 
@@ -5158,6 +5338,88 @@ async def background_reminder_watcher():
         except Exception as exc:  # noqa: BLE001
             logger.error("Фоновые напоминания: %s", exc)
         await asyncio.sleep(15)
+
+
+# === АВТО-ПРОГРЕВ (nurture) И ДНИ РОЖДЕНИЯ ===
+_NURTURE_DAYS = float(os.getenv("NURTURE_DAYS", "2"))
+_NURTURE_TEXT = os.getenv(
+    "NURTURE_TEXT",
+    "🌸 Солнышко, ты недавно начал(а) общаться с AI Companion! Хочешь узнать, "
+    "что я умею? Напиши «меню» — там открытки, озвучка, квизы и многое другое. "
+    "А тариф поможет открыть все роли без ограничений! 💎",
+)
+
+
+async def run_nurture_once() -> int:
+    """Отправляет прогрев пользователям, зарегистрированным NURTURE_DAYS назад."""
+    try:
+        days = float(get_setting("nurture_days", str(_NURTURE_DAYS)) or _NURTURE_DAYS)
+    except (TypeError, ValueError):
+        days = _NURTURE_DAYS
+    threshold = (datetime.now() - timedelta(days=days)).isoformat()
+    sent = 0
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT user_id, chat_id FROM users WHERE nurture_sent = 0 AND "
+            "nurture_created IS NULL AND created_at <= ? AND user_id <> ? "
+            "LIMIT 50", (threshold, ADMIN_ID)
+        ).fetchall()]
+    for r in rows:
+        try:
+            await bot.send_message(
+                chat_id=r["chat_id"] or r["user_id"], text=_NURTURE_TEXT,
+                attachments=[build_main_menu_attachment(r["user_id"])],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Прогрев юзеру %s не ушёл: %s", r["user_id"], exc)
+            continue
+        with db() as conn:
+            conn.execute("UPDATE users SET nurture_sent = 1, nurture_created = ? WHERE user_id = ?",
+                         (datetime.now().isoformat(), r["user_id"]))
+        sent += 1
+    return sent
+
+
+async def run_birthday_once() -> int:
+    """Поздравляет пользователей, у которых сегодня день рождения."""
+    if not get_bool_setting("birthday_on", False):
+        return 0
+    today_md = datetime.now().strftime("%m-%d")
+    sent = 0
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT user_id, chat_id, birthday FROM users WHERE birthday = ? AND user_id <> ?",
+            (today_md, ADMIN_ID),
+        ).fetchall()]
+    for r in rows:
+        try:
+            await bot.send_message(
+                chat_id=r["chat_id"] or r["user_id"],
+                text=(
+                    "🎂 Сегодня твой день рождения! Поздравляю тебя, солнышко! \n"
+                    "Желаю счастья, здоровья и исполнения мечт. Пусть этот год будет тёплым и успешным! \n"
+                    "А в подарок я начислю тебе небольшой бонус — загляни в меню! 🎁"
+                ),
+                attachments=[build_main_menu_attachment(r["user_id"])],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Поздравление %s не ушло: %s", r["user_id"], exc)
+            continue
+        sent += 1
+    return sent
+
+
+async def background_nurture_birthday_worker():
+    """Фоновый цикл: проверка прогревов и дней рождения (раз в час)."""
+    while True:
+        try:
+            n = await run_nurture_once()
+            b = await run_birthday_once()
+            if n or b:
+                logger.info("Прогрев: отправлено %s, поздравлений: %s", n, b)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Фоновый прогрев/поздравление: %s", exc)
+        await asyncio.sleep(3600)
 
 
 # === ВОЗВРАТ СРЕДСТВ: МЕНЮ ===
@@ -7079,7 +7341,16 @@ def build_start_message(user: dict) -> str:
     """Точное стартовое сообщение от имени AI Companion.
 
     Содержит актуальный остаток 7-дневного пробного периода и тарифы от 99 ₽.
+    Поддерживает A/B-тест приветствия (вариант B включается в админ-панели).
     """
+    ab_variant = int(get_setting("ab_greeting", "0") or "0")
+    if ab_variant == 1:
+        greeting_open = (
+            f"Добро пожаловать, {((user.get('first_name') or 'друг')[:20])}! ✨\n"
+            "Я AI Companion — здесь, чтобы удивлять и помогать. Смотри, что я умею:"
+        )
+    else:
+        greeting_open = "Привет! Я AI Companion — твой личный ИИ-помощник в MAX ✨"
     trial_cd = trial_countdown(user)
     # Дата/время окончания триала — строго по Миассу (UTC+5).
     ends_iso = user.get("trial_ends_at") or user.get("trial_until")
@@ -7096,7 +7367,7 @@ def build_start_message(user: dict) -> str:
         trial_info = "закончился"
     tariff_line = f"от {get_price_basic()} ₽"
     return (
-        f"Привет! Я AI Companion — твой личный ИИ-помощник в MAX ✨\n"
+        f"{greeting_open}\n"
         "\n"
         "● Создам стильные открытки, обложки для TikTok и рекламные баннеры на русском языке: "
         "напиши «сделай открытку» / «сделай баннер» или нажми кнопку ниже\n"
@@ -7527,6 +7798,60 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             await edit_or_send(event, target, get_tariffs_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_rev":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_revenue_report(7), build_admin_panel_attachment(user_id))
+        elif payload == "admin_today":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_today_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_refunds":
+            if not is_admin(user_id):
+                return
+            rows = get_pending_refund_rows()
+            if not rows:
+                await edit_or_send(event, target, "🔄 Нет заявок на возврат. Всё чисто!", build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, get_pending_refunds(), build_refunds_actions_attachment(rows))
+        elif payload.startswith("refund_ok:"):
+            if not is_admin(user_id):
+                return
+            rid = payload.split(":", 1)[1]
+            if rid.isdigit():
+                note = await resolve_refund(int(rid), user_id, True)
+                await edit_or_send(event, target, note, build_admin_panel_attachment(user_id))
+        elif payload.startswith("refund_no:"):
+            if not is_admin(user_id):
+                return
+            rid = payload.split(":", 1)[1]
+            if rid.isdigit():
+                note = await resolve_refund(int(rid), user_id, False)
+                await edit_or_send(event, target, note, build_admin_panel_attachment(user_id))
+        elif payload == "admin_ab":
+            if not is_admin(user_id):
+                return
+            cur = int(get_setting("ab_greeting", "0") or "0")
+            nxt = 1 - cur
+            set_setting("ab_greeting", str(nxt))
+            cur_name = "Вариант A" if cur == 0 else "Вариант B"
+            nxt_name = "Вариант B" if nxt == 1 else "Вариант A"
+            await edit_or_send(event, target, f"🎯 **A/B тест приветствия**\nБыл: {cur_name} → теперь **{nxt_name}**.\n\nИзменения вступят в силу при следующем /start.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_nurture":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_nurture"})
+            await edit_or_send(event, target, "📢 **Авто-прогрев**\nЧерез сколько дней после регистрации отправлять прогревающее сообщение? Напиши число (например `2`). Текст задаётся в `NURTURE_TEXT`.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_bday":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_birthday"})
+            await edit_or_send(event, target, "🎂 **Дни рождения**\nВведи ID пользователя и дату в формате: `ID ММ-ДД` (например `123 05-20`).\n\nИли напиши `идёт` — включить автопоздравление (бот поздравляет по сохранённым датам).", build_admin_panel_attachment(user_id))
+        elif payload == "admin_limit":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_limit_id"})
+            await edit_or_send(event, target, "🔥 **Персональный лимит**\n1) Введи ID пользователя.\n2) Потом число — лимит сообщений (0 = вернуть системный).", build_admin_panel_attachment(user_id))
         elif payload == "admin_csv":
             if not is_admin(user_id):
                 return
@@ -8608,7 +8933,12 @@ async def on_message(event: MessageCreated):
             ok, msg = set_user_phone(user_id, text)
             await send_text(target, msg, [build_profile_attachment()])
             return
-        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_profile_id", "admin_search_q", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id", "admin_phone_q"):
+        if wait_state == "user_birthday":
+            set_ui_state(user_id, None)
+            msg = set_birthday(user_id, text)
+            await send_text(target, msg, [build_main_menu_attachment(user_id)])
+            return
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id", "admin_nurture", "admin_limit_id", "admin_limit_val", "admin_birthday"):
             # Все админ-многошаговые состояния доступны только владельцу.
             if not is_admin(user_id):
                 set_ui_state(user_id, None)
@@ -8679,18 +9009,24 @@ async def on_message(event: MessageCreated):
                     max_uses = int(parts[2].strip()) if len(parts) > 2 and parts[2].strip().isdigit() else 1
                 except (ValueError, IndexError):
                     max_uses = 1
-                res = create_promocode(code, days, max_uses)
+                expires_at = ""
+                if len(parts) > 3 and parts[3]:
+                    mm = re.match(r"(\d{4}-\d{2}-\d{2})", parts[3])
+                    if mm:
+                        expires_at = mm.group(1)
+                res = create_promocode(code, days, max_uses, expires_at)
                 if res == "ok":
                     set_ui_state(user_id, None)
-                    await send_text(target, f"🎟 Промокод **{code}** создан (+{days} дн., {max_uses} активаций).",
+                    exp_line = f", действует до {expires_at}" if expires_at else ""
+                    await send_text(target, f"🎟 Промокод **{code}** создан (+{days} дн., {max_uses} активаций{exp_line}).",
                                     [build_admin_panel_attachment(user_id)])
-                    record_event("promocode", f"code={code} days={days} max={max_uses}")
+                    record_event("promocode", f"code={code} days={days} max={max_uses} exp={expires_at}")
                 elif res == "exists":
                     await send_text(target, "❌ Такой промокод уже существует.", [build_admin_panel_attachment(user_id)])
                 else:
                     await send_text(target, "❌ Не удалось создать промокод.", [build_admin_panel_attachment(user_id)])
             else:
-                await send_text(target, "❌ Формат: `СЛОВО, дней, лимит`.", [build_admin_panel_attachment(user_id)])
+                await send_text(target, "❌ Формат: `СЛОВО, дней, лимит` или `СЛОВО, дней, лимит, ГГГГ-ММ-ДД`.", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "admin_promo_delete_code":
             raw_code = text.strip().upper()
@@ -8836,6 +9172,51 @@ async def on_message(event: MessageCreated):
                 await send_text(target, clear_user_history(val), [build_admin_panel_attachment(user_id)])
             else:
                 await send_text(target, "❌ Некорректный ввод. Формат: ID пользователя или `все 90`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_nurture":
+            set_ui_state(user_id, None)
+            if text.strip().isdigit():
+                val = max(1, int(text.strip()))
+                set_setting("nurture_days", str(val))
+                # Обновляем _NURTURE_DAYS на лету
+                global _NURTURE_DAYS
+                _NURTURE_DAYS = float(val)
+                await send_text(target, f"📢 Авто-прогрев включён: слать сообщение через **{val} дн.** после регистрации. Текст задаётся в `NURTURE_TEXT`.", [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Введи число дней, например `2`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_limit_id":
+            val = text.strip()
+            if val.isdigit():
+                set_ui_state(user_id, {"wait": "admin_limit_val", "target_id": int(val)})
+                await send_text(target, f"🔥 Пользователь `{val}`. Теперь введи лимит сообщений (0 = системный):", [build_admin_panel_attachment(user_id)])
+            else:
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Некорректный ID.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_limit_val":
+            tg = ui_state["target_id"]
+            set_ui_state(user_id, None)
+            val = text.strip()
+            if val.lstrip("-").isdigit():
+                await send_text(target, set_personal_limit(tg, int(val)), [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Лимит должен быть числом.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_birthday":
+            set_ui_state(user_id, None)
+            low = text.strip().lower()
+            if low in ("идёт", "идет", "вкл", "включить"):
+                set_bool_setting("birthday_on", True)
+                await send_text(target, "🎂 Автопоздравления с днём рождения **включены**! Бот поздравляет по сохранённым датам.", [build_admin_panel_attachment(user_id)])
+            else:
+                parts = text.strip().split()
+                if len(parts) >= 2 and parts[0].isdigit():
+                    uid = int(parts[0])
+                    res = set_birthday(uid, parts[1])
+                    await send_text(target, res, [build_admin_panel_attachment(user_id)])
+                else:
+                    await send_text(target, "❌ Формат: `ID ММ-ДД` или напиши `идёт`.", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "avatar_style":
             # Пользователь начал печатать вместо выбора стиля — поможем.
@@ -9161,6 +9542,16 @@ async def on_message(event: MessageCreated):
             "📞 **Укажи свой номер телефона**\nНажми кнопку «📱 Поделиться телефоном» — и я сам заберу номер.\n"
             "Либо напиши номер вручную, например: `8 900 123-45-67` или `+7 900 123 45 67`.",
             [build_phone_request_attachment()],
+        )
+        return
+
+    if lower_text in ("день рождения", "мой день рождения", "указать день рождения", "/birthday"):
+        set_ui_state(user_id, {"wait": "user_birthday"})
+        await send_text(
+            target,
+            "🎂 **День рождения**\nНапиши дату в формате `ММ-ДД` или `ДД.ММ` (например `05-20` или `20.05`).\n"
+            "В этот день я обязательно поздравлю тебя! 🎁",
+            [build_main_menu_attachment(user_id)],
         )
         return
 
@@ -9673,6 +10064,7 @@ async def main():
 
     watcher_task = asyncio.create_task(background_trial_watcher())
     reminder_task = asyncio.create_task(background_reminder_watcher())
+    nurture_task = asyncio.create_task(background_nurture_birthday_worker())
     # Прогрев токена приветственного видео в фоне: к моменту первого /start
     # ролик уже загружен и кэширован, старт сработает мгновенно.
     _spawn(_upload_welcome_video_background() if welcome_video_path() else None)
@@ -9703,12 +10095,17 @@ async def main():
         _shutdown_event.set()
         watcher_task.cancel()
         reminder_task.cancel()
+        nurture_task.cancel()
         try:
             await watcher_task
         except asyncio.CancelledError:
             pass
         try:
             await reminder_task
+        except asyncio.CancelledError:
+            pass
+        try:
+            await nurture_task
         except asyncio.CancelledError:
             pass
         await runner.cleanup()
