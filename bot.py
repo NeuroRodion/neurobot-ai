@@ -89,6 +89,10 @@ WEBHOOK_PATH = "/max/webhook"
 BOT_NAME = "AI Companion"
 DEVELOPER_NAME = "NeuroRodion"
 
+# Имя локального файла приветственного видео в корне проекта (если положить
+# welcome_video.mp4 — бот сам загрузит его в MAX и закэширует токен).
+WELCOME_VIDEO_FILENAME = "welcome_video.mp4"
+
 # Путь к базе. В контейнере данные держат на томе /app/data, поэтому при наличии
 # такого каталога база создаётся там и переживает пересборку образа. Локально
 # (Windows) его нет — остаёмся в папке запуска. Явный DB_PATH всегда главнее.
@@ -1423,6 +1427,10 @@ def build_admin_panel_attachment(user_id: int = 0):
         [
             CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
             CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
+        ],
+        [
+            CallbackButton(text="🎥 Приветственное видео", payload="admin_welcome_video"),
+            CallbackButton(text="🗑 Удалить стартовое видео", payload="admin_welcome_video_del"),
         ],
         [
             CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
@@ -4616,6 +4624,97 @@ async def send_text(target: dict, text: str, attachments=None, *, notify: bool |
     return sent
 
 
+# ===== ПРИВЕТСТВЕННОЕ ВИДЕО (welcome_video_token) =====
+# Токен приветственного видео хранится в bot_settings под ключом
+# 'welcome_video_token'. Токен служит маркером «видео настроено», а сами
+# байты берутся из локального файла ~/welcome_video.mp4 (MAX перезагружает
+# их при каждой отправке через InputMediaBuffer).
+
+
+def get_welcome_video_token() -> str:
+    """Токен приветственного видео из bot_settings ("" если не задан)."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT value FROM bot_settings WHERE key = 'welcome_video_token'"
+        ).fetchone()
+    return str(row["value"]) if row and row["value"] else ""
+
+
+def set_welcome_video_token(token: str) -> None:
+    """Сохраняет токен приветственного видео в bot_settings."""
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO bot_settings (key, value) VALUES ('welcome_video_token', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(token or ""),),
+        )
+
+
+def clear_welcome_video_token() -> None:
+    """Убирает приветственное видео (токен обнуляется)."""
+    set_welcome_video_token("")
+
+
+def welcome_video_path() -> str | None:
+    """Путь к локальному welcome_video.mp4 в корне проекта, если файл существует."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), WELCOME_VIDEO_FILENAME)
+    return p if os.path.isfile(p) else None
+
+
+def _read_welcome_video() -> bytes | None:
+    """Возвращает байты приветственного видео из локального файла, иначе None."""
+    p = welcome_video_path()
+    if not p:
+        return None
+    try:
+        with open(p, "rb") as f:
+            return f.read()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось прочитать приветственное видео: %s", exc)
+        return None
+
+
+async def ensure_welcome_video_token() -> str:
+    """Гарантирует наличие welcome_video_token.
+
+    Если в bot_settings уже есть токен — возвращаем его. Иначе, если в корне
+    лежит welcome_video.mp4, загружаем его в MAX, сохраняем токен и возвращаем.
+    """
+    token = get_welcome_video_token()
+    if token:
+        return token
+    data = _read_welcome_video()
+    if not data:
+        return ""
+    try:
+        # Локальные переменные InputMediaBuffer импортированы выше.
+        upload = await bot.upload_media(
+            InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")
+        )
+        t = upload.payload.token if upload and upload.payload else ""
+        if t:
+            set_welcome_video_token(t)
+            logger.info("Приветственное видео загружено, токен сохранён")
+            return t
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось загрузить приветственное видео: %s", exc)
+    return ""
+
+
+def build_welcome_video_attachment() -> list | None:
+    """Возвращает вложение приветственного видео (InputMediaBuffer) или None.
+
+    Если токен задан в bot_settings (видео настроено) и локальный файл на месте —
+    строим вложение. MAX перезагружает файл при каждой отправке.
+    """
+    if not get_welcome_video_token():
+        return None
+    data = _read_welcome_video()
+    if not data:
+        return None
+    return [InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")]
+
+
 IMAGE_EXTENSIONS = {
     "image/jpeg": "jpg",
     "image/png": "png",
@@ -5466,7 +5565,17 @@ async def on_bot_started(event: BotStarted):
             ))
 
     welcome = build_start_message(user)
-    await send_text({"chat_id": event.chat_id}, welcome, [build_main_menu_attachment(u.user_id)])
+    # Приветственное видео: если настроено (welcome_video_token + локальный файл),
+    # прикрепляем ролик прямо к стартовому сообщению.
+    token = await ensure_welcome_video_token()
+    welcome_attachments = None
+    if token:
+        welcome_attachments = build_welcome_video_attachment()
+    await send_text(
+        {"chat_id": event.chat_id},
+        welcome,
+        welcome_attachments or [build_main_menu_attachment(u.user_id)],
+    )
 
     if is_new:
         bonus_today, _, _ = daily_bonus_status(user)
@@ -5478,57 +5587,33 @@ async def on_bot_started(event: BotStarted):
 
 
 def build_start_message(user: dict) -> str:
-    """Стартовое сообщение: 3 блока (Что умею, Пробный доступ, Тарифы) + меню-клавиатура."""
+    """Точное стартовое сообщение от имени AI Companion.
+
+    Содержит актуальный остаток 7-дневного пробного периода и тарифы от 99 ₽.
+    """
     trial_cd = trial_countdown(user)
-    trial_bar = trial_cd.get("bar", "") if trial_cd.get("active") else ""
-
-    # Блок 1: возможности.
-    abilities = "".join([
-        "💬 **Умный собеседник** с памятью диалога\n",
-        "🎨 **Рисую картинки и аватарки** по твоему описанию\n",
-        "🎬 **Создаю красивые AI-видео** по сюжету\n",
-        "🎙 **Понимаю голосовые** и озвучиваю ответы\n",
-        "✨ **Фишки и роли**: мемы, «Объясни на пальцах», прожарка\n",
-        "⚡ **Быстрые шаблоны**: выжимка, переписать, исправить\n",
-        "🕒 **Работаю 24/7** — всегда на связи",
-    ])
-
-    # Блок 2: пробный доступ.
     if is_admin(user["user_id"]):
-        trial_block = "👑 У тебя владельческий доступ — бесплатный период не ограничен."
+        trial_info = "не ограничен (владелец)"
     elif trial_cd.get("active"):
-        trial_block = (
-            f"⏳ Пробный тариф активен: осталось **{trial_cd['text']}** "
-            f"(до {format_dt_ru(user.get('trial_until'))}).\n"
-        )
-        if trial_bar:
-            trial_block += f"   {trial_bar}"
+        trial_info = f"Осталось {trial_cd['text']} (до {format_dt_ru(user.get('trial_until'))})"
     else:
-        trial_block = (
-            f"🎁 Тебе включён **бесплатный 7-дневный пробный тариф** ({TRIAL_DAILY_LIMIT} сообщений/день).\n"
-            f"Картинки, видео и объявления — **бесплатно первые 7 дней**!\n"
-            f"⏳ Осталось: {trial_cd['text']}."
-        )
-
-    # Блок 3: тарифы из БД.
-    b_price = get_price_basic()
-    p_price = get_price_premium()
-    e_price = get_price_express()
-    tariffs = (
-        f"🔥 **Экспресс (3 дня)** — {e_price} ₽\n"
-        f"⚡ **Базовый (30 дней)** — {b_price} ₽\n"
-        f"👑 **VIP / Максимум** — {p_price} ₽\n"
-        "Подробности и оплата — в витрине тарифов."
-    )
-
+        trial_info = "закончился"
+    tariff_line = f"от {get_price_basic()} ₽"
     return (
-        f"👋 **Привет! Вот что я умею:**\n"
-        f"{abilities}\n\n"
-        f"🎁 **Ваш бесплатный доступ**\n"
-        f"{trial_block}\n\n"
-        f"💎 **Тарифы и цены после пробного периода**\n"
-        f"{tariffs}\n\n"
-        "👇 Нажми нужную кнопку ниже или просто напиши мне — помогу с радостью!"
+        f"Привет! Я AI Companion — встроенная в МАХ нейросеть ✨\n"
+        "\n"
+        "● Создам уникальное изображение, обложку для TikTok или рекламное объявление: "
+        "напишите в чат «Нарисуй» и опишите объект, фон и стиль картинки\n"
+        "● Сгенерирую красивое видео по вашему описанию: напишите «Создай видео» "
+        "или нажмите кнопку ниже\n"
+        "● Озвучу любой текст естественным русским голосом и расшифрую голосовое в текст\n"
+        "● Отвечу на любой вопрос — от прогноза погоды до исторических фактов\n"
+        "● Составлю письмо коллеге или поздравление: опишите ситуацию — и я придумаю "
+        "текст в нужном формате\n"
+        "\n"
+        f"🎁 Первые 7 дней — полностью бесплатно (ваш остаток: {trial_info}), "
+        f"далее подписка {tariff_line}.\n"
+        "📌 Закрепите меня в списке чатов, чтобы я всегда был под рукой!"
     )
 
 
@@ -5792,6 +5877,38 @@ async def _on_callback_inner(event):
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Не удалось сделать бэкап БД: %s", exc)
                 await edit_or_send(event, target, "❌ Не удалось сделать бэкап БД.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_welcome_video":
+            # Настройка приветственного видео. Токен автоматически берётся из
+            # локального welcome_video.mp4 (если он есть) и сохраняется в bot_settings.
+            if not is_admin(user_id):
+                return
+            token = await ensure_welcome_video_token()
+            if token:
+                await edit_or_send(
+                    event, target,
+                    "✅ Ваше видео установлено и теперь будет прикрепляться при старте бота!\n"
+                    "Файл: `welcome_video.mp4`. Чтобы убрать — нажмите «🗑 Удалить стартовое видео».",
+                    build_admin_panel_attachment(user_id),
+                )
+            else:
+                await edit_or_send(
+                    event, target,
+                    "🎥 **Приветственное видео**\n"
+                    "Положите файл `welcome_video.mp4` в корень проекта (или пришлите его в этот "
+                    "чат). После этого нажмите кнопку ещё раз — бот загрузит его в MAX и "
+                    "прикрепит к стартовому сообщению.",
+                    build_admin_panel_attachment(user_id),
+                )
+        elif payload == "admin_welcome_video_del":
+            # Удаление приветственного видео (обнуляет токен).
+            if not is_admin(user_id):
+                return
+            clear_welcome_video_token()
+            await edit_or_send(
+                event, target,
+                "🗑 Стартовое видео удалено. Теперь приветствие будет без ролика.",
+                build_admin_panel_attachment(user_id),
+            )
         elif payload == "admin_usage":
             if not is_admin(user_id):
                 return
@@ -7081,10 +7198,12 @@ async def on_message(event: MessageCreated):
     if lower_text in MENU_TRIGGERS:
         # «Начать» и «/start» вызывают то же полное приветствие, что и bot_started.
         if lower_text in ("/start", "старт", "начать", "start"):
+            token = await ensure_welcome_video_token()
+            attachments = build_welcome_video_attachment() if token else None
             await send_text(
                 target,
                 build_start_message(user),
-                [build_main_menu_attachment(user_id)],
+                attachments or [build_main_menu_attachment(user_id)],
             )
         else:
             await send_text(
