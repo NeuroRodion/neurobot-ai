@@ -1927,13 +1927,6 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="📈 Аналитика фич", payload="admin_features"),
         ],
         [
-            CallbackButton(text="👤 Профиль по ID", payload="admin_profile"),
-            CallbackButton(text="🔍 Поиск юзера", payload="admin_search"),
-        ],
-        [
-            CallbackButton(text="📞 Поиск по телефону", payload="admin_phone"),
-        ],
-        [
             CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
             CallbackButton(text="🚫 Разрешить роль", payload="admin_mode"),
         ],
