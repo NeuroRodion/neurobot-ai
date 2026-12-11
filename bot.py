@@ -2340,8 +2340,40 @@ async def _synthesize_pollinations_tts(text: str) -> bytes | None:
         return None
 
 
+async def _synthesize_gigachat_tts(text: str) -> bytes | None:
+    """Резерв: синтез речи через GigaChat TTS API (тот же ключ GIGACHAT_CREDENTIALS).
+
+    Используется, когда edge-tts (закрывает соединение/блокирует IP) и
+    Pollinations (404) недоступны. Возвращает байты MP3/WAV или None.
+    GigaChat TTS: POST {GIGACHAT_API_BASE}/tts, поля data/model/format/voice.
+    """
+    if not GIGACHAT_CREDENTIALS:
+        return None
+    try:
+        token = await get_gigachat_token()
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=60.0) as client:
+            # Сначала пробуем формат MP3.
+            resp = await client.post(
+                f"{GIGACHAT_API_BASE}/tts",
+                headers={"Authorization": f"Bearer {token}"},
+                data={
+                    "model": GIGACHAT_MODEL,
+                    "format": "MP3",
+                    "voice": "Dmitry_public_800_2_4c_2",
+                    "data": text[:2000],
+                },
+            )
+            if resp.status_code == 200 and resp.content:
+                return resp.content
+            logger.warning("GigaChat TTS (mp3) ответил %s: %.120r", resp.status_code, resp.content[:120])
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("GigaChat TTS не сработал: %s", exc)
+        return None
+
+
 async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
-    """Озвучивает текст. Основной генератор — edge-tts, резерв — Pollinations Audio.
+    """Озвучивает текст. Основной генератор — edge-tts, резервы — GigaChat TTS и Pollinations.
 
     Возвращает (байты .mp3 | None, причина отказа).
     """
@@ -2354,7 +2386,11 @@ async def synthesize_speech(text: str) -> tuple[bytes | None, str]:
     data = await _synthesize_edge_tts(text)
     if data:
         return data, ""
-    # Резерв: Pollinations Audio API.
+    # Резерв: GigaChat TTS (ключ уже есть) — надёжнее, чем Pollinations.
+    data = await _synthesize_gigachat_tts(text)
+    if data:
+        return data, ""
+    # Последний резерв: Pollinations Audio API.
     data = await _synthesize_pollinations_tts(text)
     if data:
         return data, ""
@@ -5427,9 +5463,18 @@ async def _deliver_tts_mp3(target: dict, data: bytes, caption: str) -> bool:
 
 
 async def send_tts_for_user(target: dict, text: str, voice: str, requester_id: int = 0) -> bool:
-    """Генерирует .mp3 через edge-tts выбранным голосом и отправляет пользователю."""
+    """Генерирует .mp3 через edge-tts выбранным голосом и отправляет пользователю.
+
+    Если edge-tts недоступен (закрывает соединение / блокирует IP) — озвучка
+    идёт через надёжный резерв GigaChat TTS / Pollinations в synthesize_speech.
+    """
     async def _synth():
-        return await _synthesize_edge_tts(text, voice=voice)
+        data = await _synthesize_edge_tts(text, voice=voice)
+        if data:
+            return data
+        # На случай сбоя выбранного голоса — идём в общую цепочку резервов.
+        data2, _ = await synthesize_speech(text)
+        return data2
     data = await _synth()
     if not data:
         await send_text(target, "🔊 Не получилось озвучить — сервис синтеза временно недоступен. Попробуй чуть позже! 🌸")
@@ -6302,20 +6347,32 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
        сообщением сразу после; иначе он грузится в фоне при запуске бота.
     """
     # Мгновенно берём токен из кэша (без ожидания сети).
+    t0 = time.monotonic()
     token = _welcome_cached_token()
     video_attachments = build_welcome_video_attachment() if token else None
+    t_build = (time.monotonic() - t0) * 1000
 
     # 1) Приветствие ОБЯЗАТЕЛЬНО с клавиатурой главного меню.
+    t1 = time.monotonic()
     await send_text(
         target,
         build_start_message(user),
         [build_main_menu_attachment(user_id)],
     )
+    t_menu = (time.monotonic() - t1) * 1000  # включая отправку greeting+меню
 
     # 2) Видео-ролик отдельным сообщением, чтобы клавиатура меню 100% отобразилась.
+    t2 = time.monotonic()
     if video_attachments:
         await asyncio.sleep(0.1)
         await send_text(target, "🎬 Ваш персональный ролик о возможностях AI Companion:", video_attachments)
+    t_video = (time.monotonic() - t2) * 1000
+
+    logger.info(
+        "START-TIMING user=%s кэш/сборка меню+вложения=%.0fмс | отправка меню=%.0fмс | "
+        "видео от старта=%.0fмс",
+        user_id, t_build, t_menu, t_video,
+    )
 
 
 @dp.message_callback()
