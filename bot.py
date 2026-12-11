@@ -4662,16 +4662,33 @@ def welcome_video_path() -> str | None:
 
 
 def _read_welcome_video() -> bytes | None:
-    """Возвращает байты приветственного видео из локального файла, иначе None."""
+    """Возвращает валидные байты приветственного видео (MP4), иначе None.
+
+    Проверяем сигнатуру ftyp и минимальный размер, чтобы никогда не прикреплять
+    битый файл (иначе MAX покажет «не удалось показать запись»).
+    """
     p = welcome_video_path()
     if not p:
         return None
     try:
         with open(p, "rb") as f:
-            return f.read()
+            data = f.read()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось прочитать приветственное видео: %s", exc)
         return None
+    if not _is_valid_mp4(data):
+        logger.warning("Приветственное видео не является валидным MP4: %r", p)
+        return None
+    return data
+
+
+def _is_valid_mp4(data: bytes) -> bool:
+    """True, если байты похожи на настоящий MP4-файл (ftyp-бокс и достаточный размер)."""
+    if not data or len(data) < 1024:
+        return False
+    # ftyp обычно в первых 12 байтах, но бывает с offset 4.
+    head = data[:64]
+    return b"ftyp" in head
 
 
 async def ensure_welcome_video_token() -> str:
@@ -5600,7 +5617,7 @@ def build_start_message(user: dict) -> str:
         trial_info = "закончился"
     tariff_line = f"от {get_price_basic()} ₽"
     return (
-        f"Привет! Я AI Companion — встроенная в МАХ нейросеть ✨\n"
+        f"Привет! Я AI Companion — твой личный ИИ-помощник в MAX ✨\n"
         "\n"
         "● Создам уникальное изображение, обложку для TikTok или рекламное объявление: "
         "напишите в чат «Нарисуй» и опишите объект, фон и стиль картинки\n"
