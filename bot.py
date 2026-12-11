@@ -4260,26 +4260,119 @@ AVATAR_STYLE_HINTS = {
 
 
 # === ВОЗВРАТ СРЕДСТВ: МЕНЮ ===
-def get_refund_menu_text(user: dict) -> str:
+# Разделы usage, которые считаются «использованием услуги» (генерация/озвучка/чат).
+_REFUND_USAGE_SECTIONS = ("text", "kandinsky", "video", "voice", "features", "templates")
+
+
+def _user_used_service(user: dict) -> bool:
+    """True, если пользователь хоть раз использовал какую-либо платную функцию."""
+    stats = user.get("usage_stats") if user else None
+    if not stats:
+        return False
+    try:
+        data = json.loads(stats) if isinstance(stats, str) else (stats or {})
+    except (ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return any(int(data.get(sec, 0)) > 0 for sec in _REFUND_USAGE_SECTIONS)
+
+
+def _refund_blocked_message(user: dict) -> str:
+    """Возвращает сообщение-блокировку возврата, если возврат невозможен, иначе ""."""
+    used = _user_used_service(user)
+    # Проверим срок 24 часа по последнему платежу.
     payment = get_last_successful_payment(user["user_id"])
-    period = f"в течение **{REFUND_PERIOD_HOURS} ч.** после оплаты" if REFUND_PERIOD_HOURS > 0 else "в любой момент"
+    over24 = False
+    if payment and payment.get("created_at"):
+        try:
+            created = datetime.fromisoformat(payment["created_at"])
+            over24 = (datetime.now() - created) > timedelta(hours=24)
+        except (TypeError, ValueError):
+            over24 = False
+    if used or over24:
+        return (
+            "Возврат невозможен: подписка активирована и услуга уже использовалась "
+            "(либо истёк срок 24 часа)"
+        )
+    return ""
+
+
+def can_auto_refund(user: dict) -> tuple[bool, str]:
+    """Проверка возможности возврата.
+
+    Автовозврат блокируется, если пользователь уже хотя бы раз сгенерировал картинку/
+    видео/текст/озвучку или прошло более 24 часов с момента оплаты.
+    Возвращает (разрешено, сообщение о блокировке или "").
+    """
+    if _user_used_service(user):
+        return False, (
+            "⛔ Возврат невозможен: подписка активирована и услуга уже использовалась "
+            "(либо истёк срок 24 часа)"
+        )
+    payment = get_last_successful_payment(user["user_id"])
+    if payment and payment.get("created_at"):
+        try:
+            created = datetime.fromisoformat(payment["created_at"])
+            if (datetime.now() - created) > timedelta(hours=24):
+                return False, (
+                    "⛔ Возврат невозможен: подписка активирована и услуга уже использовалась "
+                    "(либо истёк срок 24 часа)"
+                )
+        except (TypeError, ValueError):
+            pass
+    return True, ""
+
+
+def get_refund_menu_text(user: dict) -> str:
+    """Строгие правила возврата и точный срок зачисления (5 рабочих дней).
+
+    Перед оформлением возврата пользователь видит полный список правил,
+    чтобы не нажимать возврат просто так после начала использования бота.
+    """
     lines = [
-        f"💳 **Возврат средств в {BOT_NAME}**",
+        "💸 Условия и правила возврата средств",
         "",
-        f"• Возврат возможен {period}, если подписка ещё не израсходована.\n"
-        "• При автовозврате деньги возвращаются на тот же счёт, которым ты платил(а).\n"
-        "• Вне этого окна заявку рассматривает администратор вручную.",
+        "Кнопка возврата предназначена исключительно для устранения технических "
+        "ошибок оплаты. Подписка на нейросети является цифровой услугой, которая "
+        "активируется мгновенно и сразу расходует ресурсы серверов.",
         "",
+        "Нажимать кнопку возврата разрешено СТРОГО в следующих случаях:",
+        "1. Двойное списание. С вашей карты дважды списалась оплата за один и тот же "
+        "период подписки из-за сбоя платёжного шлюза.",
+        "2. Подписка не активировалась. Деньги списались, чек пришёл, но бот не выдал "
+        "платный доступ в течение 15 минут.",
+        "3. Полная неработоспособность сервиса. Бот полностью не отвечает и не выполняет "
+        "ни одну функцию с момента оплаты по технической вине сервиса.",
+        "",
+        "В каких случаях возврат НЕ производится:",
+        "• Вы уже активировали подписку и начали пользоваться ботом (генерировали "
+        "картинки, видео, озвучку или общались в чате) — услуга считается оказанной "
+        "в полном объёме.",
+        "• Вы передумали пользоваться ботом, ошиблись с выбором тарифа после начала "
+        "использования или забыли отменить подписку.",
+        "• Для предварительной проверки всех функций каждому пользователю заранее "
+        "предоставляется 7 дней бесплатного пробного периода.",
+        "",
+        "Срок зачисления средств:",
+        "• При подтверждённом техническом возврате деньги возвращаются на вашу "
+        "банковскую карту в течение 5 рабочих дней (в зависимости от регламента "
+        "вашего банка).",
     ]
+    payment = get_last_successful_payment(user["user_id"])
     if payment:
-        lines.append(
+        blocked_msg = _refund_blocked_message(user)
+        lines += [
+            "",
             f"🧾 Твой последний платёж:\n"
             f"• Сумма: **{payment['amount']} ₽**\n"
             f"• Позиция: `{payment['item_type']}`\n"
-            f"• Дата: {format_dt_ru(payment.get('created_at'))}"
-        )
+            f"• Дата: {format_dt_ru(payment.get('created_at'))}",
+        ]
+        if blocked_msg:
+            lines += ["", f"⛔ {blocked_msg}"]
     else:
-        lines.append("У тебя пока нет успешных оплат — возвращать пока нечего.")
+        lines += ["", "У тебя пока нет успешных оплат — возвращать пока нечего."]
     return "\n".join(lines)
 
 
@@ -5846,14 +5939,26 @@ async def _on_callback_inner(event):
                         event, target, get_refund_menu_text(user), build_refund_menu_attachment(user, False)
                     )
                 else:
-                    set_ui_state(user_id, {"wait": "refund_reason", "payment_id": payment["payment_id"]})
-                    await edit_or_send(
-                        event, target,
-                        f"💳 Отлично! Напиши, пожалуйста, краткую причину возврата\n"
-                        f"(например: «передумал», «оплатил случайно», «не понравилось»).\n\n"
-                        f"Платёж: **{payment['amount']} ₽** · `{payment['item_type']}`.",
-                        build_refund_cancel_only_attachment(),
-                    )
+                    # Защита от ложных возвратов: если услуга уже использовалась
+                    # (генерация/озвучка/чат) или прошло >24ч — блокируем сразу.
+                    allowed, block_msg = can_auto_refund(user)
+                    if not allowed:
+                        set_ui_state(user_id, None)
+                        await edit_or_send(
+                            event, target,
+                            f"{block_msg}\n\nПравила возврата — на витрине ниже.",
+                            build_refund_menu_attachment(user, bool(payment)),
+                        )
+                    else:
+                        set_ui_state(user_id, {"wait": "refund_reason", "payment_id": payment["payment_id"]})
+                        await edit_or_send(
+                            event, target,
+                            f"💳 Отлично! Напиши, пожалуйста, краткую причину возврата\n"
+                            f"(например: «оплатил случайно», «подписка не активировалась», "
+                            f"«двойное списание»).\n\n"
+                            f"Платёж: **{payment['amount']} ₽** · `{payment['item_type']}`.",
+                            build_refund_cancel_only_attachment(),
+                        )
             else:
                 set_ui_state(user_id, None)
                 await edit_or_send(
@@ -5883,6 +5988,16 @@ async def _on_callback_inner(event):
                         build_main_menu_attachment(user_id),
                     )
                 else:
+                    # Вторая линия защиты: даже на confirm проверяем блокировку.
+                    allowed, block_msg = can_auto_refund(user)
+                    if not allowed:
+                        set_ui_state(user_id, None)
+                        await edit_or_send(
+                            event, target,
+                            f"{block_msg}\n\nОформить возврат заново можно на витрине ниже.",
+                            build_main_menu_attachment(user_id),
+                        )
+                        return
                     set_ui_state(user_id, {"wait": "refund_processing", "payment_id": payment_id, "reason": reason})
                     result = await process_refund_for_user(user_id, payment, reason)
                     if result["kind"] == "done":
