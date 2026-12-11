@@ -2862,6 +2862,60 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     return reply
 
 
+# Маркеры приторной ласковости — если ответ содержит хотя бы один, он
+# объявляется «слащавым» и отправляется на принудительную переработку.
+SACCHARINE_MARKERS = (
+    "доченьк", "деточк", "любим", "милая", "милый", "родная", "родной",
+    "душа моя", "дорогая", "дорогой", "сердечко", "сердечк", "заря", "рассвет",
+    "поцелуй", "лучик", "лучи", "свет мой", "радость моя", "солнышк", "солнце моё",
+    "ангел", "боже", "обожаю", "сладкий", "сладкая", "зайч", "котён", "котен",
+    "красотк", "красотка", "принц", "принцесса", "девочка моя", "малыш", "малышка",
+)
+
+# Ультра-жёсткая инструкция для перегенерации слащавого ответа.
+_SACCHARINE_REDO_INSTR = (
+    "Только что ты ответил слишком слащаво и сентиментально: использовал(а) обращения "
+    "«доченька», «милая», «любимая», «сердечко», «заря» и тому подобное. Это недопустимо. "
+    "Перепиши свой ответ НАНОВО: нейтрально, коротко, по-деловому и дружелюбно. "
+    "Обращайся на «вы». НЕ используй ласковых обращений, комплиментов, признаний, "
+    "метафор и восклицаний. Если пользователь просто поздоровался — ответь коротко и "
+    "спроси, чем помочь. Только сам переписанный ответ, без пояснений."
+)
+
+
+def _is_saccharine(text: str) -> bool:
+    low = (text or "").lower()
+    return any(m in low for m in SACCHARINE_MARKERS)
+
+
+async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str) -> str:
+    """Возвращает ответ GigaChat. Если ответ слащавый — принудительно пересобирает
+    его с ультра-жёстким запретом ласковости (до 2 попыток)."""
+    if not _is_saccharine(reply):
+        return reply
+    logger.info("Ответ слащавый — перегенерирую (user=%s)", user_id)
+    hard_instr = system_prompt + "\n\n" + _SACCHARINE_REDO_INSTR
+    for _ in range(2):
+        try:
+            new = await ask_gigachat(user_id, hard_instr, text)
+            if not _is_saccharine(new) and not new.startswith("DRAW:"):
+                return new
+        except Exception:  # noqa: BLE001
+            break
+    # Если всё равно слащаво — пробуем простой сухой запрос.
+    try:
+        dry = await ask_gigachat(
+            user_id,
+            "Ты деловой помощник. Отвечай кратко, нейтрально, без ласковых слов.",
+            "Переформулируй это нейтрально и кратко: " + text,
+        )
+        if not _is_saccharine(dry):
+            return dry
+    except Exception:  # noqa: BLE001
+        pass
+    return reply
+
+
 async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
                         timeout: float = 60.0, model: str | None = None) -> str:
     """Низкоуровневый запрос к GigaChat: возвращает содержимое ответа модели.
@@ -9819,6 +9873,8 @@ async def on_message(event: MessageCreated):
 
     try:
         reply = await ask_gigachat(user_id, char_info["prompt"], text)
+        # Пост-фильтр: убираем приторную ласковость принудительной перегенерацией.
+        reply = await neutral_reply(user_id, char_info["prompt"], text, reply)
 
         if reply.startswith("DRAW:"):
             prompt_en = reply.replace("DRAW:", "").strip()
