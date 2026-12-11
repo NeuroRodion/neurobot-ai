@@ -7435,7 +7435,7 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             set_ui_state(user_id, {"wait": "admin_msg_id"})
-            await edit_or_send(event, target, "💬 **Написать пользователю**\n1) Введи ID пользователя.\n2) Затем я попрошу текст сообщения.", build_admin_panel_attachment(user_id))
+            await edit_or_send(event, target, "💬 **Написать пользователю**\n1) Введи **ID или номер телефона** пользователя (например `89001234567` или `123456789`).\n2) Затем я попрошу текст сообщения.", build_admin_panel_attachment(user_id))
         elif payload.startswith("admin_sel:"):
             if not is_admin(user_id):
                 return
@@ -8722,12 +8722,29 @@ async def on_message(event: MessageCreated):
             return
         if wait_state == "admin_msg_id":
             val = text.strip()
+            target_user = None
+            # Вариант: числовой ID
             if val.isdigit():
-                set_ui_state(user_id, {"wait": "admin_msg_text", "target_id": int(val)})
-                await send_text(target, f"💬 Пользователь `{val}`. Теперь напиши текст сообщения:", [build_admin_panel_attachment(user_id)])
-            else:
+                target_user = get_user_by_id(int(val))
+                if not target_user:
+                    target_user = None
+            if target_user is None:
+                # Вариант: номер телефона (или его часть) — ищем по телефону
+                found = find_user_by_phone(val)
+                if isinstance(found, list):
+                    target_user = found[0] if found else None
+                elif found and isinstance(found, dict):
+                    target_user = found
+                elif not found and not val.isdigit() and is_valid_phone(val):
+                    target_user = None
+            if target_user is None:
                 set_ui_state(user_id, None)
-                await send_text(target, "❌ Некорректный ID. Попробуй ещё раз.", [build_admin_panel_attachment(user_id)])
+                await send_text(target, "❌ Пользователь не найден по ID или номеру. Проверь, что число — это ID, а номер сохранён (юзер написал «указать телефон»).", [build_admin_panel_attachment(user_id)])
+                return
+            tg = target_user["user_id"]
+            label = target_user.get("phone") or str(tg)
+            set_ui_state(user_id, {"wait": "admin_msg_text", "target_id": tg})
+            await send_text(target, f"💬 Напишу пользователю `{label}` (ID {tg}). Теперь пришли текст сообщения:", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "admin_msg_text":
             tg = ui_state["target_id"]
