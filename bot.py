@@ -14,6 +14,10 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from io import BytesIO
 
+# Тяжёлые синхронные операции (бэкап БД, сетевые вызовы) выносим в отдельный
+# поток через asyncio.to_thread, чтобы не блокировать event loop. Python 3.9+.
+_TO_THREAD_OK = True
+
 import httpx
 from aiohttp import web
 from dotenv import load_dotenv
@@ -1391,30 +1395,33 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
         ],
         [
+            CallbackButton(text="🗑️ Удалить промокод", payload="admin_promo_delete"),
             CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
-            CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
         ],
         [
             CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
+            CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
+        ],
+        [
             CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
-        ],
-        [
             CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
+        ],
+        [
             CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
-        ],
-        [
             CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
+        ],
+        [
             CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
-        ],
-        [
             CallbackButton(text="📊 Статистика", payload="admin_stats"),
-            CallbackButton(text="💰 Продажи", payload="admin_sales"),
         ],
         [
+            CallbackButton(text="💰 Продажи", payload="admin_sales"),
             CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
-            CallbackButton(text="📣 Отзывы", payload="admin_feedback"),
         ],
-        [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
+        [
+            CallbackButton(text="📣 Отзывы", payload="admin_feedback"),
+            CallbackButton(text="⬅️ В главное меню", payload="main_menu"),
+        ],
     ]
     return ButtonsPayload(buttons=rows).pack()
 
@@ -1513,7 +1520,7 @@ def broadcast_targets(segment: str = "all") -> list[dict]:
 
 
 async def broadcast_segment_message(segment: str, message: str) -> tuple[int, int, int]:
-    """Рассылка по сегменту. Учитывает лимит MAX (2 сообщения/сек на диалог)."""
+    """Рассылка по сегменту. Короткая пауза 0.05 с, чтобы не упереться в лимиты MAX."""
     targets = broadcast_targets(segment)
     sent = 0
     failed = 0
@@ -1524,9 +1531,12 @@ async def broadcast_segment_message(segment: str, message: str) -> tuple[int, in
         except Exception as exc:  # noqa: BLE001
             logger.warning("Рассылка не доставлена: %s", exc)
             failed += 1
-        await asyncio.sleep(MESSAGE_RATE_DELAY)
+        await asyncio.sleep(0.05)
     skipped = max(0, len(targets) - sent - failed)
     return sent, skipped, failed
+
+
+def get_admin_visits_report(limit: int = 10) -> str:
     """Кто заходил: свежие посетители с датой входа и последней активностью."""
     now = datetime.now()
     today_prefix = now.strftime("%Y-%m-%d")
@@ -3247,7 +3257,10 @@ def build_main_menu_attachment(user_id: int = 0):
         buttons.append([
             CallbackButton(text="🔐 Сводка", payload="admin_stats"),
             CallbackButton(text="👥 Кто заходил", payload="admin_visits"),
+        ])
+        buttons.append([
             CallbackButton(text="💰 Продажи", payload="admin_sales"),
+            CallbackButton(text="⚙️ Админ-панель", payload="admin_panel"),
         ])
 
     return ButtonsPayload(buttons=buttons).pack()
@@ -3607,6 +3620,36 @@ def get_promocode_list() -> str:
             f"• `{r['code']}` · +{r['bonus_days']} дн. · активаций {r['used_count']}/{r['max_uses']}"
         )
     return "\n".join(lines)
+
+
+def get_promocode_rows(limit: int = 12) -> list[dict]:
+    """Список промокодов для клавиатуры удаления."""
+    with db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT code, bonus_days, max_uses, used_count "
+            "FROM promocodes ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()]
+
+
+def delete_promocode(code: str) -> bool:
+    """Удаляет промокод из SQLite. Возвращает True, если запись существовала."""
+    code = (code or "").strip().upper()
+    if not code:
+        return False
+    with db() as conn:
+        cur = conn.execute("DELETE FROM promocodes WHERE code = ?", (code,))
+        return cur.rowcount > 0
+
+
+def build_promo_delete_attachment():
+    """Клавиатура со списком промокодов для удаления и кнопкой назад."""
+    rows = []
+    for p in get_promocode_rows():
+        code = p["code"]
+        label = f"❌ {code} (+{p['bonus_days']} дн., {p['used_count']}/{p['max_uses']})"
+        rows.append([CallbackButton(text=label, payload=f"admin_promo_del:{code}")])
+    rows.append([CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")])
+    return ButtonsPayload(buttons=rows).pack()
 REVIEWS_PAGE_SIZE = 5
 
 
@@ -4601,7 +4644,9 @@ async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
     """
     try:
         # Убираем возможный водяной знак с нижнего края (Pillow либо без изменений).
-        data = _strip_bottom_watermark(data)
+        # Pillow-декодирование/кодирование — CPU-тяжёлая синхронная работа: выносим
+        # в отдельный поток, чтобы не блокировать event loop.
+        data = await asyncio.to_thread(_strip_bottom_watermark, data)
         # Расширение в имени важно: сервер MAX смотрит на него при приёме файла.
         mime = detect_image_mime(data) or "image/jpeg"
         ext = IMAGE_EXTENSIONS.get(mime, "jpg")
@@ -5347,7 +5392,16 @@ async def _on_callback_inner(event):
         if payload == "admin_stats":
             if not is_admin(user_id):
                 return
-            await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
+            report = await asyncio.to_thread(get_admin_stats_report)
+            await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
+        elif payload == "admin_panel":
+            # Вход в админ-панель из главного меню.
+            if not is_admin(user_id):
+                return
+            report = await asyncio.to_thread(get_admin_stats_report)
+            await edit_or_send(
+                event, target, report, build_admin_panel_attachment(user_id)
+            )
         elif payload == "admin_ban_menu":
             if not is_admin(user_id):
                 return
@@ -5509,24 +5563,36 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             try:
-                import shutil
-                import tempfile as _tf
-                tmp = os.path.join(_tf.gettempdir(), "ai_companion_backup.db")
-                shutil.copyfile(DB_PATH, tmp)
-                with open(tmp, "rb") as f:
-                    data = f.read()
+                # Создаём безопасную копию SQLite и упаковываем в .zip в памяти.
+                # Отправляем .zip, а не сырой .db — сервер MAX отдаёт HTTP 500 на
+                # непонятные двоичные файлы. Тяжёлая синхронная работа — в to_thread.
+                def _make_zip() -> bytes:
+                    tmp = BytesIO()
+                    src = sqlite3.connect(DB_PATH, timeout=10)
+                    dst = sqlite3.connect(":memory:")
+                    try:
+                        src.backup(dst)
+                    finally:
+                        src.close()
+                    with dst:
+                        backup_bytes = BytesIO()
+                        for row in dst.iterdump():
+                            backup_bytes.write((row + "\n").encode("utf-8"))
+                    # Собираем .zip-архив с файлом database.sql внутри.
+                    import zipfile
+                    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+                        zf.writestr("ai_companion_backup.sql", backup_bytes.getvalue())
+                    return tmp.getvalue()
+
+                zip_bytes = (await asyncio.to_thread(_make_zip)) if _TO_THREAD_OK else _make_zip()
                 await bot.send_message(
                     user_id=ADMIN_ID,
                     text="💾 **Бэкап базы данных**",
-                    attachments=[InputMediaBuffer(data, filename="ai_companion_bot.db", type="file")],
+                    attachments=[InputMediaBuffer(zip_bytes, filename="ai_companion_backup.zip", type="file")],
                 )
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-                await edit_or_send(event, target, "💾 Бэкап отправлен тебе в чат.", build_admin_panel_attachment(user_id))
+                await edit_or_send(event, target, "💾 Бэкап (.zip) отправлен тебе в чат.", build_admin_panel_attachment(user_id))
             except Exception as exc:  # noqa: BLE001
-                logger.error("Не удалось сделать бэкап БД: %s", exc)
+                logger.warning("Не удалось сделать бэкап БД: %s", exc)
                 await edit_or_send(event, target, "❌ Не удалось сделать бэкап БД.", build_admin_panel_attachment(user_id))
         elif payload == "admin_usage":
             if not is_admin(user_id):
@@ -5547,6 +5613,28 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             await edit_or_send(event, target, get_prices_manage_text(), build_prices_attachment())
+        elif payload == "admin_promo_delete":
+            # Список промокодов с кнопками удаления + возможность ввести текст.
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_promo_delete_code"})
+            text = "🗑️ **Удаление промокода**\n\n" + get_promocode_list()
+            text += "\n\nНажми «❌ КОД» под сообщением или введи название промокода текстом."
+            await edit_or_send(event, target, text, build_promo_delete_attachment())
+        elif payload.startswith("admin_promo_del:"):
+            if not is_admin(user_id):
+                return
+            code = payload.split(":", 1)[1] if ":" in payload else ""
+            code = code.strip()
+            if not code:
+                await edit_or_send(event, target, "❌ Некорректное название промокода.", build_promo_delete_attachment())
+                return
+            ok = delete_promocode(code)
+            if ok:
+                msg = f"✅ Промокод `{code}` удалён."
+            else:
+                msg = f"❌ Промокод `{code}` не найден (или уже удалён)."
+            await edit_or_send(event, target, msg, build_admin_panel_attachment(user_id))
         elif payload.startswith("admin_price_set:"):
             if not is_admin(user_id):
                 return
@@ -5878,11 +5966,13 @@ async def _on_callback_inner(event):
         elif payload == "admin_visits":
             if not is_admin(user_id):
                 return
-            await edit_or_send(event, target, get_admin_visits_report(), build_admin_panel_attachment(user_id))
+            report = await asyncio.to_thread(get_admin_visits_report)
+            await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
         elif payload == "admin_sales":
             if not is_admin(user_id):
                 return
-            await edit_or_send(event, target, get_admin_sales_report(), build_admin_panel_attachment(user_id))
+            report = await asyncio.to_thread(get_admin_sales_report)
+            await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
         elif payload == "draw_hint":
             set_awaiting_draw(user_id, True)
             await edit_or_send(
@@ -6088,6 +6178,14 @@ async def _on_callback_inner(event):
             await edit_or_send(
                 event, target,
                 f"✨ Режим включён: **{char_info['name']}**{trial_badge}\n_{char_info['desc']}_\n\nНапишите, с чего начнём! 🌸",
+                build_main_menu_attachment(user_id),
+            )
+        else:
+            # Неизвестный payload: не «мёртвая» кнопка — вежливо возвращаем в меню.
+            # Так любое нажатие кнопки всегда срабатывает, без зацикливания.
+            await edit_or_send(
+                event, target,
+                f"🌸 Меню {BOT_NAME} обновлено. Чем помочь, солнышко?",
                 build_main_menu_attachment(user_id),
             )
 
@@ -6328,7 +6426,7 @@ async def on_message(event: MessageCreated):
             fresh = get_or_create_user(user_id, chat_id or 0)
             await send_text(target, result, [build_profile_attachment()])
             return
-        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_price_val", "admin_broadcast_text"):
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text"):
             # Все админ-многошаговые состояния доступны только владельцу.
             if not is_admin(user_id):
                 set_ui_state(user_id, None)
@@ -6411,6 +6509,15 @@ async def on_message(event: MessageCreated):
                     await send_text(target, "❌ Не удалось создать промокод.", [build_admin_panel_attachment(user_id)])
             else:
                 await send_text(target, "❌ Формат: `СЛОВО, дней, лимит`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_promo_delete_code":
+            raw_code = text.strip().upper()
+            ok = delete_promocode(raw_code)
+            if ok:
+                msg = f"✅ Промокод `{raw_code}` удалён."
+            else:
+                msg = f"❌ Промокод `{raw_code}` не найден."
+            await send_text(target, msg, [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "admin_price_val":
             val = text.strip()
@@ -6652,15 +6759,18 @@ async def on_message(event: MessageCreated):
         return
 
     if is_admin(user_id) and _match(lower_text, ADMIN_STATS_TRIGGERS):
-        await send_text(target, get_admin_stats_report(), [build_admin_panel_attachment(user_id)])
+        report = await asyncio.to_thread(get_admin_stats_report)
+        await send_text(target, report, [build_admin_panel_attachment(user_id)])
         return
 
     if is_admin(user_id) and _match(lower_text, ADMIN_VISITS_TRIGGERS):
-        await send_text(target, get_admin_visits_report(), [build_admin_panel_attachment(user_id)])
+        report = await asyncio.to_thread(get_admin_visits_report)
+        await send_text(target, report, [build_admin_panel_attachment(user_id)])
         return
 
     if is_admin(user_id) and _match(lower_text, ADMIN_SALES_TRIGGERS):
-        await send_text(target, get_admin_sales_report(), [build_admin_panel_attachment(user_id)])
+        report = await asyncio.to_thread(get_admin_sales_report)
+        await send_text(target, report, [build_admin_panel_attachment(user_id)])
         return
 
     # Текстовая команда удаления отзыва «удалить отзыв [ID]» — только владелец.
