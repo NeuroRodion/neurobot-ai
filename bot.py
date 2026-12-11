@@ -41,6 +41,12 @@ MAX_BOT_TOKEN = os.getenv("MAX_BOT_TOKEN", "").strip()
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 
+# Дополнительные администраторы через запятую: "12345,67890". Все проверки прав
+# идут через единую is_admin(), которая сравнивает user_id как строку со всеми
+# ID из ADMIN_ID и ADMIN_IDS (обрезка пробелов). Это чинит рассинхрон типов
+# int/str, из-за которого кнопки админки могли «сбрасываться» в главное меню.
+ADMIN_IDS = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
+
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 # Необязательный allowlist сетей ЮKassa через запятую, например "185.71.76.0/27,185.71.77.0/27".
@@ -447,8 +453,17 @@ PRO_MODE_COUNT = sum(1 for v in CHARACTERS.values() if v["is_pro"])
 
 
 
-def is_admin(user_id: int) -> bool:
-    return ADMIN_ID != 0 and int(user_id) == ADMIN_ID
+def is_admin(user_id) -> bool:
+    """Единая проверка прав администратора.
+
+    Приводит user_id и все ID из ADMIN_ID / ADMIN_IDS к строке с обрезкой
+    пробелов, чтобы не зависеть от типа (int/str) и не спотыкаться о лишние
+    пробелы из env. Возвращает True, если user_id совпадает с любым из ID.
+    """
+    candidate = str(user_id).strip()
+    if ADMIN_ID != 0 and candidate == str(ADMIN_ID).strip():
+        return True
+    return candidate in ADMIN_IDS
 
 
 def is_banned_user(user: dict) -> bool:
@@ -1287,9 +1302,9 @@ def build_admin_panel_attachment(user_id: int = 0):
     """Панель владельца «🔐 Сводка»: ровно 12 кнопок управления, только для ADMIN_ID.
 
     Каждая кнопка ведёт на свой обрабоютчик, все защищены проверкой
-    `if str(user_id) != str(ADMIN_ID): return`. По 2 кнопки в ряд.
+    `if not is_admin(user_id): return`. По 2 кнопки в ряд.
     """
-    if str(user_id) != str(ADMIN_ID):
+    if not is_admin(user_id):
         return ButtonsPayload(buttons=[
             [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
         ]).pack()
@@ -1389,6 +1404,7 @@ def build_grant_days_attachment(target_id: int):
         [CallbackButton(text="➕ 7 дней", payload=f"admin_grant_days:{target_id}:7")],
         [CallbackButton(text="➕ 30 дней", payload=f"admin_grant_days:{target_id}:30")],
         [CallbackButton(text="♾ Безлимит", payload=f"admin_grant_days:{target_id}:0")],
+        [CallbackButton(text="🔁 Сбросить триал (7 дн.)", payload=f"admin_grant_trial:{target_id}")],
         [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
     ]).pack()
 
@@ -1568,9 +1584,9 @@ def check_user_access(user: dict) -> tuple[bool, str]:
 
     # После окончания триала бесплатного режима больше НЕТ: нужен платный тариф.
     return False, (
-        "⏳ Ваш бесплатный 7-дневный пробный период закончился! Чтобы продолжить "
-        "пользоваться искусственным интеллектом, создавать картинки и голосовые сообщения — "
-        "выберите подходящий тариф 👇"
+        "⏳ Ваш 7-дневный пробный период закончился. Чтобы продолжить пользоваться "
+        "ботом без ограничений, оформите подписку от 99 ₽ — подойдёт и быстрый "
+        "мини-тариф «🔥 Экспресс» на 3 дня. Выберите тариф на витрине ниже 👇"
     )
 
 
@@ -2267,6 +2283,9 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
         logger.info("Ожидание слота генерации: %.0f с", waited)
     # Короткий безопасный английский промпт, не перегружаем URL.
     safe_en = await translate_prompt_to_en(prompt_en)
+    # Логируем итоговый английский промпт перед отправкой в Pollinations, чтобы
+    # по логам было видно, что именно рисуется по запросу пользователя.
+    logger.info("Image prompt EN: %s", safe_en)
 
     def _url(p: str) -> str:
         encoded = urllib.parse.quote(p)
@@ -2555,50 +2574,69 @@ def soften_image_prompt(prompt: str) -> str:
 
 
 # === БЕЗОПАСНЫЙ РЕЖИМ / ФИЛЬТР 18+ (Safe Mode) ===
-# Стоп-слова на русском и английском (включая синонимы и завуалированные формулировки).
+# Стоп-слова на русском и английском. Проверка идёт СТРОГО по целым словам
+# (регулярные выражения с \b...\b), поэтому короткие корни вроде «секс», «гол»
+# больше не срабатывают внутри обычных слов («голова», «город», «гонка»,
+# «игрушка», glass/grass/class). Здесь остались только реальные 18+ термины.
 NSFW_REFUSE_TEXT = (
     "⛔ Извините, я не создаю изображения и тексты категории 18+ или откровенного "
     "содержания. Пожалуйста, напишите безопасный запрос!"
 )
 
-# Русские ключевые слова/фразы, указывающие на 18+ или откровенный/насильственный контент.
+# Русские целые слова/точные формы, указывающие на 18+ или насильственный контент.
+# Каждый элемент — отдельное слово (не корень), совпадение ищется по границам слова.
 _NSFW_RU = (
-    "порно", "порн", "эротик", "эротич", "голая", "голую", "голым", "голый", "голь",
-    "обнаж", "ню", "секс", "сексуальн", "интим", "интимн", "хентай", "хентаи", "hentai",
-    "раздет", "раздева", "раздевш", "сиськ", "сиськи", "грудь", "груди", "сосок",
-    "попа", "попку", "попка", "задницу", "вагин", "пенис", "клитор",
-    "мастурб", "оральн", "анальн", "вагинальн", "изнасил", "насили", "насильн",
-    "убийств", "кровав", "расчлен", "труп", "садомазох", "бдсм",
-    "минет", "эротика", "обнажён", "обнажен", "голыш", "шлюх", "жопа",
+    "порно", "порн", "порнозапись", "порнография", "порнографический", "эротика",
+    "эротический", "эротично", "эротичность", "обнажённая", "обнажённый",
+    "обнажённое", "обнажённые", "обнаженная", "обнаженный", "голая", "голый",
+    "голую", "голым", "гольём", "ню", "секс", "сексуальный", "сексуальная",
+    "сексуально", "сексуальность", "интим", "интимный", "интимная", "интимные",
+    "хентай", "хентаи", "раздевается", "раздевайся", "раздевающаяся", "сиськи",
+    "сиська", "сиську", "грудь", "груди", "сосок", "соски", "попа", "попка",
+    "попку", "задница", "задницу", "вагина", "вагины", "пенис", "пенисы",
+    "клитор", "клитора", "мастурбация", "мастурбирует", "оральный", "оральная",
+    "анальный", "анальная", "анал", "вагинальный", "изнасилование",
+    "изнасиловал", "изнасилован", "садо", "мазохизм", "бдсм", "минет", "шлюха",
+    "шлюхи", "жопа", "жопу", "трахает", "трахаться", "трахни",
 )
 
-# Английские ключевые слова/фразы.
+# Английские целые слова (18+). Одно слово — один термин, без коротких корней.
 _NSFW_EN = (
-    "nsfw", "nude", "naked", "porn", "porno", "erotic", "erotica", "sex", "sexual",
-    "intimate", "hentai", "18+", "bikini", "underwear", "lingerie", "stripped",
-    "topless", "nudity", "explicit", "masturbat", "orgy", "anal", "oral",
-    "rape", "gore", "blood ", "violence", "violent", "corpse", "dismember",
-    "bondage", "bdsm", "blowjob", "cum", "pussy", "dick", "boobs", "nipple",
-    "peeing", "fetish", "dominatrix", "seductive", "provocative",
+    "nsfw", "nude", "nudity", "naked", "porn", "porno", "erotic", "erotica",
+    "sex", "sexual", "sexually", "sexiness", "intimate", "hentai", "18+",
+    "bikini", "underwear", "lingerie", "stripped", "topless", "explicit",
+    "masturbation", "masturbating", "orgy", "anal", "oral", "rape", "gore",
+    "violence", "violent", "corpse", "dismember", "bondage", "bdsm", "blowjob",
+    "pussy", "dick", "boobs", "boob", "nipple", "nipples", "penis", "vagina",
+    "fetish", "dominatrix", "seductive", "provocative",
+)
+
+# Предкомпилированные шаблоны поиска по целым словам (границы слова с обеих
+# сторон), чтобы не компилировать регулярки на каждый запрос.
+_NSFW_RU_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in _NSFW_RU) + r")\b",
+    re.IGNORECASE,
+)
+_NSFW_EN_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in _NSFW_EN) + r")\b",
+    re.IGNORECASE,
 )
 
 
 def is_nsfw_or_prohibited(text: str) -> bool:
     """Возвращает True, если запрос содержит 18+ / откровенный / насильственный контент.
 
-    Проверяет по списку стоп-слов и фраз на русском и английском (с учётом общих
-    словоформ/приставок), чтобы не пропускать завуалированные запросы.
+    Проверка идёт строго по ЦЕЛЫМ словам (через \\b...\\b), а не по вхождению
+    короткого корня. Так «голова», «город», «гонка», «игрушка», glass, grass,
+    class и прочие обычные слова больше не срабатывают как запрещённые.
     """
     if not text:
         return False
     low = text.lower()
-    for w in _NSFW_RU:
-        if w in low:
-            return True
-    # Английские слова с общим корнем: ищем по вхождению (подойдёт к словоформам).
-    for w in _NSFW_EN:
-        if w in low:
-            return True
+    if _NSFW_RU_RE.search(low):
+        return True
+    if _NSFW_EN_RE.search(low):
+        return True
     return False
 
 
@@ -3241,7 +3279,7 @@ def feedback_stats() -> str:
 
 # === АДМИН: БАН / РАЗБАН / ВЫДАЧА ПОДПИСКИ ===
 def set_user_ban(user_id: int, banned: bool) -> bool:
-    if str(user_id) == str(ADMIN_ID):
+    if is_admin(user_id):
         return False  # нельзя забанить самого админа
     with db() as conn:
         cur = conn.execute(
@@ -3269,6 +3307,23 @@ def grant_subscription(user_id: int, days: int) -> str:
             until = (base + timedelta(days=days)).isoformat()
         conn.execute(
             "UPDATE users SET plan = 'premium', plan_until = ? WHERE user_id = ?",
+            (until, user_id),
+        )
+    return until
+
+
+def grant_trial(user_id: int, days: int | None = None) -> str:
+    """Выдаёт/перезаписывает пробный период на N дней (по умолчанию TRIAL_DAYS).
+
+    Используется в админке: сброс/выдача 7-дневного триала конкретному
+    пользователю. Возвращает ISO-строку даты окончания триала.
+    """
+    days = TRIAL_DAYS if days is None else max(int(days), 1)
+    until = (datetime.now() + timedelta(days=days)).isoformat()
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET plan = 'trial', trial_until = ?, trial_warned = 0, "
+            "trial_expired_notified = 0, winback_sent = 0 WHERE user_id = ?",
             (until, user_id),
         )
     return until
@@ -3369,7 +3424,7 @@ def delete_review(review_id: int, user_id: int) -> bool:
 
     Защита на уровне данных: удаление возможно ТОЛЬКО для владельца (ADMIN_ID).
     """
-    if str(user_id) != str(ADMIN_ID):
+    if not is_admin(user_id):
         return False
     with db() as conn:
         cur = conn.execute("DELETE FROM feedback WHERE id = ?", (review_id,))
@@ -3407,7 +3462,7 @@ def build_reviews_admin_attachment(user_id: int, page: int, total: int):
 
     Доступна только владельцу; сама сборка кнопок не раскрывает лишнего.
     """
-    if str(user_id) != str(ADMIN_ID):
+    if not is_admin(user_id):
         return build_admin_panel_attachment(user_id)
     rows: list = []
     # Берём ID отзывов, которые должны быть на этой странице.
@@ -4531,10 +4586,9 @@ async def send_trial_expired_msg(target: dict, user: dict | None = None):
         target,
         (
             f"🌸 Солнышко, твой **7-дневный пробный период** в **{BOT_NAME}** только что подошёл к концу.\n\n"
-            "⏳ **Ваш бесплатный 7-дневный пробный период закончился!** Чтобы продолжить пользоваться "
-            "искусственным интеллектом, создавать картинки и голосовые сообщения — "
-            "выберите подходящий тариф 👇\n\n"
-            "Теперь для работы бота нужна подписка: подойдёт и быстрый мини-тариф «🔥 Экспресс» на 3 дня."
+            "⏳ **Ваш 7-дневный пробный период закончился.** Чтобы продолжить пользоваться "
+            "ботом без ограничений, оформите подписку от 99 ₽ — подойдёт и быстрый "
+            "мини-тариф «🔥 Экспресс» на 3 дня. Выберите тариф на витрине ниже 👇"
         ),
         [build_tariffs_attachment()],
         notify=False,
@@ -4707,10 +4761,11 @@ def build_start_message(user: dict) -> str:
     # Блок 1: возможности.
     abilities = "".join([
         "💬 **Умный собеседник** с памятью диалога\n",
-        "🎨 **Рисую картинки и аватарки** через Kandinsky\n",
+        "🎨 **Рисую картинки и аватарки** по твоему описанию\n",
         "🎙 **Понимаю голосовые** и озвучиваю ответы\n",
         "✨ **Фишки и роли**: мемы, «Объясни на пальцах», прожарка\n",
-        "⚡ **Быстрые шаблоны**: выжимка, переписать, исправить",
+        "⚡ **Быстрые шаблоны**: выжимка, переписать, исправить\n",
+        "🕒 **Работаю 24/7** — всегда на связи",
     ])
 
     # Блок 2: пробный доступ.
@@ -4759,741 +4814,780 @@ async def on_callback(event: MessageCallback):
     except Exception:  # noqa: BLE001
         pass
 
-    payload = event.callback.payload or ""
-    user_obj = event.callback.user
-    user_id = user_obj.user_id
-    chat_id, _ = event.get_ids()
-    user = get_or_create_user(
-        user_id,
-        chat_id or 0,
-        getattr(user_obj, "username", "") or "",
-        getattr(user_obj, "first_name", "") or "",
-    )
-    await notify_admin_new_user(user)
-    target = {"chat_id": chat_id} if chat_id else {"user_id": user_id}
-    await notify_trial_milestones(target, user)
+    # Весь обработчик callback обёрнут в try/except: сбой в любой
+    # функции (в т.ч. кнопок админки) логируется и НЕ «сбрасывает»
+    # меню — пользователь просто не получает ответ вместо падения.
+    try:
+        await _on_callback_inner(event)
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Ошибка обработки callback: %s', exc)
+        try:
+            await event.ack()
+        except Exception:  # noqa: BLE001
+            pass
 
-    # Бан и техработ: заблокированные игнорируются, админ всегда работает.
-    if is_banned_user(user) and not is_admin(user_id):
-        return
-    if maintenance_mode() and not is_admin(user_id):
-        await edit_or_send(event, target, "🛠 Идёт плановое обновление бота, скоро вернёмся!", None)
-        return
 
-    # Анти-спам защита: кнопки тоже считаются запросами.
-    allowed_antispam, just_triggered = antispam_gate(user_id, user)
-    if just_triggered:
-        await edit_or_send(
-            event, target,
-            "⏳ Слишком много запросов подряд! Сработала защита от спама, подождите 5 минут",
-            None,
+async def _on_callback_inner(event):
+        payload = event.callback.payload or ""
+        user_obj = event.callback.user
+        user_id = user_obj.user_id
+        chat_id, _ = event.get_ids()
+        user = get_or_create_user(
+            user_id,
+            chat_id or 0,
+            getattr(user_obj, "username", "") or "",
+            getattr(user_obj, "first_name", "") or "",
         )
-        return
-    if not allowed_antispam:
-        return
+        await notify_admin_new_user(user)
+        target = {"chat_id": chat_id} if chat_id else {"user_id": user_id}
+        await notify_trial_milestones(target, user)
 
-    if payload == "admin_stats":
-        if not is_admin(user_id):
+        # Бан и техработ: заблокированные игнорируются, админ всегда работает.
+        if is_banned_user(user) and not is_admin(user_id):
             return
-        await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
-    elif payload == "admin_ban_menu":
-        if str(user_id) != str(ADMIN_ID):
+        if maintenance_mode() and not is_admin(user_id):
+            await edit_or_send(event, target, "🛠 Идёт плановое обновление бота, скоро вернёмся!", None)
             return
-        set_ui_state(user_id, {"wait": "admin_ban_id"})
-        await edit_or_send(
-            event, target,
-            "🚫 **Бан / Разбан**\nВведи числовой ID пользователя: я заблокирую его. "
-            "Для разблокировки — просто введи ID снова (бот спросит).",
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload.startswith("admin_ban_set:"):
-        if str(user_id) != str(ADMIN_ID):
+
+        # Анти-спам защита: кнопки тоже считаются запросами.
+        allowed_antispam, just_triggered = antispam_gate(user_id, user)
+        if just_triggered:
+            await edit_or_send(
+                event, target,
+                "⏳ Слишком много запросов подряд! Сработала защита от спама, подождите 5 минут",
+                None,
+            )
             return
-        target_id = payload.split(":", 1)[1] or ""
-        if target_id.isdigit():
-            tg = int(target_id)
-            ok = set_user_ban(tg, True)
-            if ok:
-                await edit_or_send(event, target, f"🚫 Пользователь `{tg}` заблокирован.", build_admin_panel_attachment(user_id))
+        if not allowed_antispam:
+            return
+
+        if payload == "admin_stats":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_admin_stats_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_ban_menu":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_ban_id"})
+            await edit_or_send(
+                event, target,
+                "🚫 **Бан / Разбан**\nВведи числовой ID пользователя: я заблокирую его. "
+                "Для разблокировки — просто введи ID снова (бот спросит).",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload.startswith("admin_ban_set:"):
+            if not is_admin(user_id):
+                return
+            target_id = payload.split(":", 1)[1] or ""
+            if target_id.isdigit():
+                tg = int(target_id)
+                ok = set_user_ban(tg, True)
+                if ok:
+                    await edit_or_send(event, target, f"🚫 Пользователь `{tg}` заблокирован.", build_admin_panel_attachment(user_id))
+                else:
+                    await edit_or_send(event, target, "❌ Не удалось (админ заблокировать нельзя или пользователь не найден).", build_admin_panel_attachment(user_id))
             else:
-                await edit_or_send(event, target, "❌ Не удалось (админ заблокировать нельзя или пользователь не найден).", build_admin_panel_attachment(user_id))
-        else:
-            await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
-    elif payload.startswith("admin_unban_set:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        target_id = payload.split(":", 1)[1] or ""
-        if target_id.isdigit():
+                await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_unban_set:"):
+            if not is_admin(user_id):
+                return
+            target_id = payload.split(":", 1)[1] or ""
+            if target_id.isdigit():
+                tg = int(target_id)
+                ok = set_user_ban(tg, False)
+                await edit_or_send(event, target, f"✅ Пользователь `{tg}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_grant_menu":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_grant_id"})
+            await edit_or_send(
+                event, target,
+                "🎁 **Выдать подписку**\nВведи ID пользователя, которому хочешь выдать подписку.",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload.startswith("admin_grant_days:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            if len(parts) >= 3 and parts[1].isdigit() and parts[2].lstrip("-").isdigit():
+                tg = int(parts[1])
+                days = int(parts[2])
+                until = grant_subscription(tg, days)
+                label = "♾ навсегда" if days <= 0 else f"+{days} дн."
+                try:
+                    await bot.send_message(
+                        user_id=tg,
+                        text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! 💎",
+                    )
+                except Exception as send_err:  # noqa: BLE001
+                    logger.warning("Не удалось уведомить %s о подарке: %s", tg, send_err)
+                record_event("grant", f"admin={user_id} target={tg} days={days}")
+                await edit_or_send(event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_ban_dynamic:"):
+            if not is_admin(user_id):
+                return
+            tid = payload.split(":", 1)[1] if ":" in payload else ""
+            if tid.isdigit():
+                ok = set_user_ban(int(tid), True)
+                if ok:
+                    await edit_or_send(event, target, f"🚫 Пользователь `{tid}` заблокирован.", build_admin_panel_attachment(user_id))
+                else:
+                    await edit_or_send(event, target, "❌ Не удалось (админ или не найден).", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_unban_dynamic:"):
+            if not is_admin(user_id):
+                return
+            tid = payload.split(":", 1)[1] if ":" in payload else ""
+            if tid.isdigit():
+                ok = set_user_ban(int(tid), False)
+                await edit_or_send(event, target, f"✅ Пользователь `{tid}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_grant_days:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            target_id = parts[1] if len(parts) > 1 else ""
+            days_str = parts[2] if len(parts) > 2 else "0"
+            if not target_id.isdigit() or not days_str.lstrip("-").isdigit():
+                await edit_or_send(event, target, "❌ Некорректные данные.", build_admin_panel_attachment(user_id))
+                return
             tg = int(target_id)
-            ok = set_user_ban(tg, False)
-            await edit_or_send(event, target, f"✅ Пользователь `{tg}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
-        else:
-            await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
-    elif payload == "admin_grant_menu":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, {"wait": "admin_grant_id"})
-        await edit_or_send(
-            event, target,
-            "🎁 **Выдать подписку**\nВведи ID пользователя, которому хочешь выдать подписку.",
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload.startswith("admin_grant_days:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        parts = payload.split(":")
-        if len(parts) >= 3 and parts[1].isdigit() and parts[2].lstrip("-").isdigit():
-            tg = int(parts[1])
-            days = int(parts[2])
+            days = int(days_str)
             until = grant_subscription(tg, days)
             label = "♾ навсегда" if days <= 0 else f"+{days} дн."
             try:
                 await bot.send_message(
                     user_id=tg,
-                    text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! 💎",
+                    text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! Приятного пользования! 💎",
                 )
             except Exception as send_err:  # noqa: BLE001
                 logger.warning("Не удалось уведомить %s о подарке: %s", tg, send_err)
             record_event("grant", f"admin={user_id} target={tg} days={days}")
-            await edit_or_send(event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).", build_admin_panel_attachment(user_id))
-    elif payload.startswith("admin_ban_dynamic:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        tid = payload.split(":", 1)[1] if ":" in payload else ""
-        if tid.isdigit():
-            ok = set_user_ban(int(tid), True)
-            if ok:
-                await edit_or_send(event, target, f"🚫 Пользователь `{tid}` заблокирован.", build_admin_panel_attachment(user_id))
-            else:
-                await edit_or_send(event, target, "❌ Не удалось (админ или не найден).", build_admin_panel_attachment(user_id))
-    elif payload.startswith("admin_unban_dynamic:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        tid = payload.split(":", 1)[1] if ":" in payload else ""
-        if tid.isdigit():
-            ok = set_user_ban(int(tid), False)
-            await edit_or_send(event, target, f"✅ Пользователь `{tid}` разблокирован." if ok else "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
-    elif payload.startswith("admin_grant_days:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        parts = payload.split(":")
-        target_id = parts[1] if len(parts) > 1 else ""
-        days_str = parts[2] if len(parts) > 2 else "0"
-        if not target_id.isdigit() or not days_str.lstrip("-").isdigit():
-            await edit_or_send(event, target, "❌ Некорректные данные.", build_admin_panel_attachment(user_id))
-            return
-        tg = int(target_id)
-        days = int(days_str)
-        until = grant_subscription(tg, days)
-        label = "♾ навсегда" if days <= 0 else f"+{days} дн."
-        try:
-            await bot.send_message(
-                user_id=tg,
-                text=f"🎁 Владелец подарил тебе подписку **{label}** в {BOT_NAME}! Приятного пользования! 💎",
-            )
-        except Exception as send_err:  # noqa: BLE001
-            logger.warning("Не удалось уведомить %s о подарке: %s", tg, send_err)
-        record_event("grant", f"admin={user_id} target={tg} days={days}")
-        await edit_or_send(
-            event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).",
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload in ("admin_winback_toggle", "admin_winback"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        new_val = not get_bool_setting("flag_winback", True)
-        set_bool_setting("flag_winback", new_val)
-        await edit_or_send(event, target, f"🧲 Авто-дожим: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
-    elif payload in ("admin_antispam_toggle", "admin_antispam"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        new_val = not get_bool_setting("flag_antispam", True)
-        set_bool_setting("flag_antispam", new_val)
-        await edit_or_send(
-            event, target,
-            f"🛡️ Анти-спам: **{'Вкл' if new_val else 'Выкл'}**.\n"
-            f"Срабатываний защиты: **{count_antispam_triggers()}**.",
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload == "admin_backup":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        try:
-            import shutil
-            import tempfile as _tf
-            tmp = os.path.join(_tf.gettempdir(), "ai_companion_backup.db")
-            shutil.copyfile(DB_PATH, tmp)
-            with open(tmp, "rb") as f:
-                data = f.read()
-            await bot.send_message(
-                user_id=ADMIN_ID,
-                text="💾 **Бэкап базы данных**",
-                attachments=[InputMediaBuffer(data, filename="ai_companion_bot.db", type="file")],
-            )
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            await edit_or_send(event, target, "💾 Бэкап отправлен тебе в чат.", build_admin_panel_attachment(user_id))
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Не удалось сделать бэкап БД: %s", exc)
-            await edit_or_send(event, target, "❌ Не удалось сделать бэкап БД.", build_admin_panel_attachment(user_id))
-    elif payload == "admin_usage":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        await edit_or_send(event, target, get_usage_report(), build_admin_panel_attachment(user_id))
-    elif payload == "admin_promo":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, {"wait": "admin_promo_code"})
-        await edit_or_send(
-            event, target,
-            "🎟 **Создать промокод**\nВведи слово промокода (латиница/цифры), затем формат "
-            "`СЛОВО, дней, лимит_активаций` (например: `BONUS, 3, 10`).\n\n"
-            + get_promocode_list(),
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload == "admin_prices":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        await edit_or_send(event, target, get_prices_manage_text(), build_prices_attachment())
-    elif payload.startswith("admin_price_set:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        parts = payload.split(":")
-        key = parts[1] if len(parts) > 1 else ""
-        val = parts[2] if len(parts) > 2 else ""
-        mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
-        skey = mapping.get(key)
-        if skey and val.lstrip("-").isdigit():
-            set_setting(skey, str(int(val)))
-            await edit_or_send(event, target, f"💰 Цена обновлена. {get_prices_manage_text()}", build_prices_attachment())
-        else:
-            await edit_or_send(event, target, "❌ Некорректная цена.", build_prices_attachment())
-    elif payload.startswith("admin_price_ask:"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        key = payload.split(":", 1)[1]
-        label = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс", "mode": "🧩 PRO-роль"}.get(key, key)
-        set_ui_state(user_id, {"wait": "admin_price_val", "price_key": key, "price_label": label})
-        await edit_or_send(
-            event, target,
-            f"💰 Введи новую цену для тарифа «{label}» числом (в рублях).",
-            build_prices_attachment(),
-        )
-    elif payload == "admin_notif":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        p = get_bool_setting("flag_notify_payment", True)
-        n = get_bool_setting("flag_notify_newuser", False)
-        await edit_or_send(
-            event, target,
-            "🔔 **Уведомления владельцу**\n"
-            f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
-            f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
-            build_notif_attachment(),
-        )
-    elif payload in ("admin_notif_toggle_payment", "admin_notif_toggle_newuser"):
-        if str(user_id) != str(ADMIN_ID):
-            return
-        if payload == "admin_notif_toggle_payment":
-            set_bool_setting("flag_notify_payment", not get_bool_setting("flag_notify_payment", True))
-        else:
-            set_bool_setting("flag_notify_newuser", not get_bool_setting("flag_notify_newuser", False))
-        p = get_bool_setting("flag_notify_payment", True)
-        n = get_bool_setting("flag_notify_newuser", False)
-        await edit_or_send(
-            event, target,
-            "🔔 **Уведомления владельцу**\n"
-            f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
-            f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
-            build_notif_attachment(),
-        )
-    elif payload == "admin_maint":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        cur = get_bool_setting("flag_maintenance", False)
-        new_val = not cur
-        set_bool_setting("flag_maintenance", new_val)
-        await edit_or_send(event, target, f"🔧 Режим техработ: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
-    elif payload == "admin_broadcast":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, {"wait": "admin_broadcast_segment"})
-        await edit_or_send(
-            event, target,
-            "📢 **Умная рассылка**\nВыбери сегмент получателей:",
-            build_broadcast_segment_attachment(),
-        )
-    elif payload == "admin_broadcast_all":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "all"})
-        await edit_or_send(event, target, "📨 Введи текст рассылки (или пришли фото с подписью).", build_admin_panel_attachment(user_id))
-    elif payload == "admin_broadcast_expired":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "expired"})
-        await edit_or_send(event, target, "📨 Введи текст рассылки для тех, у кого закончился триал / нет подписки.", build_admin_panel_attachment(user_id))
-    elif payload == "admin_proceed_broadcast":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        st = get_ui_state(user_id)
-        message = st.get("message", "")
-        segment = st.get("segment", "all")
-        set_ui_state(user_id, None)
-        sent, skipped, failed = await broadcast_segment_message(segment, message)
-        record_event("broadcast", f"segment={segment} sent={sent} skipped={skipped} failed={failed}")
-        await edit_or_send(
-            event, target,
-            f"📢 Рассылка завершена.\n• Отправлено: **{sent}**\n• Пропущено: **{skipped}**\n• Ошибки: **{failed}**",
-            build_admin_panel_attachment(user_id),
-        )
-    elif payload == "admin_broadcast_cancel":
-        if str(user_id) != str(ADMIN_ID):
-            return
-        set_ui_state(user_id, None)
-        await edit_or_send(event, target, "📢 Рассылка отменена.", build_admin_panel_attachment(user_id))
-    elif payload in ("refund:menu", "refund:start"):
-        payment = get_last_successful_payment(user_id)
-        if payload == "refund:start":
-            if not payment:
-                set_ui_state(user_id, None)
-                await edit_or_send(
-                    event, target, get_refund_menu_text(user), build_refund_menu_attachment(user, False)
-                )
-            else:
-                set_ui_state(user_id, {"wait": "refund_reason", "payment_id": payment["payment_id"]})
-                await edit_or_send(
-                    event, target,
-                    f"💳 Отлично! Напиши, пожалуйста, краткую причину возврата\n"
-                    f"(например: «передумал», «оплатил случайно», «не понравилось»).\n\n"
-                    f"Платёж: **{payment['amount']} ₽** · `{payment['item_type']}`.",
-                    build_refund_cancel_only_attachment(),
-                )
-        else:
-            set_ui_state(user_id, None)
             await edit_or_send(
-                event, target, get_refund_menu_text(user),
-                build_refund_menu_attachment(user, bool(payment)),
+                event, target, f"✅ Подписка выдана `{tg}` на **{label}** (до {format_dt_ru(until)}).",
+                build_admin_panel_attachment(user_id),
             )
-    elif payload == "refund:cancel":
-        set_ui_state(user_id, None)
-        await edit_or_send(event, target, "🌿 Возврат отменён.", build_refund_menu_attachment(user, True))
-    elif payload == "refund:confirm":
-        try:
-            state = get_ui_state(user_id)
-            payment_id = state.get("payment_id")
-            reason = state.get("reason", "")
-            payment = None
-            if payment_id:
-                with db() as conn:
-                    row = conn.execute(
-                        "SELECT * FROM payments WHERE payment_id = ? AND user_id = ?",
-                        (payment_id, user_id),
-                    ).fetchone()
-                    payment = dict(row) if row else None
-            if not payment:
+        elif payload.startswith("admin_grant_trial:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            target_id = parts[1] if len(parts) > 1 else ""
+            if not target_id.isdigit():
+                await edit_or_send(
+                    event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id)
+                )
+                return
+            tg = int(target_id)
+            until = grant_trial(tg, TRIAL_DAYS)
+            record_event("grant_trial", f"admin={user_id} target={tg} days={TRIAL_DAYS}")
+            try:
+                await bot.send_message(
+                    user_id=tg,
+                    text=f"🎁 Владелец выдал тебе заново **7-дневный пробный период** в {BOT_NAME}! Наслаждайся! 💎",
+                )
+            except Exception as send_err:  # noqa: BLE001
+                logger.warning("Не удалось уведомить %s о новом триале: %s", tg, send_err)
+            await edit_or_send(
+                event, target,
+                f"✅ Пробный период `{tg}` сброшен на **7 дней** (до {format_dt_ru(until)}).",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload in ("admin_winback_toggle", "admin_winback"):
+            if not is_admin(user_id):
+                return
+            new_val = not get_bool_setting("flag_winback", True)
+            set_bool_setting("flag_winback", new_val)
+            await edit_or_send(event, target, f"🧲 Авто-дожим: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
+        elif payload in ("admin_antispam_toggle", "admin_antispam"):
+            if not is_admin(user_id):
+                return
+            new_val = not get_bool_setting("flag_antispam", True)
+            set_bool_setting("flag_antispam", new_val)
+            await edit_or_send(
+                event, target,
+                f"🛡️ Анти-спам: **{'Вкл' if new_val else 'Выкл'}**.\n"
+                f"Срабатываний защиты: **{count_antispam_triggers()}**.",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload == "admin_backup":
+            if not is_admin(user_id):
+                return
+            try:
+                import shutil
+                import tempfile as _tf
+                tmp = os.path.join(_tf.gettempdir(), "ai_companion_backup.db")
+                shutil.copyfile(DB_PATH, tmp)
+                with open(tmp, "rb") as f:
+                    data = f.read()
+                await bot.send_message(
+                    user_id=ADMIN_ID,
+                    text="💾 **Бэкап базы данных**",
+                    attachments=[InputMediaBuffer(data, filename="ai_companion_bot.db", type="file")],
+                )
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                await edit_or_send(event, target, "💾 Бэкап отправлен тебе в чат.", build_admin_panel_attachment(user_id))
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Не удалось сделать бэкап БД: %s", exc)
+                await edit_or_send(event, target, "❌ Не удалось сделать бэкап БД.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_usage":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_usage_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_promo":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_promo_code"})
+            await edit_or_send(
+                event, target,
+                "🎟 **Создать промокод**\nВведи слово промокода (латиница/цифры), затем формат "
+                "`СЛОВО, дней, лимит_активаций` (например: `BONUS, 3, 10`).\n\n"
+                + get_promocode_list(),
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload == "admin_prices":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_prices_manage_text(), build_prices_attachment())
+        elif payload.startswith("admin_price_set:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            key = parts[1] if len(parts) > 1 else ""
+            val = parts[2] if len(parts) > 2 else ""
+            mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
+            skey = mapping.get(key)
+            if skey and val.lstrip("-").isdigit():
+                set_setting(skey, str(int(val)))
+                await edit_or_send(event, target, f"💰 Цена обновлена. {get_prices_manage_text()}", build_prices_attachment())
+            else:
+                await edit_or_send(event, target, "❌ Некорректная цена.", build_prices_attachment())
+        elif payload.startswith("admin_price_ask:"):
+            if not is_admin(user_id):
+                return
+            key = payload.split(":", 1)[1]
+            label = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс", "mode": "🧩 PRO-роль"}.get(key, key)
+            set_ui_state(user_id, {"wait": "admin_price_val", "price_key": key, "price_label": label})
+            await edit_or_send(
+                event, target,
+                f"💰 Введи новую цену для тарифа «{label}» числом (в рублях).",
+                build_prices_attachment(),
+            )
+        elif payload == "admin_notif":
+            if not is_admin(user_id):
+                return
+            p = get_bool_setting("flag_notify_payment", True)
+            n = get_bool_setting("flag_notify_newuser", False)
+            await edit_or_send(
+                event, target,
+                "🔔 **Уведомления владельцу**\n"
+                f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
+                f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
+                build_notif_attachment(),
+            )
+        elif payload in ("admin_notif_toggle_payment", "admin_notif_toggle_newuser"):
+            if not is_admin(user_id):
+                return
+            if payload == "admin_notif_toggle_payment":
+                set_bool_setting("flag_notify_payment", not get_bool_setting("flag_notify_payment", True))
+            else:
+                set_bool_setting("flag_notify_newuser", not get_bool_setting("flag_notify_newuser", False))
+            p = get_bool_setting("flag_notify_payment", True)
+            n = get_bool_setting("flag_notify_newuser", False)
+            await edit_or_send(
+                event, target,
+                "🔔 **Уведомления владельцу**\n"
+                f"• Новые покупки: {'✅ Вкл' if p else '❌ Выкл'}\n"
+                f"• Новые пользователи: {'✅ Вкл' if n else '❌ Выкл'}",
+                build_notif_attachment(),
+            )
+        elif payload == "admin_maint":
+            if not is_admin(user_id):
+                return
+            cur = get_bool_setting("flag_maintenance", False)
+            new_val = not cur
+            set_bool_setting("flag_maintenance", new_val)
+            await edit_or_send(event, target, f"🔧 Режим техработ: **{'Вкл' if new_val else 'Выкл'}**.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_broadcast":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_broadcast_segment"})
+            await edit_or_send(
+                event, target,
+                "📢 **Умная рассылка**\nВыбери сегмент получателей:",
+                build_broadcast_segment_attachment(),
+            )
+        elif payload == "admin_broadcast_all":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "all"})
+            await edit_or_send(event, target, "📨 Введи текст рассылки (или пришли фото с подписью).", build_admin_panel_attachment(user_id))
+        elif payload == "admin_broadcast_expired":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_broadcast_text", "segment": "expired"})
+            await edit_or_send(event, target, "📨 Введи текст рассылки для тех, у кого закончился триал / нет подписки.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_proceed_broadcast":
+            if not is_admin(user_id):
+                return
+            st = get_ui_state(user_id)
+            message = st.get("message", "")
+            segment = st.get("segment", "all")
+            set_ui_state(user_id, None)
+            sent, skipped, failed = await broadcast_segment_message(segment, message)
+            record_event("broadcast", f"segment={segment} sent={sent} skipped={skipped} failed={failed}")
+            await edit_or_send(
+                event, target,
+                f"📢 Рассылка завершена.\n• Отправлено: **{sent}**\n• Пропущено: **{skipped}**\n• Ошибки: **{failed}**",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload == "admin_broadcast_cancel":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, None)
+            await edit_or_send(event, target, "📢 Рассылка отменена.", build_admin_panel_attachment(user_id))
+        elif payload in ("refund:menu", "refund:start"):
+            payment = get_last_successful_payment(user_id)
+            if payload == "refund:start":
+                if not payment:
+                    set_ui_state(user_id, None)
+                    await edit_or_send(
+                        event, target, get_refund_menu_text(user), build_refund_menu_attachment(user, False)
+                    )
+                else:
+                    set_ui_state(user_id, {"wait": "refund_reason", "payment_id": payment["payment_id"]})
+                    await edit_or_send(
+                        event, target,
+                        f"💳 Отлично! Напиши, пожалуйста, краткую причину возврата\n"
+                        f"(например: «передумал», «оплатил случайно», «не понравилось»).\n\n"
+                        f"Платёж: **{payment['amount']} ₽** · `{payment['item_type']}`.",
+                        build_refund_cancel_only_attachment(),
+                    )
+            else:
                 set_ui_state(user_id, None)
                 await edit_or_send(
-                    event, target, "Не нашёл подходящий платёж для возврата.",
-                    build_main_menu_attachment(user_id),
+                    event, target, get_refund_menu_text(user),
+                    build_refund_menu_attachment(user, bool(payment)),
                 )
-            else:
-                set_ui_state(user_id, {"wait": "refund_processing", "payment_id": payment_id, "reason": reason})
-                result = await process_refund_for_user(user_id, payment, reason)
-                if result["kind"] == "done":
-                    set_ui_state(user_id, None)
-                    note = result["text"] or ""
-                    await edit_or_send(
-                        event, target,
-                        f"✅ Возврат **{payment['amount']} ₽** оформлен. Деньги вернутся на счёт оплаты в течение 3–10 дней."
-                        f"{note}\nАктивная подписка снята. Если что-то ещё — я здесь! 🌸",
-                        build_main_menu_attachment(user_id),
-                    )
-                elif result["kind"] == "manual":
-                    set_ui_state(user_id, None)
-                    # Заявка администратору.
-                    msg = (
-                        f"💳 **Заявка на возврат**\n"
-                        f"• Пользователь: `{user_id}`\n"
-                        f"• Платёж: `{payment['payment_id']}`\n"
-                        f"• Сумма: **{payment['amount']} ₽**\n"
-                        f"• Позиция: `{payment['item_type']}`\n"
-                        f"• Причина: {reason or '—'}\n"
-                        f"• Время: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
-                    )
+        elif payload == "refund:cancel":
+            set_ui_state(user_id, None)
+            await edit_or_send(event, target, "🌿 Возврат отменён.", build_refund_menu_attachment(user, True))
+        elif payload == "refund:confirm":
+            try:
+                state = get_ui_state(user_id)
+                payment_id = state.get("payment_id")
+                reason = state.get("reason", "")
+                payment = None
+                if payment_id:
                     with db() as conn:
-                        r = conn.execute(
-                            "SELECT id FROM refunds WHERE user_id = ? AND payment_id = ? "
-                            "ORDER BY id DESC LIMIT 1", (user_id, payment["payment_id"]),
+                        row = conn.execute(
+                            "SELECT * FROM payments WHERE payment_id = ? AND user_id = ?",
+                            (payment_id, user_id),
                         ).fetchone()
-                    refund_id = int(r["id"]) if r else 0
-                    if ADMIN_ID:
-                        try:
-                            await bot.send_message(
-                                user_id=ADMIN_ID,
-                                text=msg,
-                                attachments=[build_refund_admin_attachment(refund_id)],
-                            )
-                        except Exception as exc:  # noqa: BLE001
-                            logger.error("Не удалось отправить заявку админу: %s", exc)
+                        payment = dict(row) if row else None
+                if not payment:
+                    set_ui_state(user_id, None)
                     await edit_or_send(
-                        event, target,
-                        "📨 Заявка на возврат отправлена администратору. Он проверит её вручную "
-                        "и пришлёт результат сюда. Обычно это занимает немного времени. 🌸",
+                        event, target, "Не нашёл подходящий платёж для возврата.",
                         build_main_menu_attachment(user_id),
                     )
                 else:
-                    set_ui_state(user_id, None)
-                    await edit_or_send(
-                        event, target,
-                        f"⚠️ Не удалось оформить автовозврат ({result['text']}).\n"
-                        "Мы передали заявку администратору — он решит вопрос вручную.",
-                        build_main_menu_attachment(user_id),
-                    )
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Ошибка возврата: %s", exc)
-            set_ui_state(user_id, None)
+                    set_ui_state(user_id, {"wait": "refund_processing", "payment_id": payment_id, "reason": reason})
+                    result = await process_refund_for_user(user_id, payment, reason)
+                    if result["kind"] == "done":
+                        set_ui_state(user_id, None)
+                        note = result["text"] or ""
+                        await edit_or_send(
+                            event, target,
+                            f"✅ Возврат **{payment['amount']} ₽** оформлен. Деньги вернутся на счёт оплаты в течение 3–10 дней."
+                            f"{note}\nАктивная подписка снята. Если что-то ещё — я здесь! 🌸",
+                            build_main_menu_attachment(user_id),
+                        )
+                    elif result["kind"] == "manual":
+                        set_ui_state(user_id, None)
+                        # Заявка администратору.
+                        msg = (
+                            f"💳 **Заявка на возврат**\n"
+                            f"• Пользователь: `{user_id}`\n"
+                            f"• Платёж: `{payment['payment_id']}`\n"
+                            f"• Сумма: **{payment['amount']} ₽**\n"
+                            f"• Позиция: `{payment['item_type']}`\n"
+                            f"• Причина: {reason or '—'}\n"
+                            f"• Время: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+                        )
+                        with db() as conn:
+                            r = conn.execute(
+                                "SELECT id FROM refunds WHERE user_id = ? AND payment_id = ? "
+                                "ORDER BY id DESC LIMIT 1", (user_id, payment["payment_id"]),
+                            ).fetchone()
+                        refund_id = int(r["id"]) if r else 0
+                        if ADMIN_ID:
+                            try:
+                                await bot.send_message(
+                                    user_id=ADMIN_ID,
+                                    text=msg,
+                                    attachments=[build_refund_admin_attachment(refund_id)],
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                logger.error("Не удалось отправить заявку админу: %s", exc)
+                        await edit_or_send(
+                            event, target,
+                            "📨 Заявка на возврат отправлена администратору. Он проверит её вручную "
+                            "и пришлёт результат сюда. Обычно это занимает немного времени. 🌸",
+                            build_main_menu_attachment(user_id),
+                        )
+                    else:
+                        set_ui_state(user_id, None)
+                        await edit_or_send(
+                            event, target,
+                            f"⚠️ Не удалось оформить автовозврат ({result['text']}).\n"
+                            "Мы передали заявку администратору — он решит вопрос вручную.",
+                            build_main_menu_attachment(user_id),
+                        )
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Ошибка возврата: %s", exc)
+                set_ui_state(user_id, None)
+                await edit_or_send(
+                    event, target, "Что-то пошло не так при возврате. Попробуй позже.",
+                    build_main_menu_attachment(user_id),
+                )
+        elif payload == "promo:enter":
+            set_ui_state(user_id, {"wait": "promo_code"})
             await edit_or_send(
-                event, target, "Что-то пошло не так при возврате. Попробуй позже.",
+                event, target,
+                "🎟 Введи промокод следующим сообщением (латиница/цифры).",
                 build_main_menu_attachment(user_id),
             )
-    elif payload == "promo:enter":
-        set_ui_state(user_id, {"wait": "promo_code"})
-        await edit_or_send(
-            event, target,
-            "🎟 Введи промокод следующим сообщением (латиница/цифры).",
-            build_main_menu_attachment(user_id),
-        )
-    elif payload == "open_profile":
-        await edit_or_send(event, target, get_profile_text(user), build_profile_attachment())
-    elif payload.startswith("admin_refund:"):
-        if not is_admin(user_id):
-            return
-        parts = payload.split(":")
-        if len(parts) == 3 and parts[2].isdigit():
-            refund_id = int(parts[2])
-            approve = parts[1] == "ok"
-            note = await resolve_refund(refund_id, user_id, approve)
-            await edit_or_send(
-                event, target, note, build_admin_panel_attachment(user_id),
-            )
-    elif payload == "feature:avatar":
-        set_ui_state(user_id, {"wait": "avatar_style"})
-        await edit_or_send(
-            event, target,
-            "🖼 **Генератор аватарок**\nВыбери стиль, а потом напиши описание персонажа — "
-            "и я нарисую твою аватарку!",
-            build_avatar_style_attachment(),
-        )
-    elif payload.startswith("avatar_style:"):
-        style_key = payload.split(":", 1)[1]
-        set_ui_state(user_id, {"wait": "avatar_desc", "style": style_key})
-        await edit_or_send(
-            event, target,
-            f"🎨 Стиль **{AVATAR_STYLES.get(style_key, 'Аниме')}**! Теперь напиши, кого рисовать: "
-            "например, «девочку-кошку в космосе» или «героя-самурая с мечом».",
-            build_features_attachment(user_id),
-        )
-    elif payload == "feature:meme":
-        set_ui_state(user_id, {"wait": "meme_desc"})
-        await edit_or_send(
-            event, target,
-            "😂 **Генератор мемов**\nОпиши ситуацию (например: «готовлюсь к экзамену за ночь»), "
-            "а я придумаю смешную подпись и нарисую картинку!",
-            build_features_attachment(user_id),
-        )
-    elif payload == "feature:explain":
-        set_ui_state(user_id, {"wait": "explain_topic"})
-        await edit_or_send(
-            event, target,
-            "🧠 **Объясни на пальцах**\nНапиши тему, которую хочешь понять "
-            "(например: «закон Ньютона», «квадратные уравнения», «фотосинтез»). "
-            "Объясню за 30 секунд на примере Minecraft и Brawl Stars!",
-            build_features_attachment(user_id),
-        )
-    elif payload == "feature:roast":
-        set_ui_state(user_id, {"wait": "roast_name"})
-        await edit_or_send(
-            event, target,
-            "🔥 **Дружеская прожарка**\nНапиши имя или ситуацию (например: «я проспал будильник», "
-            "«мой характер»), и я сделаю тёплую, без обид прожарку!",
-            build_features_attachment(user_id),
-        )
-    elif payload == "feature:compat":
-        set_ui_state(user_id, {"wait": "compat_names"})
-        await edit_or_send(
-            event, target,
-            "🧩 **Кто мы в игре**\nНапиши своё имя и имя друга через запятую или через «и» "
-            "(например: «Лёша и Маша»), и я придумаю ваш дуэт, совместимость и нарисую "
-            "совместную карточку!",
-            build_features_attachment(user_id),
-        )
-    elif payload == "open_templates":
-        track_usage(user_id, "templates")
-        await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
-    elif payload == "open_leaders":
-        await edit_or_send(event, target, get_top_leaders(), build_profile_attachment())
-    elif payload == "quick:speak":
-        last = get_last_reply(user_id)
-        if not last:
+        elif payload == "open_profile":
+            await edit_or_send(event, target, get_profile_text(user), build_profile_attachment())
+        elif payload.startswith("admin_refund:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            if len(parts) == 3 and parts[2].isdigit():
+                refund_id = int(parts[2])
+                approve = parts[1] == "ok"
+                note = await resolve_refund(refund_id, user_id, approve)
+                await edit_or_send(
+                    event, target, note, build_admin_panel_attachment(user_id),
+                )
+        elif payload == "feature:avatar":
+            set_ui_state(user_id, {"wait": "avatar_style"})
             await edit_or_send(
                 event, target,
-                "Пока нет последнего ответа, чтобы его озвучить. Напиши мне что-нибудь — "
-                "и я пришлю голосовое с ответом. 🌸",
+                "🖼 **Генератор аватарок**\nВыбери стиль, а потом напиши описание персонажа — "
+                "и я нарисую твою аватарку!",
+                build_avatar_style_attachment(),
+            )
+        elif payload.startswith("avatar_style:"):
+            style_key = payload.split(":", 1)[1]
+            set_ui_state(user_id, {"wait": "avatar_desc", "style": style_key})
+            await edit_or_send(
+                event, target,
+                f"🎨 Стиль **{AVATAR_STYLES.get(style_key, 'Аниме')}**! Теперь напиши, кого рисовать: "
+                "например, «девочку-кошку в космосе» или «героя-самурая с мечом».",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:meme":
+            set_ui_state(user_id, {"wait": "meme_desc"})
+            await edit_or_send(
+                event, target,
+                "😂 **Генератор мемов**\nОпиши ситуацию (например: «готовлюсь к экзамену за ночь»), "
+                "а я придумаю смешную подпись и нарисую картинку!",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:explain":
+            set_ui_state(user_id, {"wait": "explain_topic"})
+            await edit_or_send(
+                event, target,
+                "🧠 **Объясни на пальцах**\nНапиши тему, которую хочешь понять "
+                "(например: «закон Ньютона», «квадратные уравнения», «фотосинтез»). "
+                "Объясню за 30 секунд на примере Minecraft и Brawl Stars!",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:roast":
+            set_ui_state(user_id, {"wait": "roast_name"})
+            await edit_or_send(
+                event, target,
+                "🔥 **Дружеская прожарка**\nНапиши имя или ситуацию (например: «я проспал будильник», "
+                "«мой характер»), и я сделаю тёплую, без обид прожарку!",
+                build_features_attachment(user_id),
+            )
+        elif payload == "feature:compat":
+            set_ui_state(user_id, {"wait": "compat_names"})
+            await edit_or_send(
+                event, target,
+                "🧩 **Кто мы в игре**\nНапиши своё имя и имя друга через запятую или через «и» "
+                "(например: «Лёша и Маша»), и я придумаю ваш дуэт, совместимость и нарисую "
+                "совместную карточку!",
+                build_features_attachment(user_id),
+            )
+        elif payload == "open_templates":
+            track_usage(user_id, "templates")
+            await edit_or_send(event, target, TEMPLATES_TEXT, build_templates_attachment(user_id))
+        elif payload == "open_leaders":
+            await edit_or_send(event, target, get_top_leaders(), build_profile_attachment())
+        elif payload == "quick:speak":
+            last = get_last_reply(user_id)
+            if not last:
+                await edit_or_send(
+                    event, target,
+                    "Пока нет последнего ответа, чтобы его озвучить. Напиши мне что-нибудь — "
+                    "и я пришлю голосовое с ответом. 🌸",
+                    build_main_menu_attachment(user_id),
+                )
+            else:
+                await edit_or_send(
+                    event, target, "🔊 Озвучиваю последний ответ… одну секунду.", None,
+                )
+                await send_voice_of_reply(target, last)
+        elif payload in ("quick:shorter", "quick:simpler"):
+            last = get_last_reply(user_id)
+            if not last:
+                await edit_or_send(
+                    event, target,
+                    "Пока нет последнего ответа для переработки. Напиши мне что-нибудь — и я "
+                    "сразу смогу сделать короче или проще. 🌸",
+                    build_main_menu_attachment(user_id),
+                )
+            else:
+                clear_last_reply(user_id)
+                label = "«Короче»" if payload == "quick:shorter" else "«Проще»"
+                await edit_or_send(
+                    event, target,
+                    f"✂️ Делаю {label}… одну секунду.",
+                    None,
+                )
+                new_text = (
+                    await rewrite_shorter(user_id, last)
+                    if payload == "quick:shorter"
+                    else await rewrite_simpler(user_id, last)
+                )
+                await send_text(target, balance_markdown(new_text), [build_main_menu_attachment(user_id)])
+        elif payload in ("tmpl:summary", "tmpl:polish", "tmpl:fix", "tmpl:dictate"):
+            mapping = {
+                "tmpl:summary": ("summary", "📄 Пришли текст — выделю главное."),
+                "tmpl:polish": ("polish", "✨ Пришли черновик сообщения — перепишу красиво и вежливо."),
+                "tmpl:fix": ("fix", "🔤 Пришли текст — проверю орфографию и пунктуацию."),
+                "tmpl:dictate": ("dictate", "🗣 Запиши голосовое или пришли текст — оформлю как список задач / конспект."),
+            }
+            wait_key, hint = mapping[payload]
+            set_ui_state(user_id, {"wait": f"tmpl_{wait_key}"})
+            await edit_or_send(event, target, hint, build_templates_attachment(user_id))
+        elif payload == "open_features":
+            track_usage(user_id, "features")
+            await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
+        elif payload == "admin_visits":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_admin_visits_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_sales":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_admin_sales_report(), build_admin_panel_attachment(user_id))
+        elif payload == "draw_hint":
+            set_awaiting_draw(user_id, True)
+            await edit_or_send(
+                event, target,
+                "🎨 Хорошо! Просто напиши следующим сообщением, что нарисовать, — "
+                "я сразу возьмусь за кисть.\n\n"
+                "Например: «кот-космонавт в неоновом космосе» или "
+                "«тёплая иллюстрация: девушка с ноутбуком в кофейне».\n"
+                "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸\n"
+                "Передумал(а)? Нажми «🌸 Меню» или напиши любую другую просьбу.",
                 build_main_menu_attachment(user_id),
             )
-        else:
-            await edit_or_send(
-                event, target, "🔊 Озвучиваю последний ответ… одну секунду.", None,
-            )
-            await send_voice_of_reply(target, last)
-    elif payload in ("quick:shorter", "quick:simpler"):
-        last = get_last_reply(user_id)
-        if not last:
+        elif payload == "main_menu":
             await edit_or_send(
                 event, target,
-                "Пока нет последнего ответа для переработки. Напиши мне что-нибудь — и я "
-                "сразу смогу сделать короче или проще. 🌸",
+                f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
                 build_main_menu_attachment(user_id),
             )
-        else:
-            clear_last_reply(user_id)
-            label = "«Короче»" if payload == "quick:shorter" else "«Проще»"
+        elif payload == "trial_status":
+            await edit_or_send(event, target, get_trial_status_view(user), build_trial_attachment())
+        elif payload == "open_tariffs":
+            await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
+        elif payload == "open_reviews":
+            await edit_or_send(event, target, get_reviews_text(user), build_reviews_attachment(user_id))
+        elif payload == "daily_bonus":
+            result = claim_daily_bonus(user_id)
+            if result is None:
+                fresh = get_or_create_user(user_id, chat_id or 0)
+                await edit_or_send(
+                    event, target,
+                    f"🎁 Бонус на сегодня уже забран!\nВ запасе **{extra_quota(fresh)}** сообщ.\n"
+                    "Новый бонус появится завтра — серия не должна прерываться. 🌸",
+                    build_bonus_attachment(fresh),
+                )
+            else:
+                streak, amount = result
+                rewards = claim_streak_rewards(user_id, streak)
+                fresh = get_or_create_user(user_id, chat_id or 0)
+                reward_suffix = "\n" + "\n".join(rewards) if rewards else ""
+                await edit_or_send(
+                    event, target,
+                    f"🎉 Бонус забран: **+{amount} сообщений** сверх лимита!\n"
+                    f"Серия подряд: **{streak}** дн. Теперь в запасе **{extra_quota(fresh)}** сообщ. "
+                    "Заходи завтра — станет ещё больше. 🌸" + reward_suffix,
+                    build_bonus_attachment(fresh),
+                )
+        elif payload == "open_refer":
+            await edit_or_send(event, target, get_refer_text(user), build_refer_attachment(user))
+        elif payload in ("fb:good", "fb:bad"):
+            save_feedback(user_id, 1 if payload == "fb:good" else -1, source="rating")
             await edit_or_send(
                 event, target,
-                f"✂️ Делаю {label}… одну секунду.",
-                None,
+                "🌸 Спасибо, что оценил(а)! Если хочешь, расскажи пару словами, что понравилось "
+                "или что стоит исправить — я передам это создателю.",
+                build_feedback_attachment(),
             )
-            new_text = (
-                await rewrite_shorter(user_id, last)
-                if payload == "quick:shorter"
-                else await rewrite_simpler(user_id, last)
-            )
-            await send_text(target, balance_markdown(new_text), [build_main_menu_attachment(user_id)])
-    elif payload in ("tmpl:summary", "tmpl:polish", "tmpl:fix", "tmpl:dictate"):
-        mapping = {
-            "tmpl:summary": ("summary", "📄 Пришли текст — выделю главное."),
-            "tmpl:polish": ("polish", "✨ Пришли черновик сообщения — перепишу красиво и вежливо."),
-            "tmpl:fix": ("fix", "🔤 Пришли текст — проверю орфографию и пунктуацию."),
-            "tmpl:dictate": ("dictate", "🗣 Запиши голосовое или пришли текст — оформлю как список задач / конспект."),
-        }
-        wait_key, hint = mapping[payload]
-        set_ui_state(user_id, {"wait": f"tmpl_{wait_key}"})
-        await edit_or_send(event, target, hint, build_templates_attachment(user_id))
-    elif payload == "open_features":
-        track_usage(user_id, "features")
-        await edit_or_send(event, target, FEATURES_TEXT, build_features_attachment(user_id))
-    elif payload == "admin_visits":
-        if not is_admin(user_id):
-            return
-        await edit_or_send(event, target, get_admin_visits_report(), build_admin_panel_attachment(user_id))
-    elif payload == "admin_sales":
-        if not is_admin(user_id):
-            return
-        await edit_or_send(event, target, get_admin_sales_report(), build_admin_panel_attachment(user_id))
-    elif payload == "draw_hint":
-        set_awaiting_draw(user_id, True)
-        await edit_or_send(
-            event, target,
-            "🎨 Хорошо! Просто напиши следующим сообщением, что нарисовать, — "
-            "я сразу возьмусь за кисть.\n\n"
-            "Например: «кот-космонавт в неоновом космосе» или "
-            "«тёплая иллюстрация: девушка с ноутбуком в кофейне».\n"
-            "Чем подробнее (стиль, цвета, настроение), тем интереснее результат. 🌸\n"
-            "Передумал(а)? Нажми «🌸 Меню» или напиши любую другую просьбу.",
-            build_main_menu_attachment(user_id),
-        )
-    elif payload == "main_menu":
-        await edit_or_send(
-            event, target,
-            f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь, солнышко?",
-            build_main_menu_attachment(user_id),
-        )
-    elif payload == "trial_status":
-        await edit_or_send(event, target, get_trial_status_view(user), build_trial_attachment())
-    elif payload == "open_tariffs":
-        await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
-    elif payload == "open_reviews":
-        await edit_or_send(event, target, get_reviews_text(user), build_reviews_attachment(user_id))
-    elif payload == "daily_bonus":
-        result = claim_daily_bonus(user_id)
-        if result is None:
-            fresh = get_or_create_user(user_id, chat_id or 0)
+        elif payload == "review:ask":
+            set_awaiting_review(user_id, True)
             await edit_or_send(
                 event, target,
-                f"🎁 Бонус на сегодня уже забран!\nВ запасе **{extra_quota(fresh)}** сообщ.\n"
-                "Новый бонус появится завтра — серия не должна прерываться. 🌸",
-                build_bonus_attachment(fresh),
+                "🌟 Расскажи, пожалуйста, пара словами, что тебе понравилось в боте "
+                "или что стоит исправить.\n\nПросто напиши текст следующим сообщением — "
+                "он попадёт в раздел «Отзывы». Если передумал(а), нажми «Отмена».",
+                build_review_ask_attachment(),
             )
-        else:
-            streak, amount = result
-            rewards = claim_streak_rewards(user_id, streak)
-            fresh = get_or_create_user(user_id, chat_id or 0)
-            reward_suffix = "\n" + "\n".join(rewards) if rewards else ""
+        elif payload == "review:skip":
+            set_awaiting_review(user_id, False)
             await edit_or_send(
                 event, target,
-                f"🎉 Бонус забран: **+{amount} сообщений** сверх лимита!\n"
-                f"Серия подряд: **{streak}** дн. Теперь в запасе **{extra_quota(fresh)}** сообщ. "
-                "Заходи завтра — станет ещё больше. 🌸" + reward_suffix,
-                build_bonus_attachment(fresh),
+                "🌿 Хорошо, не будем. Возвращайся, когда захочешь поделиться мнением!",
+                build_main_menu_attachment(user_id),
             )
-    elif payload == "open_refer":
-        await edit_or_send(event, target, get_refer_text(user), build_refer_attachment(user))
-    elif payload in ("fb:good", "fb:bad"):
-        save_feedback(user_id, 1 if payload == "fb:good" else -1, source="rating")
-        await edit_or_send(
-            event, target,
-            "🌸 Спасибо, что оценил(а)! Если хочешь, расскажи пару словами, что понравилось "
-            "или что стоит исправить — я передам это создателю.",
-            build_feedback_attachment(),
-        )
-    elif payload == "review:ask":
-        set_awaiting_review(user_id, True)
-        await edit_or_send(
-            event, target,
-            "🌟 Расскажи, пожалуйста, пара словами, что тебе понравилось в боте "
-            "или что стоит исправить.\n\nПросто напиши текст следующим сообщением — "
-            "он попадёт в раздел «Отзывы». Если передумал(а), нажми «Отмена».",
-            build_review_ask_attachment(),
-        )
-    elif payload == "review:skip":
-        set_awaiting_review(user_id, False)
-        await edit_or_send(
-            event, target,
-            "🌿 Хорошо, не будем. Возвращайся, когда захочешь поделиться мнением!",
-            build_main_menu_attachment(user_id),
-        )
-    elif payload == "admin_feedback":
-        if not is_admin(user_id):
-            return
-        await edit_or_send(event, target, feedback_stats(), build_reviews_attachment(user_id))
-    elif payload == "admin_reviews:list" or payload.startswith("admin_reviews:"):
-        # Жёсткая защита: управление отзывами доступно только владельцу.
-        if str(user_id) != str(ADMIN_ID):
-            return
-        page = 1
-        col = payload.split(":", 1)
-        if len(col) == 2 and col[1].lstrip("-").isdigit():
-            page = int(col[1]) or 1
-        items, total = get_reviews_page(page)
-        await edit_or_send(
-            event, target,
-            get_reviews_page_text(items, page, total),
-            build_reviews_admin_attachment(user_id, page, total),
-        )
-    elif payload.startswith("admin_review_del:"):
-        # Жёсткая защита: удаление отзыва — ТОЛЬКО владелец.
-        if str(user_id) != str(ADMIN_ID):
-            return
-        rid_str = payload.split(":", 1)[1] if ":" in payload else ""
-        if not rid_str.isdigit():
-            return
-        rid = int(rid_str)
-        deleted = delete_review(rid, user_id)
-        if deleted:
-            text = f"✅ Отзыв #{rid} удалён."
-        else:
-            text = f"❌ Отзыв #{rid} не найден или уже удалён."
-        items, total = get_reviews_page(1)
-        await edit_or_send(
-            event, target, text,
-            build_reviews_admin_attachment(user_id, 1, total),
-        )
-    elif payload == "admin_ask_reviews":
-        if not is_admin(user_id):
-            return
-        sent_count, skipped = await broadcast_review_request()
-        await edit_or_send(
-            event, target,
-            f"📣 Готово: просьбу об отзыве получили **{sent_count}** пользователей.\n"
-            f"Пропущено (недавно просили или отказались): **{skipped}**.\n"
-            "Ответы приходят в раздел «Отзывы» и, если настроено, в Google Таблицы. 🌸",
-            build_reviews_attachment(user_id),
-        )
-    elif payload == "open_modes":
-        await edit_or_send(event, target, get_modes_text(user), build_modes_attachment(user))
-    elif payload == "clear_history":
-        with db() as conn:
-            conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
-        await edit_or_send(
-            event, target,
-            "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
-            build_main_menu_attachment(user_id),
-        )
-    elif payload in ("buy_basic", "buy_premium", "buy_express"):
-        if payload == "buy_express":
-            item_type = "express"
-            amount = get_price_express()
-            title = "🔥 Экспресс"
-            days_label = f"{EXPRESS_DAYS} дня"
-        else:
-            is_basic = payload == "buy_basic"
-            item_type = "basic" if is_basic else "premium"
-            amount = get_price_basic() if is_basic else get_price_premium()
-            title = "⚡ Базовый" if is_basic else "👑 Максимум"
-            days_label = f"{_plan_days()} дней"
-        pay_url = await create_yookassa_payment(
-            user_id, item_type, amount,
-            f"{BOT_NAME}: Тариф {title} ({days_label})",
-        )
-        if pay_url:
-            attachment = ButtonsPayload(buttons=[
-                [LinkButton(text=f"💳 Оплатить {amount} ₽", url=pay_url)],
-                [CallbackButton(text="⬅️ К тарифам", payload="open_tariffs")],
-            ]).pack()
-            text = (
-                f"💎 Тариф **{title}** — {amount} ₽ за {days_label}.\n\n"
-                "Нажмите кнопку ниже, чтобы перейти к оплате. После успешной оплаты подписка активируется автоматически. 🌸"
+        elif payload == "admin_feedback":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, feedback_stats(), build_reviews_attachment(user_id))
+        elif payload == "admin_reviews:list" or payload.startswith("admin_reviews:"):
+            # Жёсткая защита: управление отзывами доступно только владельцу.
+            if not is_admin(user_id):
+                return
+            page = 1
+            col = payload.split(":", 1)
+            if len(col) == 2 and col[1].lstrip("-").isdigit():
+                page = int(col[1]) or 1
+            items, total = get_reviews_page(page)
+            await edit_or_send(
+                event, target,
+                get_reviews_page_text(items, page, total),
+                build_reviews_admin_attachment(user_id, page, total),
             )
-        else:
-            attachment = build_tariffs_attachment(user_id)
-            text = "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
-        await edit_or_send(event, target, text, attachment)
-    elif payload.startswith("select_mode:"):
-        mode_key = payload.split(":", 1)[1]
-        if mode_key not in CHARACTERS:
-            return
-        char_info = CHARACTERS[mode_key]
-        unlocked = json.loads(user.get("unlocked_modes") or "[]")
-        has_pro_access = is_admin(user_id) or user["plan"] in ("trial", "premium", "express") or (mode_key in unlocked)
-
-        if char_info["is_pro"] and not has_pro_access:
+        elif payload.startswith("admin_review_del:"):
+            # Жёсткая защита: удаление отзыва — ТОЛЬКО владелец.
+            if not is_admin(user_id):
+                return
+            rid_str = payload.split(":", 1)[1] if ":" in payload else ""
+            if not rid_str.isdigit():
+                return
+            rid = int(rid_str)
+            deleted = delete_review(rid, user_id)
+            if deleted:
+                text = f"✅ Отзыв #{rid} удалён."
+            else:
+                text = f"❌ Отзыв #{rid} не найден или уже удалён."
+            items, total = get_reviews_page(1)
+            await edit_or_send(
+                event, target, text,
+                build_reviews_admin_attachment(user_id, 1, total),
+            )
+        elif payload == "admin_ask_reviews":
+            if not is_admin(user_id):
+                return
+            sent_count, skipped = await broadcast_review_request()
+            await edit_or_send(
+                event, target,
+                f"📣 Готово: просьбу об отзыве получили **{sent_count}** пользователей.\n"
+                f"Пропущено (недавно просили или отказались): **{skipped}**.\n"
+                "Ответы приходят в раздел «Отзывы» и, если настроено, в Google Таблицы. 🌸",
+                build_reviews_attachment(user_id),
+            )
+        elif payload == "open_modes":
+            await edit_or_send(event, target, get_modes_text(user), build_modes_attachment(user))
+        elif payload == "clear_history":
+            with db() as conn:
+                conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
+            await edit_or_send(
+                event, target,
+                "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
+                build_main_menu_attachment(user_id),
+            )
+        elif payload in ("buy_basic", "buy_premium", "buy_express"):
+            if payload == "buy_express":
+                item_type = "express"
+                amount = get_price_express()
+                title = "🔥 Экспресс"
+                days_label = f"{EXPRESS_DAYS} дня"
+            else:
+                is_basic = payload == "buy_basic"
+                item_type = "basic" if is_basic else "premium"
+                amount = get_price_basic() if is_basic else get_price_premium()
+                title = "⚡ Базовый" if is_basic else "👑 Максимум"
+                days_label = f"{_plan_days()} дней"
             pay_url = await create_yookassa_payment(
-                user_id, f"mode:{mode_key}", get_price_mode(), f"{BOT_NAME}: доступ к роли {char_info['name']}"
+                user_id, item_type, amount,
+                f"{BOT_NAME}: Тариф {title} ({days_label})",
             )
             if pay_url:
                 attachment = ButtonsPayload(buttons=[
-                    [LinkButton(text=f"💳 Открыть навсегда — {MODE_PRICE} ₽", url=pay_url)],
-                    [CallbackButton(text="💎 Все тарифы", payload="open_tariffs")],
+                    [LinkButton(text=f"💳 Оплатить {amount} ₽", url=pay_url)],
+                    [CallbackButton(text="⬅️ К тарифам", payload="open_tariffs")],
                 ]).pack()
                 text = (
-                    f"🔒 Роль **{char_info['name']}** — платная PRO-функция.\n"
-                    f"Откройте её навсегда за {MODE_PRICE} ₽ или оформите **Premium**, где открыты сразу все роли!"
+                    f"💎 Тариф **{title}** — {amount} ₽ за {days_label}.\n\n"
+                    "Нажмите кнопку ниже, чтобы перейти к оплате. После успешной оплаты подписка активируется автоматически. 🌸"
                 )
             else:
                 attachment = build_tariffs_attachment(user_id)
-                text = "🔒 Это PRO-роль. Ключи ЮKassa не настроены — оплата временно недоступна."
+                text = "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
             await edit_or_send(event, target, text, attachment)
-            return
+        elif payload.startswith("select_mode:"):
+            mode_key = payload.split(":", 1)[1]
+            if mode_key not in CHARACTERS:
+                return
+            char_info = CHARACTERS[mode_key]
+            unlocked = json.loads(user.get("unlocked_modes") or "[]")
+            has_pro_access = is_admin(user_id) or user["plan"] in ("trial", "premium", "express") or (mode_key in unlocked)
 
-        with db() as conn:
-            conn.execute("UPDATE users SET active_mode = ? WHERE user_id = ?", (mode_key, user_id))
-        trial_badge = (
-            f" *(пробный период до {format_dt_ru(user.get('trial_until'))})*"
-            if (char_info["is_pro"] and user["plan"] == "trial" and not is_admin(user_id)) else ""
-        )
-        await edit_or_send(
-            event, target,
-            f"✨ Режим включён: **{char_info['name']}**{trial_badge}\n_{char_info['desc']}_\n\nНапишите, с чего начнём! 🌸",
-            build_main_menu_attachment(user_id),
-        )
+            if char_info["is_pro"] and not has_pro_access:
+                pay_url = await create_yookassa_payment(
+                    user_id, f"mode:{mode_key}", get_price_mode(), f"{BOT_NAME}: доступ к роли {char_info['name']}"
+                )
+                if pay_url:
+                    attachment = ButtonsPayload(buttons=[
+                        [LinkButton(text=f"💳 Открыть навсегда — {MODE_PRICE} ₽", url=pay_url)],
+                        [CallbackButton(text="💎 Все тарифы", payload="open_tariffs")],
+                    ]).pack()
+                    text = (
+                        f"🔒 Роль **{char_info['name']}** — платная PRO-функция.\n"
+                        f"Откройте её навсегда за {MODE_PRICE} ₽ или оформите **Premium**, где открыты сразу все роли!"
+                    )
+                else:
+                    attachment = build_tariffs_attachment(user_id)
+                    text = "🔒 Это PRO-роль. Ключи ЮKassa не настроены — оплата временно недоступна."
+                await edit_or_send(event, target, text, attachment)
+                return
+
+            with db() as conn:
+                conn.execute("UPDATE users SET active_mode = ? WHERE user_id = ?", (mode_key, user_id))
+            trial_badge = (
+                f" *(пробный период до {format_dt_ru(user.get('trial_until'))})*"
+                if (char_info["is_pro"] and user["plan"] == "trial" and not is_admin(user_id)) else ""
+            )
+            await edit_or_send(
+                event, target,
+                f"✨ Режим включён: **{char_info['name']}**{trial_badge}\n_{char_info['desc']}_\n\nНапишите, с чего начнём! 🌸",
+                build_main_menu_attachment(user_id),
+            )
 
 
-# Триггеры-фразы. Однословные сравниваются только целиком, многословные ищутся
-# по вхождению, но лишь в коротком сообщении — так «тарифы на электричество
-# поднимут в 2027 году» не откроет витрину, а «давай поиграем» откроет игры.
+    # Триггеры-фразы. Однословные сравниваются только целиком, многословные ищутся
+    # по вхождению, но лишь в коротком сообщении — так «тарифы на электричество
+    # поднимут в 2027 году» не откроет витрину, а «давай поиграем» откроет игры.
 TRIAL_ASK_TRIGGERS = (
     "когда заканчивается пробный", "когда закончится пробный", "сколько осталось пробного",
     "сколько дней пробного", "до какого пробный", "конец пробного", "остаток пробного",
@@ -5729,12 +5823,12 @@ async def on_message(event: MessageCreated):
             return
         if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_price_val", "admin_broadcast_text"):
             # Все админ-многошаговые состояния доступны только владельцу.
-            if str(user_id) != str(ADMIN_ID):
+            if not is_admin(user_id):
                 set_ui_state(user_id, None)
                 return
         if wait_state == "admin_ban_id":
             val = text.strip()
-            if val.isdigit() and int(val) != int(ADMIN_ID):
+            if val.isdigit() and not is_admin(int(val)):
                 tg = int(val)
                 set_ui_state(user_id, {"wait": "admin_ban_confirm", "target_id": tg})
                 await send_text(
@@ -6059,7 +6153,7 @@ async def on_message(event: MessageCreated):
         return
 
     # Текстовая команда удаления отзыва «удалить отзыв [ID]» — только владелец.
-    if str(user_id) == str(ADMIN_ID):
+    if is_admin(user_id):
         del_match = re.match(r"^\s*удал(?:и|ить)\s+отзыв(?:а)?\s+#?(\d+)\s*$", lower_text)
         if del_match:
             rid = int(del_match.group(1))
