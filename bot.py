@@ -1,5 +1,6 @@
 # === ЧАСТЬ 0: ИМПОРТЫ ===
 import asyncio
+import hashlib
 import ipaddress
 import json
 import logging
@@ -2514,10 +2515,11 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
 # поднят до 260, чтобы детальные рекламные/дизайнерские описания и русские
 # надписи в кавычках не обрезались на полуслове.
 IMAGE_QUALITY_SUFFIX = (
-    ", highly detailed, sharp focus, realistic lighting, clean composition, "
-    "8k resolution, no watermark, no logo, no artifacts, no distorted anatomy"
+    ", masterpiece, best quality, highly detailed, sharp focus, rich vibrant colors, "
+    "dramatic volumetric lighting, professional composition, 8k uhd, "
+    "no watermark, no logo, no text, no artifacts, no deformed anatomy"
 )
-IMAGE_PROMPT_MAX_LEN = 260
+IMAGE_PROMPT_MAX_LEN = 400
 
 # Железобетонный запрет водяных знаков и логотипов: добавляем в конец промпта
 # для картинок и видео, чтобы генератор не рисовал свой логотип/копирайт.
@@ -2547,16 +2549,16 @@ IMAGE_HORIZONTAL_WORDS = (
 def detect_image_format(prompt: str) -> tuple[int, int]:
     """Возвращает (width, height) под задачу по ключевым словам запроса.
 
-    Вертикальный 9:16 (576x1024) — TikTok/Reels/Shorts/сторис/вертикаль.
-    Горизонтальный 16:9 (1024x576) — баннеры/объявления/афиши/обложки/ютуб.
-    Иначе — квадрат 832x832.
+    Вертикальный 9:16 (768x1344) — TikTok/Reels/Shorts/сторис/вертикаль.
+    Горизонтальный 16:9 (1344x768) — баннеры/объявления/афиши/обложки/ютуб.
+    Иначе — квадрат 1024x1024.
     """
     low = (prompt or "").lower()
     if any(w in low for w in IMAGE_VERTICAL_WORDS):
-        return 576, 1024
+        return 768, 1344
     if any(w in low for w in IMAGE_HORIZONTAL_WORDS):
-        return 1024, 576
-    return 832, 832
+        return 1344, 768
+    return 1024, 1024
 
 # Командные слова в начале запроса — они не несут смысла для генератора.
 # Порядок важен: длинные фразы обрабатываются раньше коротких.
@@ -4709,8 +4711,14 @@ _CACHED_WELCOME_VIDEO_TOKEN: str = ""
 
 
 def _welcome_cached_token() -> str:
-    """Возвращает токен из памяти, если он тоже есть в БД."""
+    """Возвращает токен из памяти, если он совпадает с хэшем текущего файла."""
     global _CACHED_WELCOME_VIDEO_TOKEN
+    file_hash = _welcome_video_file_hash()
+    saved_hash = get_welcome_video_hash()
+    # Хэш файла изменился (файл пересоздан) — токен устарел, сбрасываем.
+    if saved_hash and file_hash and saved_hash != file_hash:
+        _CACHED_WELCOME_VIDEO_TOKEN = ""
+        return ""
     if _CACHED_WELCOME_VIDEO_TOKEN:
         return _CACHED_WELCOME_VIDEO_TOKEN
     # Инициализация из БД при первом обращении.
@@ -4741,9 +4749,43 @@ def set_welcome_video_token(token: str) -> None:
         )
 
 
+def _welcome_video_file_hash() -> str:
+    """MD5-хэш текущего файла welcome_video.mp4 (для привязки кеша к содержимому)."""
+    p = welcome_video_path()
+    if not p:
+        return ""
+    try:
+        h = hashlib.md5()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def get_welcome_video_hash() -> str:
+    """Сохранённый хэш файла welcome_video.mp4 из bot_settings ("" если нет)."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT value FROM bot_settings WHERE key = 'welcome_video_hash'"
+        ).fetchone()
+    return str(row["value"]) if row and row["value"] else ""
+
+
+def set_welcome_video_hash(h: str) -> None:
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO bot_settings (key, value) VALUES ('welcome_video_hash', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(h or ""),),
+        )
+
+
 def clear_welcome_video_token() -> None:
     """Убирает приветственное видео (токен обнуляется) — и из памяти, и из БД."""
     set_welcome_video_token("")
+    set_welcome_video_hash("")
 
 
 def welcome_video_path() -> str | None:
@@ -4786,10 +4828,16 @@ async def _upload_welcome_video_background() -> None:
     """Фоновая загрузка welcome_video.mp4 в MAX с кэшированием токена.
 
     Вызывается через asyncio.create_task, чтобы не задерживать /start.
+    Перезагружает видео в MAX только если изменился MD5-хэш файла
+    (привязка кеша welcome_video_token к содержимому welcome_video.mp4).
     """
     try:
         data = _read_welcome_video()
         if not data:
+            return
+        file_hash = _welcome_video_file_hash()
+        # Если файл не менялся и токен уже есть — ничего не делаем.
+        if _welcome_cached_token() and get_welcome_video_hash() == file_hash:
             return
         upload = await bot.upload_media(
             InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")
@@ -4797,6 +4845,7 @@ async def _upload_welcome_video_background() -> None:
         t = upload.payload.token if upload and upload.payload else ""
         if t:
             set_welcome_video_token(t)
+            set_welcome_video_hash(file_hash)
             logger.info("Приветственное видео загружено (фон), токен сохранён")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Фоновая загрузка приветственного видео не удалась: %s", exc)
@@ -5869,25 +5918,27 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     """Единая функция отправки приветствия (/start и bot_started).
 
     Мгновенный старт (<0.2 с): токен видео берётся из кэша БЕЗ блокировки сети.
-    1) Сначала уходит приветственное сообщение AI Companion с видео [вложение].
-    2) Через 0.05 с — отдельное сообщение «👇 Выберите нужный раздел...» с полной
-       клавиатурой главного меню (стройно, по 2 кнопки в ряд).
+    1) Первым делом (за ~0.1 с) уходит приветственный текст AI Companion ВМЕСТЕ
+       с прикреплённой клавиатурой главного меню [build_main_menu_attachment],
+       чтобы все кнопки (включая «⚙️ Админ-панель» для админа) появлялись сразу.
+    2) Если токен стартового видео уже готов — ролик отправляется отдельным
+       сообщением сразу после; иначе он грузится в фоне при запуске бота.
     """
     # Мгновенно берём токен из кэша (без ожидания сети).
     token = _welcome_cached_token()
-    video_attachments = None
-    if token:
-        video_attachments = build_welcome_video_attachment()
-    # 1) Приветствие + видео (если есть).
-    await send_text(target, build_start_message(user), video_attachments)
-    # 2) Через паузу — полное меню отдельным сообщением.
-    if video_attachments is not None:
-        await asyncio.sleep(0.05)
+    video_attachments = build_welcome_video_attachment() if token else None
+
+    # 1) Приветствие ОБЯЗАТЕЛЬНО с клавиатурой главного меню.
     await send_text(
         target,
-        "👇 Выберите нужный раздел или напишите свой запрос:",
+        build_start_message(user),
         [build_main_menu_attachment(user_id)],
     )
+
+    # 2) Видео-ролик отдельным сообщением, чтобы клавиатура меню 100% отобразилась.
+    if video_attachments:
+        await asyncio.sleep(0.1)
+        await send_text(target, "🎬 Ваш персональный ролик о возможностях AI Companion:", video_attachments)
 
 
 @dp.message_callback()
@@ -7035,6 +7086,42 @@ async def on_message(event: MessageCreated):
     # хранится в ui_state и снимается после каждого шага.
     ui_state = get_ui_state(user_id)
     wait_state = ui_state.get("wait")
+
+    # Если пользователь в режиме ожидания (картинка/видео/озвучка/шаблон), но пишет
+    # обычное приветствие/вопрос/команду меню — сбрасываем wait_state и возвращаемся
+    # в обычный ИИ-чат (не рисуем картинку по слову «привет»).
+    if wait_state and text:
+        low = text.lower()
+        meta_phrases = (
+            "привет", "здравствуй", "здравствуйте", "хай", "ку", "приветствую",
+            "как дела", "что ты умеешь", "помощь", "помоги", "меню", "главное меню",
+            "отмена", "отмени", "назад", "назад в меню", "старт", "/start", "start",
+        )
+        # Только для «творческих» wait_state (рисование/видео/озвучка/фишки/шаблоны).
+        creative_states = (
+            "avatar_style", "avatar_desc", "video_desc", "meme_desc", "explain_topic",
+            "roast_name", "compat_names", "tmpl_summary", "tmpl_polish", "tmpl_fix",
+            "tmpl_dictate", "refund_reason", "refund_confirm",
+        )
+        if wait_state in creative_states and _match(low, meta_phrases, max_len=30):
+            set_ui_state(user_id, None)
+            # «меню»/«назад» → открыть меню, иначе ответить как ИИ-чат.
+            if _match(low, ("меню", "главное меню", "назад", "назад в меню", "/start", "старт", "start"), max_len=30):
+                await send_text(
+                    target,
+                    "🌸 Главное меню. Чем помочь, солнышко?",
+                    [build_main_menu_attachment(user_id)],
+                )
+            elif _match(low, ("помощь", "что ты умеешь", "что ты умеешь?"), max_len=30):
+                await send_text(target, build_start_message(user), [build_main_menu_attachment(user_id)])
+            else:
+                # Приветствие/вопрос — обычный ответ через текст ниже (не рисуем).
+                pass
+            # Если отправили меню/приветствие, не продолжаем wait_state-обработку.
+            # (Для обычного приветствия передаём управление дальше в ИИ-чат.)
+            if _match(low, ("меню", "главное меню", "назад", "назад в меню", "/start", "старт", "start", "помощь", "что ты умеешь", "что ты умеешь?"), max_len=30):
+                return
+
     if wait_state and text:
         if wait_state == "promo_code":
             set_ui_state(user_id, None)
@@ -7297,23 +7384,34 @@ async def on_message(event: MessageCreated):
     # а «кот в шляпе» (без глагола «нарисуй») уходит в генератор картинки.
     pending_draw = bool(text) and int(user.get("awaiting_draw") or 0) == 1
     if pending_draw:
-        set_awaiting_draw(user_id, False)
-        # Гарантированная отрисовка: после кнопки «Нарисовать картинку» ЛЮБОЕ
-        # следующее текстовое сообщение сразу идёт в генератор без лишних проверок
-        # и без перехвата командами («меню», «профиль» и т.п.).
-        track_usage(user_id, "kandinsky")
-        save_history(user_id, "assistant", f"[запрос картинки: {text[:200]}]")
-        try:
-            drawn = await send_generated_image(target, text[:400], requester_id=user_id)
-            if not drawn:
-                logger.info("Картинка не выдана пользователю %s", user_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Ошибка генерации картинки по кнопке для %s: %s", user_id, exc)
-            await send_text(
-                target,
-                "⚠️ Сервер нейросети сейчас немного перегружен. Пожалуйста, повторите ваш запрос через 5–10 секунд — я на связи!"
-            )
-        return
+        # Если пользователь написал приветствие/меню/отмену — выходим из режима
+        # рисования и отвечаем как обычно (не рисуем «привет»).
+        meta_draw = _match(lower_text, (
+            "привет", "здравствуй", "хай", "ку", "меню", "главное меню", "отмена",
+            "отмени", "назад", "помощь", "что ты умеешь", "как дела", "/start", "start",
+        ), max_len=30)
+        if meta_draw:
+            # Приветствие/меню/отмена — выходим из режима рисования и ВОЗВРАЩАЕМСЯ
+            # в обычный ИИ-чат ниже (не рисуем картинку и не молчим).
+            set_awaiting_draw(user_id, False)
+        else:
+            set_awaiting_draw(user_id, False)
+            # Гарантированная отрисовка: после кнопки «Нарисовать картинку» ЛЮБОЕ
+            # следующее текстовое сообщение сразу идёт в генератор без лишних проверок
+            # и без перехвата командами («меню», «профиль» и т.п.).
+            track_usage(user_id, "kandinsky")
+            save_history(user_id, "assistant", f"[запрос картинки: {text[:200]}]")
+            try:
+                drawn = await send_generated_image(target, text[:400], requester_id=user_id)
+                if not drawn:
+                    logger.info("Картинка не выдана пользователю %s", user_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Ошибка генерации картинки по кнопке для %s: %s", user_id, exc)
+                await send_text(
+                    target,
+                    "⚠️ Сервер нейросети сейчас немного перегружен. Пожалуйста, повторите ваш запрос через 5–10 секунд — я на связи!"
+                )
+            return
 
     # Голосовые: сначала готовая транскрипция MAX, затем GigaChat Audio.
     if not text and VOICE_ENABLED:
