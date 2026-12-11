@@ -12,10 +12,21 @@ import urllib.parse
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from io import BytesIO
 
 import httpx
 from aiohttp import web
 from dotenv import load_dotenv
+
+# Pillow (PIL) — необязательная зависимость: нужна только для аккуратной обрезки
+# нижнего края картинок (убираем возможный водяной знак). Если пакет не установлен,
+# бот продолжает работать и просто возвращает картинку без обрезки.
+try:  # noqa: C901
+    from PIL import Image  # type: ignore
+    _PIL_AVAILABLE = True
+except Exception:  # noqa: BLE001
+    Image = None  # type: ignore
+    _PIL_AVAILABLE = False
 
 from maxapi import Bot, Dispatcher
 from maxapi.client.ssl import RUSSIAN_TRUSTED_CA_BUNDLE
@@ -2386,6 +2397,10 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
 IMAGE_QUALITY_SUFFIX = ", photorealistic, detailed, high quality"
 IMAGE_PROMPT_MAX_LEN = 260
 
+# Железобетонный запрет водяных знаков и логотипов: добавляем в конец промпта
+# для картинок и видео, чтобы генератор не рисовал свой логотип/копирайт.
+IMAGE_NOWATERMARK_SUFFIX = ", no watermark, no logo, clean edges"
+
 # Эстетичные теги качества для обычных художественных запросов.
 IMAGE_AESTHETIC_TAGS = (
     "stunning composition, vibrant colors, highly detailed, aesthetic, high quality"
@@ -2560,25 +2575,31 @@ def _dict_subject(normalized: str) -> str | None:
 
 
 def _finalize_prompt(core: str) -> str:
-    """Добавляет суффикс качества и укладывает промпт в лимит длины URL.
+    """Добавляет суффиксы качества и запрета водяного знака, укладывает в лимит.
 
     Лимит до IMAGE_PROMPT_MAX_LEN (260). Длина режется только в безопасном
     месте (по пробелу), чтобы не обрезать русскую надпись в кавычках.
     """
     core = re.sub(r"\s+", " ", (core or "")).strip(" ,.;")
     clean_suffix = IMAGE_QUALITY_SUFFIX.strip(", ")
+    # Убираем уже добавленные суффиксы, чтобы не дублировать.
+    nowater = IMAGE_NOWATERMARK_SUFFIX.strip(", ")
     if clean_suffix in core.lower():
         core = re.sub(
             r",\s*" + re.escape(clean_suffix) + r"\s*$", "", core, flags=re.IGNORECASE
         ).strip(" ,")
-    full = f"{core}{IMAGE_QUALITY_SUFFIX}" if core else clean_suffix
+    if nowater in core.lower():
+        core = re.sub(
+            r",\s*" + re.escape(nowater) + r"\s*$", "", core, flags=re.IGNORECASE
+        ).strip(" ,")
+    full = f"{core}{IMAGE_QUALITY_SUFFIX}{IMAGE_NOWATERMARK_SUFFIX}" if core else clean_suffix + IMAGE_NOWATERMARK_SUFFIX
     if len(full) > IMAGE_PROMPT_MAX_LEN:
-        room = IMAGE_PROMPT_MAX_LEN - len(IMAGE_QUALITY_SUFFIX)
+        room = IMAGE_PROMPT_MAX_LEN - len(IMAGE_QUALITY_SUFFIX) - len(IMAGE_NOWATERMARK_SUFFIX)
         if room >= 12 and core:
             # Режем по последнему пробелу, не ломая слова/кириллицу.
             if len(core) > room:
                 core = core[:room].rsplit(" ", 1)[0]
-            full = f"{core}{IMAGE_QUALITY_SUFFIX}"
+            full = f"{core}{IMAGE_QUALITY_SUFFIX}{IMAGE_NOWATERMARK_SUFFIX}"
         else:
             full = full[:IMAGE_PROMPT_MAX_LEN].rstrip(" ,")
     return full
@@ -2738,9 +2759,9 @@ def _simplify_en_prompt(prompt: str) -> str:
         t for t in re.split(r"[,\s]+", p)
         if t and t not in {"and", "the", "a", "an", "of", "with", "on", "in", "at"}
     ]
-    tokens = [t for t in tokens if not t.startswith(("safe", "family", "quality"))]
+    tokens = [t for t in tokens if not t.startswith(("safe", "family", "quality", "watermark", "logo"))]
     core = " ".join(tokens[:4]) if tokens else "beautiful scene"
-    return f"{core}, photorealistic, safe for work"
+    return f"{core}, photorealistic, safe for work, no watermark, no logo, clean edges"
 
 
 def soften_image_prompt(prompt: str) -> str:
@@ -2754,7 +2775,7 @@ def soften_image_prompt(prompt: str) -> str:
     return (
         f"a beautiful safe family-friendly digital artwork of {p or 'a fantasy scene'}, "
         f"PG-13, no nudity, no explicit content, fantasy art, cinematic, colorful, "
-        f"{IMAGE_QUALITY_TAGS}"
+        f"{IMAGE_QUALITY_TAGS}, no watermark, no logo, clean edges"
     )
 
 
@@ -4438,6 +4459,47 @@ def detect_image_mime(data: bytes) -> str | None:
     return None
 
 
+def _strip_bottom_watermark(image_bytes: bytes) -> bytes:
+    """Аккуратно обрезает нижние 6% высоты картинки (убирает возможный водяной знак).
+
+    Бесплатные генераторы иногда ставят свой логотип/копирайт внизу даже при
+    nologo=true. Отрезаем нижние 6% высоты и сохраняем в PNG/JPEG с качеством 95.
+    Если Pillow (PIL) не установлен — возвращаем байты без изменений (без ошибки).
+    """
+    if not image_bytes or not _PIL_AVAILABLE:
+        return image_bytes
+    try:
+        img = Image.open(BytesIO(image_bytes))
+        if img.mode in ("P", "RGBA", "LA"):
+            img = img.convert("RGBA")
+            # Для сохранения в JPEG прозрачность нужно свести на фон.
+            background = Image.new("RGB", img.size, (255, 255, 255))
+            background.paste(img, mask=img.split()[-1] if img.mode == "RGBA" else None)
+            img = background
+        elif img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        w, h = img.size
+        crop_h = max(1, int(round(h * 0.06)))
+        if h <= crop_h:
+            return image_bytes
+        cropped = img.crop((0, 0, w, h - crop_h))
+
+        out = BytesIO()
+        # Сохраняем в том же формате, что и источник, но с высоким качеством.
+        fmt = img.format or "JPEG"
+        if fmt.upper() == "PNG":
+            cropped.save(out, format="PNG", optimize=True)
+        elif fmt.upper() == "WEBP":
+            cropped.save(out, format="WEBP", quality=95)
+        else:
+            cropped.save(out, format="JPEG", quality=95)
+        return out.getvalue()
+    except Exception as e:  # noqa: BLE001
+        # Никогда не роняем отправку картинки из-за обрезки.
+        logger.warning("Не удалось обрезать нижний край картинки: %s", e)
+        return image_bytes
+
+
 class ImageGate:
     """Троттлинг генерации: бесплатный лимит Pollinations — 1 картинка в 45 с на IP.
 
@@ -4533,11 +4595,13 @@ async def fetch_image_bytes(url: str) -> tuple[bytes | None, str]:
 async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
     """Отправляет байты картинки вложением MAX.
 
-    Внешние URL в типе image официально описаны в схеме MAX, но в захваченных
-    реальных payload помечены как forbidden, поэтому надёжный путь один:
-    POST /uploads -> токен -> вложение. Его и делает InputMediaBuffer.
+    Перед отправкой картинка прогоняется через _strip_bottom_watermark: аккуратно
+    обрезаются нижние 6% высоты, чтобы гарантированно убрать возможный водяной
+    знак/логотип бесплатного генератора (даже если nologo не помог).
     """
     try:
+        # Убираем возможный водяной знак с нижнего края (Pillow либо без изменений).
+        data = _strip_bottom_watermark(data)
         # Расширение в имени важно: сервер MAX смотрит на него при приёме файла.
         mime = detect_image_mime(data) or "image/jpeg"
         ext = IMAGE_EXTENSIONS.get(mime, "jpg")
@@ -4612,7 +4676,8 @@ async def translate_video_prompt_to_en(prompt: str) -> str:
         "Преврати короткую идею пользователя в эффектное кинематографичное английское "
         "описание видеосцены. Верни ТОЛЬКО описание на английском, без пояснений "
         "и кавычек. Обязательно добавь в конец: cinematic dynamic camera motion, "
-        "dramatic lighting, smooth motion, photorealistic, ultra detailed, high quality."
+        "dramatic lighting, smooth motion, photorealistic, ultra detailed, high quality, "
+        "no watermark, no logo, clean edges."
     )
     try:
         out = (
@@ -4635,6 +4700,9 @@ async def translate_video_prompt_to_en(prompt: str) -> str:
             f"{idea}, cinematic dynamic camera motion, dramatic lighting, "
             f"smooth motion, photorealistic, ultra detailed, high quality"
         )
+    # Гарантируем запрет водяного знака в самом конце (если модель не добавила).
+    if "no watermark" not in out.lower():
+        out = out.rstrip(", .") + ", no watermark, no logo, clean edges"
     return out[:260]
 
 
@@ -4661,7 +4729,7 @@ async def generate_video_bytes(prompt: str) -> tuple[bytes | None, str]:
     width, height = VIDEO_ASPECT_VERTICAL if vertical else VIDEO_ASPECT_LANDSCAPE
 
     encoded = urllib.parse.quote(en)
-    url = f"{POLLINATIONS_VIDEO_BASE_URL}/{encoded}?width={width}&height={height}"
+    url = f"{POLLINATIONS_VIDEO_BASE_URL}/{encoded}?width={width}&height={height}&nologo=true"
     if POLLINATIONS_API_KEY:
         url += f"&key={urllib.parse.quote(POLLINATIONS_API_KEY)}"
 
