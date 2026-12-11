@@ -1592,6 +1592,54 @@ def search_users(query: str, limit: int = 10) -> str:
     return "\n".join(parts)
 
 
+def search_users_rows(query: str, limit: int = 10) -> list[dict]:
+    """Возвращает строки списка найденных пользователей (для кнопок-выбора)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    if q.lstrip("-").isdigit():
+        u = get_user_by_id(int(q))
+        return [u] if u else []
+    with db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM users WHERE LOWER(first_name) LIKE ? OR LOWER(username) LIKE ? LIMIT ?",
+            (f"%{q}%", f"%{q}%", limit),
+        ).fetchall()]
+
+
+def build_user_actions_attachment(user_id: int):
+    """Кнопки действий по конкретному пользователю (по выбранному из поиска/профиля)."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="✉️ Написать юзеру", payload=f"admin_act:{user_id}:msg"),
+            CallbackButton(text="🚫 Разрешить роль", payload=f"admin_act:{user_id}:mode"),
+        ],
+        [
+            CallbackButton(text="🔄 Сбросить счётчики", payload=f"admin_act:{user_id}:reset"),
+            CallbackButton(text="🧹 Очистить историю", payload=f"admin_act:{user_id}:hist"),
+        ],
+        [
+            CallbackButton(text="⬅️ Админ-панель", payload="admin_panel"),
+        ],
+    ]).pack()
+
+
+def build_user_select_attachment(rows: list[dict]):
+    """Кнопки-результаты поиска: каждая — имя/ник пользователя для выбора."""
+    buttons = []
+    for u in rows:
+        if not u:
+            continue
+        name = (u.get("first_name") or "").strip() or "Без имени"
+        if u.get("username"):
+            label = f"{name} (@{u['username']})"
+        else:
+            label = f"{name} (ID {u['user_id']})"
+        buttons.append([CallbackButton(text=f"👤 {label[:60]}", payload=f"admin_sel:{u['user_id']}")])
+    buttons.append([CallbackButton(text="⬅️ Админ-панель", payload="admin_panel")])
+    return ButtonsPayload(buttons=buttons).pack()
+
+
 def get_tariffs_report() -> str:
     """Сколько пользователей на каждом тарифе + конверсия триал→оплата."""
     with db() as conn:
@@ -7312,12 +7360,44 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             set_ui_state(user_id, {"wait": "admin_search_q"})
-            await edit_or_send(event, target, "🔍 **Поиск пользователя**\nВведи имя, ник или часть ID — найду список совпадений.", build_admin_panel_attachment(user_id))
+            await edit_or_send(event, target, "🔍 **Поиск пользователя**\nВведи имя, ник или часть ID (без @) — найду и покажу кнопками. Выбери нужного.", build_admin_panel_attachment(user_id))
         elif payload == "admin_msg":
             if not is_admin(user_id):
                 return
             set_ui_state(user_id, {"wait": "admin_msg_id"})
             await edit_or_send(event, target, "💬 **Написать пользователю**\n1) Введи ID пользователя.\n2) Затем я попрошу текст сообщения.", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_sel:"):
+            if not is_admin(user_id):
+                return
+            uid = payload.split(":", 1)[1]
+            if uid.isdigit():
+                u = get_user_by_id(int(uid))
+                if u:
+                    await edit_or_send(event, target, format_user_line(u) + "\n\nДействия:", build_user_actions_attachment(int(uid)))
+                else:
+                    await edit_or_send(event, target, "❌ Пользователь не найден.", build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, "❌ Некорректный ID.", build_admin_panel_attachment(user_id))
+        elif payload.startswith("admin_act:"):
+            if not is_admin(user_id):
+                return
+            parts = payload.split(":")
+            if len(parts) < 3:
+                return
+            uid, act = parts[1], parts[2]
+            if not uid.isdigit():
+                return
+            uid_i = int(uid)
+            if act == "msg":
+                set_ui_state(user_id, {"wait": "admin_msg_text", "target_id": uid_i})
+                await edit_or_send(event, target, f"💬 Пользователь `{uid_i}`. Теперь напиши текст сообщения:", build_user_actions_attachment(uid_i))
+            elif act == "mode":
+                set_ui_state(user_id, {"wait": "admin_mode_key", "target_id": uid_i})
+                await edit_or_send(event, target, f"🚫 Пользователь `{uid_i}`. Напиши ключ PRO-роли (business, smm_creator, avito, tiktok, tutor...):", build_user_actions_attachment(uid_i))
+            elif act == "reset":
+                await edit_or_send(event, target, reset_user_counters(uid_i), build_user_actions_attachment(uid_i))
+            elif act == "hist":
+                await edit_or_send(event, target, clear_user_history(uid_i), build_user_actions_attachment(uid_i))
         elif payload == "admin_mode":
             if not is_admin(user_id):
                 return
@@ -8527,11 +8607,28 @@ async def on_message(event: MessageCreated):
             return
         if wait_state == "admin_profile_id":
             set_ui_state(user_id, None)
-            await send_text(target, get_profile_by_id(text.strip()), [build_admin_panel_attachment(user_id)])
+            val = text.strip()
+            uid = int(val) if val.isdigit() else None
+            if uid is None:
+                await send_text(target, "❌ Некорректный ID.", [build_admin_panel_attachment(user_id)])
+                return
+            profile = get_profile_by_id(uid)
+            if "не найден" in profile:
+                await send_text(target, profile, [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, profile + "\n\nДействия:", [build_user_actions_attachment(uid)])
             return
         if wait_state == "admin_search_q":
             set_ui_state(user_id, None)
-            await send_text(target, search_users(text.strip()), [build_admin_panel_attachment(user_id)])
+            rows = search_users_rows(text.strip())
+            if not rows:
+                await send_text(target, f"❌ По запросу «{text.strip()}» никого не найдено. Уточни имя/ник.", [build_admin_panel_attachment(user_id)])
+            elif len(rows) == 1:
+                u = rows[0]
+                await send_text(target, format_user_line(u) + "\n\nДействия:", [build_user_actions_attachment(u["user_id"])])
+            else:
+                names = [f"• {((u.get('first_name') or '').strip() or 'Без имени')} (@{u['username']})" if u.get('username') else f"• {((u.get('first_name') or '').strip() or 'Без имени')} (ID {u['user_id']})" for u in rows]
+                await send_text(target, "🔍 **Найдено несколько пользователей — выбери нужного:**\n\n" + "\n".join(names), [build_user_select_attachment(rows)])
             return
         if wait_state == "admin_msg_id":
             val = text.strip()
