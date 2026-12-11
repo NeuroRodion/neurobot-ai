@@ -698,6 +698,8 @@ def init_db():
             # Анти-спам: временные метки последних запросов (json-список) и кулдаун.
             "antispam_times TEXT DEFAULT '[]'",
             "antispam_until TEXT",
+            # Телефон пользователя (для админ-поиска и поддержки), строка.
+            "phone TEXT",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -1118,6 +1120,63 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
 def get_user_by_id(user_id: int) -> dict | None:
     with db() as conn:
         row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+# === ТЕЛЕФОН ПОЛЬЗОВАТЕЛЯ (для админ-поиска и поддержки) ===
+_PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{5,17}\d")
+
+
+def normalize_phone(raw: str) -> str:
+    """Приводит номер телефона к цифровому виду без пробелов/скобок/дефисов.
+    Например '8 (900) 123-45-67' -> '89001234567', '+7 900 123 45 67' -> '79001234567'."""
+    digits = (raw or "").strip()
+    digits = re.sub(r"[^\d]", "", digits)
+    if not digits:
+        return ""
+    if digits.startswith("8") and len(digits) == 11:
+        digits = "7" + digits[1:]
+    if not digits.startswith("7") and len(digits) == 10:
+        digits = "7" + digits
+    return digits
+
+
+def is_valid_phone(raw: str) -> bool:
+    d = normalize_phone(raw)
+    return len(d) >= 10 and len(d) <= 12
+
+
+def set_user_phone(user_id: int, raw: str) -> tuple[bool, str]:
+    """Сохраняет телефон пользователя. Возвращает (ok, сообщение)."""
+    d = normalize_phone(raw)
+    if not is_valid_phone(d):
+        return False, "❌ Номер не похож на телефон. Пример: `8 900 123-45-67` или `+7 900 123 45 67`."
+    with db() as conn:
+        cur = conn.execute("UPDATE users SET phone = ? WHERE user_id = ?", (d, user_id))
+        if cur.rowcount == 0:
+            return False, "❌ Пользователь не найден."
+    return True, f"✅ Телефон сохранён: `{d}`. Теперь владелец бота сможет найти тебя по номеру."
+
+
+def find_user_by_phone(raw: str) -> dict | None:
+    """Ищет пользователя по номеру (хотя бы часть, без 8/7 можно)."""
+    d = normalize_phone(raw)
+    if not d:
+        return None
+    if len(d) <= 9:
+        # часть номера — ищем подстроку
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM users WHERE phone IS NOT NULL AND phone LIKE ? LIMIT 5",
+                (f"%{d}%",),
+            ).fetchall()
+        return [dict(r) for r in rows] if rows else None
+    # полный номер — точное совпадение, либо с 7/8 в начале
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE phone = ? OR phone LIKE ? LIMIT 1",
+            (d, f"%{d[-10:]}%"),
+        ).fetchone()
     return dict(row) if row else None
 
 
@@ -1543,9 +1602,12 @@ def format_user_line(u: dict) -> str:
     trial_line = format_dt_ru(u.get("trial_until"))
     plan_line = format_dt_ru(u.get("plan_until"))
     banned = "🚫 ЗАБАНЕН" if int(u.get("is_banned") or 0) == 1 else "✅ активен"
+    phone = u.get("phone") or ""
+    phone_line = f"• 📞 Телефон: `{phone}`\n" if phone else ""
     return (
         f"👤 **{name}**{uname}\n"
         f"• ID: `{u['user_id']}`\n"
+        f"{phone_line}"
         f"• Тариф: **{plan}** {('(до ' + plan_line + ')') if plan_line else ''}\n"
         f"• Пробный: {trial_line or '—'}\n"
         f"• Роль: {active_mode}\n"
@@ -1825,6 +1887,9 @@ def build_admin_panel_attachment(user_id: int = 0):
         [
             CallbackButton(text="👤 Профиль по ID", payload="admin_profile"),
             CallbackButton(text="🔍 Поиск юзера", payload="admin_search"),
+        ],
+        [
+            CallbackButton(text="📞 Поиск по телефону", payload="admin_phone"),
         ],
         [
             CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
@@ -7361,6 +7426,11 @@ async def _on_callback_inner(event):
                 return
             set_ui_state(user_id, {"wait": "admin_search_q"})
             await edit_or_send(event, target, "🔍 **Поиск пользователя**\nВведи имя, ник или часть ID (без @) — найду и покажу кнопками. Выбери нужного.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_phone":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_phone_q"})
+            await edit_or_send(event, target, "📞 **Поиск по телефону**\nВведи номер или его часть, например `89001234567`, `900123` или `+7 900 123-45-67`. Найду пользователя.", build_admin_panel_attachment(user_id))
         elif payload == "admin_msg":
             if not is_admin(user_id):
                 return
@@ -8483,7 +8553,12 @@ async def on_message(event: MessageCreated):
             fresh = get_or_create_user(user_id, chat_id or 0)
             await send_text(target, result, [build_profile_attachment()])
             return
-        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_profile_id", "admin_search_q", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id"):
+        if wait_state == "user_phone":
+            set_ui_state(user_id, None)
+            ok, msg = set_user_phone(user_id, text)
+            await send_text(target, msg, [build_profile_attachment()])
+            return
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_profile_id", "admin_search_q", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id", "admin_phone_q"):
             # Все админ-многошаговые состояния доступны только владельцу.
             if not is_admin(user_id):
                 set_ui_state(user_id, None)
@@ -8629,6 +8704,21 @@ async def on_message(event: MessageCreated):
             else:
                 names = [f"• {((u.get('first_name') or '').strip() or 'Без имени')} (@{u['username']})" if u.get('username') else f"• {((u.get('first_name') or '').strip() or 'Без имени')} (ID {u['user_id']})" for u in rows]
                 await send_text(target, "🔍 **Найдено несколько пользователей — выбери нужного:**\n\n" + "\n".join(names), [build_user_select_attachment(rows)])
+            return
+        if wait_state == "admin_phone_q":
+            set_ui_state(user_id, None)
+            result = find_user_by_phone(text.strip())
+            if not result:
+                await send_text(target, f"❌ По номеру «{text.strip()}» никого не найдено. Уточни номер.", [build_admin_panel_attachment(user_id)])
+            elif isinstance(result, list):
+                u = result[0]
+                if len(result) > 1:
+                    names = [f"• {((x.get('first_name') or '').strip() or 'Без имени')} (ID {x['user_id']}) · {x.get('phone')}" for x in result]
+                    await send_text(target, "📞 **Найдено несколько — выбери:**\n\n" + "\n".join(names), [build_user_select_attachment(result)])
+                else:
+                    await send_text(target, format_user_line(u) + "\n\nДействия:", [build_user_actions_attachment(u["user_id"])])
+            else:
+                await send_text(target, format_user_line(result) + "\n\nДействия:", [build_user_actions_attachment(result["user_id"])])
             return
         if wait_state == "admin_msg_id":
             val = text.strip()
@@ -8998,6 +9088,16 @@ async def on_message(event: MessageCreated):
 
     # В логах — только метаданные, без содержимого переписки.
     logger.info("Сообщение от user_id=%s, длина=%d", user_id, len(text))
+
+    if lower_text in ("указать телефон", "мой телефон", "сохранить телефон", "/phone"):
+        set_ui_state(user_id, {"wait": "user_phone"})
+        await send_text(
+            target,
+            "📞 **Укажи свой номер телефона**\nНапиши номер, например: `8 900 123-45-67` или `+7 900 123 45 67`.\n"
+            "Я сохраню его в твоём профиле — владелец бота сможет найти тебя по номеру для поддержки или бонусов.",
+            [build_profile_attachment()],
+        )
+        return
 
     if lower_text in ("мой айди", "мой id", "айди", "id", "/id"):
         attachment = ButtonsPayload(buttons=[
