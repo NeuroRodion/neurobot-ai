@@ -137,6 +137,17 @@ IMAGE_MAX_WAIT = float(os.getenv("IMAGE_MAX_WAIT", "50"))
 # бота. Для Kandinsky используется отдельный IMAGE_KANDINSKY_TIMEOUT.
 IMAGE_DOWNLOAD_TIMEOUT = float(os.getenv("IMAGE_DOWNLOAD_TIMEOUT", "15"))
 
+# === ГЕНЕРАЦИЯ ВИДЕО (Pollinations Video API) ===
+# Базовый URL видео-генератора: https://gen.pollinations.ai/video/{prompt}
+POLLINATIONS_VIDEO_BASE_URL = os.getenv(
+    "POLLINATIONS_VIDEO_BASE_URL", "https://gen.pollinations.ai/video"
+).rstrip("/")
+# Таймаут скачивания MP4-ролика (видео считается дольше картинки).
+VIDEO_DOWNLOAD_TIMEOUT = float(os.getenv("VIDEO_DOWNLOAD_TIMEOUT", "45"))
+# Соотношение сторон для видео: 9:16 для TikTok-вертикали, 16:9 по умолчанию.
+VIDEO_ASPECT_VERTICAL = (576, 1024)
+VIDEO_ASPECT_LANDSCAPE = (1024, 576)
+
 # === УСИЛИТЕЛЬ КРАСОТЫ ПРОМПТОВ (Quality Enhancer) ===
 # Любой короткий запрос обогащается профессиональными тегами качества, чтобы
 # картинка всегда выходила как дорогая арт-работа. Режимы:
@@ -684,6 +695,17 @@ def init_db():
             "CREATE TABLE IF NOT EXISTS settings ("
             "key TEXT PRIMARY KEY, value TEXT)"
         )
+        # === НАСТРОЙКИ БОТА (фильтр 18+, прочее). Отдельная таблица по ТЗ:
+        # key TEXT PRIMARY KEY, value TEXT; по умолчанию nsfw_filter_enabled = '1'.
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS bot_settings ("
+            "key TEXT PRIMARY KEY, value TEXT)"
+        )
+        # Значение по умолчанию проставляем один раз, не перетирая уже заданное.
+        if c.execute("SELECT 1 FROM bot_settings WHERE key = 'nsfw_filter_enabled'").fetchone() is None:
+            c.execute(
+                "INSERT INTO bot_settings (key, value) VALUES ('nsfw_filter_enabled', '1')"
+            )
         # === ПРОМОКОДЫ ===
         c.execute(
             "CREATE TABLE IF NOT EXISTS promocodes ("
@@ -1011,6 +1033,37 @@ def set_bool_setting(key: str, value: bool):
     set_setting(key, "1" if value else "0")
 
 
+# === ФИЛЬТР 18+ (NSFW) — управляется из админки, состояние в таблице bot_settings ===
+def is_nsfw_filter_enabled() -> bool:
+    """Возвращает True, если фильтр 18+ включён (хранится в bot_settings)."""
+    try:
+        val = ""
+        with db() as conn:
+            row = conn.execute(
+                "SELECT value FROM bot_settings WHERE key = 'nsfw_filter_enabled'"
+            ).fetchone()
+            if row:
+                val = str(row["value"] or "")
+        # Фолбэк на таблицу settings для обратной совместимости.
+        if not val:
+            val = get_setting("nsfw_filter_enabled", "1")
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def set_nsfw_filter_enabled(enabled: bool) -> bool:
+    """Переключает фильтр 18+ в bot_settings. Возвращает новое состояние."""
+    val = "1" if enabled else "0"
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO bot_settings (key, value) VALUES ('nsfw_filter_enabled', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (val,),
+        )
+    return enabled
+
+
 # Цены тарифов из БД (константы — только значения по умолчанию при первом запуске).
 def get_price_basic() -> int:
     try:
@@ -1053,6 +1106,7 @@ def seed_default_settings():
         "flag_notify_newuser": "0",
         "flag_antispam": "1",
         "stat_antispam": "0",
+        "nsfw_filter_enabled": "1",
     }
     with db() as conn:
         for k, v in defaults.items():
@@ -1061,7 +1115,7 @@ def seed_default_settings():
 
 
 # === УЧЁТ ИСПОЛЬЗОВАНИЯ ФУНКЦИЙ (для «Популярности») ===
-USAGE_SECTIONS = ("text", "kandinsky", "voice", "features", "templates", "promo")
+USAGE_SECTIONS = ("text", "kandinsky", "video", "voice", "features", "templates", "promo")
 
 
 def track_usage(user_id: int, section: str, delta: int = 1):
@@ -1262,6 +1316,7 @@ def get_admin_stats_report() -> str:
         f"• Промокодов создано: **{promo_total}**, активаций: **{promo_used}**",
         f"• Авто-дожим отправлен: **{winback_count}** польз.",
         f"• 🛡️ Срабатываний анти-спама: **{antispam_count}** ({'Вкл' if get_bool_setting('flag_antispam', True) else 'Выкл'})",
+        f"• 🛡️ Фильтр 18+: **{'ВКЛ' if is_nsfw_filter_enabled() else 'ВЫКЛ'}**",
         "",
         "🧾 **Последние оплаты**",
     ]
@@ -1310,30 +1365,35 @@ def build_admin_panel_attachment(user_id: int = 0):
         ]).pack()
     antispam_state = "Вкл" if get_bool_setting("flag_antispam", True) else "Выкл"
     winback_state = "Вкл" if get_bool_setting("flag_winback", True) else "Выкл"
+    nsfw_state = "ВКЛ ✅" if is_nsfw_filter_enabled() else "ВЫКЛ ❌"
     rows = [
         [
             CallbackButton(text=f"🛡️ Анти-спам: {antispam_state}", payload="admin_antispam", intent=Intent.POSITIVE if antispam_state == "Вкл" else Intent.NEGATIVE),
             CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
         ],
         [
+            CallbackButton(text=f"🛡️ Фильтр 18+: {nsfw_state}", payload="admin_nsfw_toggle"),
             CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
+        ],
+        [
             CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
-        ],
-        [
             CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
-            CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
         ],
         [
+            CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
             CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
-            CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
         ],
         [
             CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
-            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
+            CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
         ],
         [
+            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
             CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
+        ],
+        [
             CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
+            CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
         ],
         [
             CallbackButton(text="📊 Статистика", payload="admin_stats"),
@@ -1341,7 +1401,7 @@ def build_admin_panel_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
-            CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
+            CallbackButton(text="📣 Отзывы", payload="admin_feedback"),
         ],
         [CallbackButton(text="⬅️ В главное меню", payload="main_menu")],
     ]
@@ -2287,11 +2347,16 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
     # по логам было видно, что именно рисуется по запросу пользователя.
     logger.info("Image prompt EN: %s", safe_en)
 
+    # Автовыбор пропорций под задачу: вертикаль 9:16 (TikTok), горизонт 16:9
+    # (баннер/обложка/ютуб), иначе квадрат 832x832.
+    width, height = detect_image_format(prompt_en)
+    logger.info("Image format: %dx%d for prompt: %.80s", width, height, prompt_en)
+
     def _url(p: str) -> str:
         encoded = urllib.parse.quote(p)
         return (
             f"{POLLINATIONS_BASE_URL}/prompt/{encoded}"
-            f"?width={IMAGE_WIDTH}&height={IMAGE_HEIGHT}"
+            f"?width={width}&height={height}"
             f"&model=flux&nologo=true&safe=true"
         )
 
@@ -2315,9 +2380,46 @@ async def _image_via_pollinations(prompt_en: str) -> tuple[bytes | None, str]:
 
 
 # Суффикс качества, который аккуратно добавляется к переведённому промпту.
-# Общая длина URL-промпта ограничена, чтобы Pollinations не тормозил.
+# Общая длина URL-промпта ограничена, чтобы Pollinations не тормозил. Лимит
+# поднят до 260, чтобы детальные рекламные/дизайнерские описания и русские
+# надписи в кавычках не обрезались на полуслове.
 IMAGE_QUALITY_SUFFIX = ", photorealistic, detailed, high quality"
-IMAGE_PROMPT_MAX_LEN = 140
+IMAGE_PROMPT_MAX_LEN = 260
+
+# Эстетичные теги качества для обычных художественных запросов.
+IMAGE_AESTHETIC_TAGS = (
+    "stunning composition, vibrant colors, highly detailed, aesthetic, high quality"
+)
+
+# Слова-маркеры вертикального формата (TikTok / Reels / Shorts / сторис).
+IMAGE_VERTICAL_WORDS = (
+    "тик ток", "тикток", "tiktok", "вертикаль", "вертикальную", "вертикальная",
+    "вертикальный", "сторис", "stories", "shorts", "рилс", "рилсы", "reels",
+    "обложку для видео", "обложка для видео",
+)
+
+# Слова-маркеры горизонтального формата (баннер / афиша / обложка / ютуб).
+IMAGE_HORIZONTAL_WORDS = (
+    "баннер", "баннера", "баннеры", "объявление", "объявления", "афиша",
+    "афишу", "обложка", "обложку", "ютуб", "youtube", "горизонталь",
+    "горизонтальную", "горизонтальная", "горизонтальный", "превью",
+    "карточку товара", "карточка товара", "постер", "постера", "баннерную",
+)
+
+
+def detect_image_format(prompt: str) -> tuple[int, int]:
+    """Возвращает (width, height) под задачу по ключевым словам запроса.
+
+    Вертикальный 9:16 (576x1024) — TikTok/Reels/Shorts/сторис/вертикаль.
+    Горизонтальный 16:9 (1024x576) — баннеры/объявления/афиши/обложки/ютуб.
+    Иначе — квадрат 832x832.
+    """
+    low = (prompt or "").lower()
+    if any(w in low for w in IMAGE_VERTICAL_WORDS):
+        return 576, 1024
+    if any(w in low for w in IMAGE_HORIZONTAL_WORDS):
+        return 1024, 576
+    return 832, 832
 
 # Командные слова в начале запроса — они не несут смысла для генератора.
 # Порядок важен: длинные фразы обрабатываются раньше коротких.
@@ -2458,7 +2560,11 @@ def _dict_subject(normalized: str) -> str | None:
 
 
 def _finalize_prompt(core: str) -> str:
-    """Добавляет суффикс качества и укладывает промпт в лимит длины URL."""
+    """Добавляет суффикс качества и укладывает промпт в лимит длины URL.
+
+    Лимит до IMAGE_PROMPT_MAX_LEN (260). Длина режется только в безопасном
+    месте (по пробелу), чтобы не обрезать русскую надпись в кавычках.
+    """
     core = re.sub(r"\s+", " ", (core or "")).strip(" ,.;")
     clean_suffix = IMAGE_QUALITY_SUFFIX.strip(", ")
     if clean_suffix in core.lower():
@@ -2469,24 +2575,102 @@ def _finalize_prompt(core: str) -> str:
     if len(full) > IMAGE_PROMPT_MAX_LEN:
         room = IMAGE_PROMPT_MAX_LEN - len(IMAGE_QUALITY_SUFFIX)
         if room >= 12 and core:
-            core = core[:room].rstrip(" ,")
+            # Режем по последнему пробелу, не ломая слова/кириллицу.
+            if len(core) > room:
+                core = core[:room].rsplit(" ", 1)[0]
             full = f"{core}{IMAGE_QUALITY_SUFFIX}"
         else:
             full = full[:IMAGE_PROMPT_MAX_LEN].rstrip(" ,")
     return full
 
 
+# Слова, указывающие на дизайнерскую задачу (объявление, баннер, обложка и т.п.).
+_IMAGE_DESIGN_WORDS = (
+    "объявление", "объявления", "баннер", "баннера", "афиша", "афишу",
+    "обложк", "тик ток", "тикток", "tiktok", "реклам", "реклама",
+    "вывеска", "постер", "постера", "логотип", "лого", "карточк",
+    "превью", "ютуб", "youtube", "shorts", "reels", "рилс", "сторис",
+)
+
+
+def _is_design_request(normalized: str) -> bool:
+    """True, если запрос — дизайнерский (объявление/баннер/обложка/реклама)."""
+    low = (normalized or "").lower()
+    return any(w in low for w in _IMAGE_DESIGN_WORDS)
+
+
+_ad_quoted_re = re.compile(r'[«"\u00AB\u00BB\u201E\u201C\u201D]+?\s*([^«"\u00AB\u00BB\u201E\u201C\u201D]+?)\s*[»"\u00BB\u201C\u201D]+')
+_ad_marker_re = re.compile(
+    r'(?:с надписью|с текстом|надпись|текст|напиши|написать)\s*[«"\'»]?\s*([^«"\'»\n]+?)$'
+)
+
+
+def _extract_quoted_text(normalized: str) -> str:
+    """Достаёт русский текст надписи из запроса (в кавычках или после «с надписью»).
+
+    Сначала ищется явно взятая в кавычки строка (напр. "АВТОСЕРВИС 24"), затем —
+    текст после слов «с надписью / текст / напиши» до конца фразы. Возвращает
+    найденный кириллический текст без кавычек, иначе "".
+    """
+    low = normalized or ""
+    match = _ad_quoted_re.search(low)
+    if not match:
+        match = _ad_marker_re.search(low)
+    if not match:
+        return ""
+    raw = (match.group(1) or "").strip().strip('"«»„“”\'')
+    cleaned = re.sub(r"[^\w\s\u0400-\u04FF-]", "", raw, flags=re.UNICODE).strip()
+    if any("\u0400" <= ch <= "\u04FF" for ch in cleaned):
+        return cleaned
+    return ""
+
+
 async def _translate_with_llm(normalized: str) -> str:
-    """Точный перевод фразы на английский через лёгкую модель GigaChat-Lite."""
+    """Переводит фразу на английский через лёгкую модель GigaChat-Lite.
+
+    Для дизайнерских запросов (объявления, баннеры, обложки, реклама) просим
+    модель оформить качественный рекламный/дизайнерский промпт на английском,
+    а русский текст надписи (из кавычек) ОБЯЗАТЕЛЬНО сохранить кириллицей.
+    """
+    is_design = _is_design_request(normalized)
+    russian_label = _extract_quoted_text(normalized)
+
+    if is_design:
+        if russian_label:
+            system = (
+                "Ты — креативный дизайнер рекламных макетов. Опиши на английском языке "
+                "для нейросети flux эффектный дизайнерский макет: сцену, фон, типографику "
+                "и современное оформление. Стиль: sleek modern advertising poster design, "
+                "clean layout, professional graphic design, vibrant studio lighting, "
+                "high aesthetic quality. "
+                f"ВАЖНО: на макете должен быть крупный чёткий русский текст "
+                f'featuring large clean bold Russian Cyrillic typography text "{russian_label}", '
+                "no English text, no random letters. Никогда не переводи этот русский текст "
+                "на английский — на картинке должна стоять ровно эта русская надпись. "
+                "Верни ТОЛЬКО английский промпт, без пояснений."
+            )
+        else:
+            system = (
+                "Ты — креативный дизайнер рекламных макетов. Опиши на английском языке "
+                "для нейросети flux эффектный дизайнерский макет: сцену, фон, типографику "
+                "и современное оформление. Стиль: sleek modern advertising poster design, "
+                "clean layout, professional graphic design, vibrant studio lighting, "
+                "high aesthetic quality. Если текст на макете не задан — оставь чистый "
+                "дизайн без английских букв: no English text, no random letters. "
+                "Верни ТОЛЬКО английский промпт, без пояснений."
+            )
+    else:
+        system = (
+            "Переведи описание картинки на английский язык для генератора изображений "
+            "flux. Сделай краткое художественное описание сцены с красивым оформлением. "
+            f"Добавь в конец: {IMAGE_AESTHETIC_TAGS}. "
+            "Если пользователь просил текст надписи на русском (в кавычках) — НЕ переводи "
+            'его, а добавь в промпт: featuring clean Russian Cyrillic text "РУССКИЙ ТЕКСТ", '
+            "no English text. Верни ТОЛЬКО английский промпт, без пояснений."
+        )
+
     messages = [
-        {
-            "role": "system",
-            "content": (
-                "Переведи описание картинки на английский язык для генератора "
-                "изображений. Верни ТОЛЬКО перевод на английском, без пояснений "
-                "и кавычек."
-            ),
-        },
+        {"role": "system", "content": system},
         {"role": "user", "content": normalized},
     ]
     try:
@@ -2501,12 +2685,13 @@ async def _translate_with_llm(normalized: str) -> str:
         logger.warning("Не удалось перевести промпт через %s: %s", IMAGE_TRANSLATE_MODEL, exc)
         return ""
     out = out.strip('" „ “ ”«»\'`').strip()
-    out = re.sub(r"^(translation|перевод|english)\s*[:：-]\s*", "", out, flags=re.IGNORECASE).strip()
+    out = re.sub(r"^(translation|перевод|english|prompt)\s*[:：-]\s*", "", out, flags=re.IGNORECASE).strip()
     out = out.splitlines()[0].strip() if out else ""
     if not out:
         return ""
-    if any("\u0400" <= ch <= "\u04FF" for ch in out):
-        logger.warning("Переводчик вернул кириллицу, отклоняю: %.120s", out)
+    # Промпт может содержать кириллическую надпись в кавычках (это ОК), поэтому
+    # отклоняем только пустые/мусорные ответы, а кириллицу оставляем как есть.
+    if len(out) < 3:
         return ""
     return out
 
@@ -2520,7 +2705,7 @@ async def translate_prompt_to_en(prompt: str) -> str:
       3. Сложную фразу переводим через GigaChat-Lite (таймаут 6 с).
       4. Если перевод не удался — НЕ подставляем случайное слово (вроде house):
          берём безопасный предмет из словаря, иначе нейтральное описание.
-    К результату добавляется суффикс качества, длина ограничена 140 символами.
+    К результату добавляется суффикс качества, длина ограничена 260 символами.
     """
     normalized = _normalize_image_request(prompt)
     if not normalized:
@@ -3022,17 +3207,18 @@ def build_main_menu_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="🎨 Нарисовать картинку", payload="draw_hint"),
+            CallbackButton(text="🎬 Создать видео", payload="video_hint"),
+        ],
+        [
             CallbackButton(text="📝 Оставить отзыв", payload="review:ask"),
-        ],
-        [
             CallbackButton(text="✨ Фишки и роли", payload="open_features"),
+        ],
+        [
             CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
-        ],
-        [
             CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
-            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
         ],
         [
+            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
             CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
         ],
     ]
@@ -4371,6 +4557,233 @@ async def _deliver_image(target: dict, data: bytes, caption: str) -> bool:
         return False
 
 
+# === ГЕНЕРАЦИЯ ВИДЕО (AI .mp4 через Pollinations Video API) ===
+# Команды-триггеры, запускающие генерацию видео прямо из чата.
+VIDEO_START_TRIGGERS = (
+    "сделай видео", "создай видео", "сгенерируй видео", "снять видео",
+    "сделай ролик", "создай ролик", "сгенерируй ролик",
+)
+_VIDEO_CMD_RE = re.compile(
+    r"^\s*(?:сделай|создай|сгенерируй|сниму|снять)\s+"
+    r"(?:мне\s+)?(?:красивое\s+|зрелищное\s+|эффектное\s+|короткое\s+|короткий\s+)?"
+    r"видео\b\s*(?:про\s+|о\s+|:)?\s*(.*)$",
+    re.IGNORECASE,
+)
+_VIDEO_PREFIX_RE = re.compile(r"^\s*видео[:：]\s*(.+)$", re.IGNORECASE)
+
+
+def detect_video_request(text: str) -> str:
+    """Возвращает описание видео из прямых команд, иначе "" (нет команды).
+
+    Поддерживает: «сделай видео про ...», «создай красивое видео ...»,
+    «сгенерируй видео: ...», «видео: ...». Если после команды пусто —
+    возвращает специальный маркер "", и вызывающий код переводит в режим ожидания.
+    """
+    if not text:
+        return ""
+    low = text.strip()
+    # Прямой префикс «видео: ...» / «видео:...»
+    m = _VIDEO_PREFIX_RE.match(low)
+    if m:
+        desc = m.group(1).strip()
+        return desc if desc else "."
+    m = _VIDEO_CMD_RE.match(low)
+    if m:
+        desc = m.group(1).strip()
+        # Оставляем маркер "." если описания нет — тогда просим уточнить.
+        return desc if desc else "."
+    return ""
+
+
+_VIDEO_VERTICAL_WORDS = (
+    "тик ток", "тикток", "tiktok", "вертикаль", "вертикальную", "сторис",
+    "shorts", "рилс", "рилсы", "reels", "сторис",
+)
+
+
+async def translate_video_prompt_to_en(prompt: str) -> str:
+    """Превращает короткую идею пользователя в кинематографичный EN-промпт.
+
+    «Вау-режиссёр» через GigaChat-Lite: динамичная сцена, движение камеры,
+    свет и детализация.
+    """
+    sys_prompt = (
+        "Ты — кинорежиссёр и промпт-инженер для нейросети видеогенерации. "
+        "Преврати короткую идею пользователя в эффектное кинематографичное английское "
+        "описание видеосцены. Верни ТОЛЬКО описание на английском, без пояснений "
+        "и кавычек. Обязательно добавь в конец: cinematic dynamic camera motion, "
+        "dramatic lighting, smooth motion, photorealistic, ultra detailed, high quality."
+    )
+    try:
+        out = (
+            await gigachat_chat(
+                [{"role": "system", "content": sys_prompt}, {"role": "user", "content": prompt}],
+                timeout=IMAGE_TRANSLATE_TIMEOUT,
+                model=IMAGE_TRANSLATE_MODEL,
+            )
+        ).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось оформить видео-промпт через %s: %s", IMAGE_TRANSLATE_MODEL, exc)
+        out = ""
+    out = (out or "").strip('" „ “ ”«»\'`').strip()
+    out = re.sub(r"^(translation|перевод|prompt|english)\s*[:：-]\s*", "", out, flags=re.IGNORECASE).strip()
+    out = out.splitlines()[0].strip() if out else ""
+    if not out or len(out) < 5:
+        # Запасной кинематографичный промпт по идее (очищенной от мусора).
+        idea = (prompt or "").strip()
+        out = (
+            f"{idea}, cinematic dynamic camera motion, dramatic lighting, "
+            f"smooth motion, photorealistic, ultra detailed, high quality"
+        )
+    return out[:260]
+
+
+def _video_mp4_check(data: bytes) -> bool:
+    """True, если байты похожи на MP4-файл (ftyp-бокс в начале или далее)."""
+    if len(data) < 12:
+        return False
+    for off in (0, 4, 8):
+        if data[off:off + 4] == b"ftyp":
+            return True
+    return False
+
+
+async def generate_video_bytes(prompt: str) -> tuple[bytes | None, str]:
+    """Генерирует .mp4-ролик через Pollinations Video API.
+
+    Возвращает (байты | None, причина отказа). Работает с 9:16 для соцсетей,
+    16:9 по умолчанию. Таймаут 45 секунд.
+    """
+    en = await translate_video_prompt_to_en(prompt)
+    logger.info("Video prompt EN: %s", en)
+    low = (prompt or "").lower()
+    vertical = any(w in low for w in _VIDEO_VERTICAL_WORDS)
+    width, height = VIDEO_ASPECT_VERTICAL if vertical else VIDEO_ASPECT_LANDSCAPE
+
+    encoded = urllib.parse.quote(en)
+    url = f"{POLLINATIONS_VIDEO_BASE_URL}/{encoded}?width={width}&height={height}"
+    if POLLINATIONS_API_KEY:
+        url += f"&key={urllib.parse.quote(POLLINATIONS_API_KEY)}"
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        async with httpx.AsyncClient(
+            timeout=VIDEO_DOWNLOAD_TIMEOUT, follow_redirects=True, verify=SSL_CONTEXT
+        ) as client:
+            resp = await client.get(url, headers=headers)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Не удалось скачать видео (сеть): %s", exc)
+        return None, "error"
+
+    if resp.status_code in (402, 429):
+        return None, "limit"
+    if resp.status_code >= 500:
+        logger.warning("Видео-генератор: HTTP %s", resp.status_code)
+        return None, "unavailable"
+    if resp.status_code != 200:
+        logger.warning("Видео-генератор: неожиданный HTTP %s", resp.status_code)
+        return None, "error"
+
+    data = resp.content
+    if not data or not _video_mp4_check(data):
+        logger.error("Видео-генератор вернул не MP4: %.120r", data[:120])
+        return None, "not_video"
+    return data, ""
+
+
+async def _deliver_video(target: dict, data: bytes, caption: str) -> bool:
+    """Отправляет байты MP4-ролика вложением видео в MAX."""
+    try:
+        await bot.send_message(
+            text=caption,
+            attachments=[InputMediaBuffer(data, filename="video.mp4", type="video")],
+            **target,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось отправить видео вложением: %s", e)
+        await send_text(
+            target,
+            "🎬 Ролик сгенерировал, но отправить не получилось — сервис вложений "
+            "ответил ошибкой. Попробуй, пожалуйста, ещё раз! 🌸"
+        )
+        return False
+
+
+async def send_generated_video(target: dict, prompt: str, requester_id: int = 0) -> bool:
+    """Генерирует и отправляет видео. Возвращает True при успехе."""
+    if is_nsfw_filter_enabled() and is_nsfw_or_prohibited(prompt):
+        await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
+        return False
+
+    # Статус перед стартом: ролик рисуется 15–35 секунд.
+    chat_id = target.get("chat_id")
+    if chat_id:
+        await send_typing_action(chat_id)
+    await send_text(target, "🎬 Генерирую красивое видео, это займёт 15–35 секунд... ✨", None, notify=False)
+
+    data, reason = await generate_video_bytes(prompt)
+    if not data:
+        text = {
+            "limit": (
+                "🎬 Видео-сервис сейчас взял паузу (лимит генераций). Попробуй через "
+                "минутку — я сохраню твою задумку! 🌸"
+            ),
+            "unavailable": (
+                "🎬 Видео-генератор временно недоступен. Попробуй, пожалуйста, чуть позже! 🌸"
+            ),
+            "not_video": (
+                "🎬 Не получилось: сервис вернул не видео. Попробуй описать сюжет проще "
+                "или повтори запрос ещё раз. 🌸"
+            ),
+        }.get(reason) or "🎬 Не получилось создать видео. Попробуй описать сюжет иначе или повтори позже! 🌸"
+        await send_text(target, text)
+        return False
+
+    return await _deliver_video(target, data, "🎬 Вот твоё зрелищное видео, солнышко! ✨")
+
+
+async def _start_video_for_user(target: dict, chat_id, description: str, user_id: int, user: dict | None = None):
+    """Вспомогательная проверка доступа и запуск генерации видео.
+
+    Во время 7-дневного триала / платной подписки / для админа видео генерируется
+    свободно. После окончания триала — вежливое предложение подписки от 99 ₽.
+    """
+    if user is None:
+        user = get_user_by_id(user_id) or {"user_id": user_id, "plan": "free"}
+    # Фильтр 18+ даже при активном доступе.
+    if is_nsfw_filter_enabled() and is_nsfw_or_prohibited(description):
+        await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
+        return
+    # Право: админ | активный триал | оплаченная подписка. Иначе — витрина тарифов.
+    allowed = is_admin(user_id) or user.get("plan") in ("trial", "premium", "express", "basic")
+    if not allowed:
+        fresh = user
+        # Уточняем: если триал истёк физически, но в БД ещё 'trial' — пересчитаем.
+        if user.get("plan") == "trial" and user.get("trial_until"):
+            try:
+                if datetime.fromisoformat(user["trial_until"]) < datetime.now():
+                    allowed = False
+            except (TypeError, ValueError):
+                pass
+        await send_text(
+            target,
+            "⏳ Ваш 7-дневный пробный период закончился. Чтобы продолжить создавать видео, "
+            "картинки и общаться без ограничений, оформите подписку от 99 ₽ — выберите "
+            "тариф на витрине ниже 👇",
+            [build_tariffs_attachment(user_id)],
+        )
+        return
+    track_usage(user_id, "video")
+    ok = await send_generated_video(target, description, requester_id=user_id)
+    if ok:
+        await send_text(
+            target,
+            "🎬 Ролик готов! Создать ещё один или что-то изменить?",
+            [build_main_menu_attachment(user_id)],
+        )
+
+
 # === ОТПРАВКА АУДИО (ГОЛОСОВОЕ СООБЩЕНИЕ) ===
 def detect_audio_mime_for_synth(data: bytes) -> tuple[str, str]:
     """(MIME, расширение) для синтезированного аудио по сигнатуре."""
@@ -4436,8 +4849,8 @@ async def send_generated_image(target: dict, prompt_en: str, requester_id: int =
     что бот рисует, а не молчит).
     """
     # Безопасный режим: запрос 18+ / откровенный / насильственный мгновенно
-    # блокируется БЕЗ вызова генератора.
-    if is_nsfw_or_prohibited(prompt_en):
+    # блокируется БЕЗ вызова генератора (если фильтр включён в админке).
+    if is_nsfw_filter_enabled() and is_nsfw_or_prohibited(prompt_en):
         await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
         return False
 
@@ -4762,6 +5175,7 @@ def build_start_message(user: dict) -> str:
     abilities = "".join([
         "💬 **Умный собеседник** с памятью диалога\n",
         "🎨 **Рисую картинки и аватарки** по твоему описанию\n",
+        "🎬 **Создаю красивые AI-видео** по сюжету\n",
         "🎙 **Понимаю голосовые** и озвучиваю ответы\n",
         "✨ **Фишки и роли**: мемы, «Объясни на пальцах», прожарка\n",
         "⚡ **Быстрые шаблоны**: выжимка, переписать, исправить\n",
@@ -4780,8 +5194,9 @@ def build_start_message(user: dict) -> str:
             trial_block += f"   {trial_bar}"
     else:
         trial_block = (
-            f"🎁 Тебе включён **бесплатный 7-дневный пробный тариф** ({TRIAL_DAILY_LIMIT} сообщений/день, "
-            f"все PRO-роли открыты).\n⏳ Осталось: {trial_cd['text']}."
+            f"🎁 Тебе включён **бесплатный 7-дневный пробный тариф** ({TRIAL_DAILY_LIMIT} сообщений/день).\n"
+            f"Картинки, видео и объявления — **бесплатно первые 7 дней**!\n"
+            f"⏳ Осталось: {trial_cd['text']}."
         )
 
     # Блок 3: тарифы из БД.
@@ -5007,6 +5422,19 @@ async def _on_callback_inner(event):
                 event, target,
                 f"🛡️ Анти-спам: **{'Вкл' if new_val else 'Выкл'}**.\n"
                 f"Срабатываний защиты: **{count_antispam_triggers()}**.",
+                build_admin_panel_attachment(user_id),
+            )
+        elif payload == "admin_nsfw_toggle":
+            if not is_admin(user_id):
+                return
+            new_val = not is_nsfw_filter_enabled()
+            set_nsfw_filter_enabled(new_val)
+            st = "ВКЛ ✅" if new_val else "ВЫКЛ ❌"
+            await edit_or_send(
+                event, target,
+                f"🛡️ Фильтр 18+ (цензура): **{new_val and 'ВКЛ' or 'ВЫКЛ'}**.\n"
+                f"Сейчас фильтрация: **{st}**. Запросы 18+ "
+                f"{'блокируются' if new_val else 'НЕ блокируются'} перед генерацией.",
                 build_admin_panel_attachment(user_id),
             )
         elif payload == "admin_backup":
@@ -5399,6 +5827,17 @@ async def _on_callback_inner(event):
                 "Передумал(а)? Нажми «🌸 Меню» или напиши любую другую просьбу.",
                 build_main_menu_attachment(user_id),
             )
+        elif payload == "video_hint":
+            set_ui_state(user_id, {"wait": "video_desc"})
+            await edit_or_send(
+                event, target,
+                "🎬 Опишите, какое видео создать (например: \"неоновый спорткар дрифтует "
+                "по ночному городу\" или \"киберпанк-девушка под дождём\").\n\n"
+                "Можно добавить формат: «для тик тока» (вертикальное 9:16) или "
+                "«для ютуба» (широкое 16:9). Генерация занимает 15–35 секунд. 🌸\n"
+                "Передумал(а)? Нажми «🌸 Меню».",
+                build_main_menu_attachment(user_id),
+            )
         elif payload == "main_menu":
             await edit_or_send(
                 event, target,
@@ -5787,8 +6226,8 @@ async def on_message(event: MessageCreated):
         return
 
     # Безопасный режим: текстовый запрос 18+ / откровенный / насильственный
-    # мгновенно блокируется, не доходя до GigaChat и генераторов.
-    if text and is_nsfw_or_prohibited(text):
+    # мгновенно блокируется, не доходя до GigaChat и генераторов (если фильтр вкл).
+    if text and is_nsfw_filter_enabled() and is_nsfw_or_prohibited(text):
         await send_text(target, NSFW_REFUSE_TEXT, None, notify=False)
         return
 
@@ -5957,6 +6396,10 @@ async def on_message(event: MessageCreated):
                     "🖼 Готова твоя аватарка! Забрать ещё или попробуем другой стиль?",
                     build_features_attachment(user_id),
                 )
+            return
+        if wait_state == "video_desc":
+            set_ui_state(user_id, None)
+            await _start_video_for_user(target, chat_id, text, user_id, user)
             return
         if wait_state == "meme_desc":
             set_ui_state(user_id, None)
@@ -6265,6 +6708,23 @@ async def on_message(event: MessageCreated):
             "🧹 Начинаем новый диалог! Память очищена — можем поговорить с чистого листа.",
             [build_main_menu_attachment(user_id)],
         )
+        return
+
+    # Прямые команды на видео: «сделай видео про ...», «видео: ...» и т.п.
+    video_desc = detect_video_request(text)
+    if video_desc:
+        desc = video_desc.strip(" .")
+        if not desc:
+            # Команда есть, но описания нет — просим уточнить.
+            set_ui_state(user_id, {"wait": "video_desc"})
+            await send_text(
+                target,
+                "🎬 Опишите, какое видео создать? Например: «неоновый спорткар дрифтует "
+                "по ночному городу» или «котик играет с лазерной точкой». 🌸",
+                [build_main_menu_attachment(user_id)],
+            )
+        else:
+            await _start_video_for_user(target, chat_id, desc, user_id, user)
         return
 
     allowed, deny_reason = check_user_access(user)
