@@ -5581,18 +5581,7 @@ async def on_bot_started(event: BotStarted):
                 notify=False,
             ))
 
-    welcome = build_start_message(user)
-    # Приветственное видео: если настроено (welcome_video_token + локальный файл),
-    # прикрепляем ролик прямо к стартовому сообщению.
-    token = await ensure_welcome_video_token()
-    welcome_attachments = None
-    if token:
-        welcome_attachments = build_welcome_video_attachment()
-    await send_text(
-        {"chat_id": event.chat_id},
-        welcome,
-        welcome_attachments or [build_main_menu_attachment(u.user_id)],
-    )
+    await send_start_greeting({"chat_id": event.chat_id}, user, u.user_id)
 
     if is_new:
         bonus_today, _, _ = daily_bonus_status(user)
@@ -5631,6 +5620,22 @@ def build_start_message(user: dict) -> str:
         f"🎁 Первые 7 дней — полностью бесплатно (ваш остаток: {trial_info}), "
         f"далее подписка {tariff_line}.\n"
         "📌 Закрепите меня в списке чатов, чтобы я всегда был под рукой!"
+    )
+
+
+async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
+    """Единая функция отправки приветствия (/start и bot_started).
+
+    Прикрепляет welcome_video.mp4 (если настроено и валидно) к тексту
+    «Привет! Я AI Companion …» и безопасно падает на кнопку меню, если видео
+    недоступно — чтобы никогда не было битого вложения.
+    """
+    token = await ensure_welcome_video_token()
+    attachments = build_welcome_video_attachment() if token else None
+    await send_text(
+        target,
+        build_start_message(user),
+        attachments or [build_main_menu_attachment(user_id)],
     )
 
 
@@ -7215,13 +7220,7 @@ async def on_message(event: MessageCreated):
     if lower_text in MENU_TRIGGERS:
         # «Начать» и «/start» вызывают то же полное приветствие, что и bot_started.
         if lower_text in ("/start", "старт", "начать", "start"):
-            token = await ensure_welcome_video_token()
-            attachments = build_welcome_video_attachment() if token else None
-            await send_text(
-                target,
-                build_start_message(user),
-                attachments or [build_main_menu_attachment(user_id)],
-            )
+            await send_start_greeting(target, user, user_id)
         else:
             await send_text(
                 target,
