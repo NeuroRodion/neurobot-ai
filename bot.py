@@ -2991,7 +2991,13 @@ def gender_system_prompt(gender: str) -> str:
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
-    logger.info("GIGACHAT user=%s history=%d сообщений", user_id, len(history))
+    # Фильтруем из истории старые ответы ассистента со словом «Нейро»/«NeuroBot»,
+    # чтобы модель не подхватывала прежнее имя из контекста переписки.
+    history = [
+        m for m in history
+        if not (m.get("role") == "assistant" and ("Нейро" in m.get("content", "") or "NeuroBot" in m.get("content", "")))
+    ]
+    logger.info("GIGACHAT user=%s history=%d сообщений (после фильтра)", user_id, len(history))
     # Инструкция по полу пользователя (male / female / нейтрально).
     gender_note = gender_system_prompt(get_user_gender(user_id))
     # Живая, естественная поддержка стиля: без приторности и без ласковых прозвищ.
@@ -3001,7 +3007,13 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
         "«дорогая/дорогой» и подобные в обычном общении. Говори по делу, современно и тепло, "
         "по-дружески, с уместными смайликами."
     )
-    enriched = system_prompt + gender_note + tone_note
+    # Жёстко фиксируем имя ассистента (system идёт первым элементом).
+    identity_note = (
+        "\n\nТебя зовут AI Companion. На вопрос об имени отвечай: Меня зовут AI Companion. "
+        "Никогда не называй себя Нейро или NeuroBot."
+    )
+    enriched = system_prompt + gender_note + identity_note + tone_note
+    # Системный промпт всегда первый; история и текущее сообщение — следом.
     messages = [{"role": "system", "content": enriched}] + history + [
         {"role": "user", "content": user_text + tone_note}
     ]
@@ -3028,8 +3040,10 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     reply = await run_with_retry(_call)
 
     save_history(user_id, "user", user_text)
-    # Слащавый ответ в историю НЕ пишем — иначе GigaChat скопирует его стиль дальше.
-    if not reply.startswith("DRAW:") and not _is_saccharine(reply):
+    # Слащавый ответ или ответ с прежним именем «Нейро»/«NeuroBot» в историю НЕ пишем —
+    # иначе GigaChat скопирует их стиль/имя дальше.
+    if not reply.startswith("DRAW:") and not _is_saccharine(reply) \
+            and not ("Нейро" in reply or "NeuroBot" in reply):
         save_history(user_id, "assistant", reply)
     return reply
 
@@ -8051,6 +8065,14 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     2) Видеоролик отправляется параллельно в фоне (asyncio.create_task) — на одной
        из первых секунд, не задерживая текст и кнопки.
     """
+    # При /start и bot_started очищаем историю диалога пользователя: старые ответы
+    # (в т.ч. со словом «Нейро») больше не тянутся в контекст GigaChat и не влияют
+    # на то, как ассистент представляется.
+    try:
+        clear_user_history(user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось очистить историю %s: %s", user_id, exc)
+
     t0 = time.monotonic()
     # Подготавливаем вложение главного меню (чтобы мгновенно уйти после проверки).
     main_menu_att = build_main_menu_attachment(user_id)
