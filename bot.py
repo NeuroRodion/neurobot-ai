@@ -2857,7 +2857,8 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     reply = await run_with_retry(_call)
 
     save_history(user_id, "user", user_text)
-    if not reply.startswith("DRAW:"):
+    # Слащавый ответ в историю НЕ пишем — иначе GigaChat скопирует его стиль дальше.
+    if not reply.startswith("DRAW:") and not _is_saccharine(reply):
         save_history(user_id, "assistant", reply)
     return reply
 
@@ -2890,7 +2891,16 @@ def _is_saccharine(text: str) -> bool:
 
 async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str) -> str:
     """Возвращает ответ GigaChat. Если ответ слащавый — принудительно пересобирает
-    его с ультра-жёстким запретом ласковости (до 2 попыток)."""
+    его с ультра-жёстким запретом ласковости (до 2 попыток). Если и после всех
+    попыток ответ остаётся слащавым — отдаётся простой нейтральный шаблон,
+    чтобы пользователь никогда не получил приторный текст."""
+    def _fallback() -> str:
+        low = (text or "").strip().lower()
+        if low in ("привет", "здравствуйте", "здравствуй", "хай", "ку", "дарова",
+                   "добрый день", "добрый вечер", "доброе утро", "салют"):
+            return "Здравствуйте! Чем могу помочь?"
+        return "Понял вас. Чем могу помочь?" if is_admin(user_id) else "Здравствуйте! Чем могу помочь?"
+
     if not _is_saccharine(reply):
         return reply
     logger.info("Ответ слащавый — перегенерирую (user=%s)", user_id)
@@ -2902,7 +2912,7 @@ async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str)
                 return new
         except Exception:  # noqa: BLE001
             break
-    # Если всё равно слащаво — пробуем простой сухой запрос.
+    # Если всё равно слащаво — пробуем простой сухой запрос без записи в историю.
     try:
         dry = await ask_gigachat(
             user_id,
@@ -2913,7 +2923,9 @@ async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str)
             return dry
     except Exception:  # noqa: BLE001
         pass
-    return reply
+    # Гарантированный нейтральный фолбэк — никогда не отдаём слащавый текст.
+    logger.warning("Слащавость не устранена перегенерацией — отдаю нейтральный шаблон (user=%s)", user_id)
+    return _fallback()
 
 
 async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
