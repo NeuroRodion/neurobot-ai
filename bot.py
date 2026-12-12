@@ -2988,6 +2988,26 @@ def gender_system_prompt(gender: str) -> str:
     return "\n\nИспользуй нейтральные формулировки без привязки к полу пользователя."
 
 
+def _sanitize_bot_name(text: str) -> str:
+    """100%-защита имени ассистента в тексте ответа.
+
+    Заменяет «Нейро» и «NeuroBot (AI)» (как отдельные слова) на «AI Companion».
+    Слово «нейросеть»/«нейро-...» (технический термин) НЕ трогаем.
+    """
+    if not text:
+        return text
+    # NeuroBot AI / NeuroBot (с учётом регистра) -> AI Companion
+    text = re.sub(r"NeuroBot(?:\s+AI)?", "AI Companion", text, flags=re.IGNORECASE)
+    # «Нейро» отдельным словом -> AI Companion (не трогаем «нейросеть», «нейроны» и т.п.)
+    text = re.sub(
+        r"(?<![А-Яа-яЁёA-Za-z])Нейро(?![А-Яа-яЁёA-Za-z])",
+        "AI Companion",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return text
+
+
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
@@ -3038,6 +3058,10 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
 
     # Умный повтор: сетевые/таймаут/5xx/429 ретраятся 1–2 раза с паузой ~1.3 с.
     reply = await run_with_retry(_call)
+
+    # 100%-защита имени: если модель всё же написала «Нейро»/«NeuroBot» — заменяем
+    # на «AI Companion» уже в готовом тексте (слово «нейросеть» не трогаем).
+    reply = _sanitize_bot_name(reply)
 
     save_history(user_id, "user", user_text)
     # Слащавый ответ или ответ с прежним именем «Нейро»/«NeuroBot» в историю НЕ пишем —
@@ -11016,6 +11040,9 @@ async def on_message(event: MessageCreated):
         reply = await ask_gigachat(user_id, char_info["prompt"], text)
         # Пост-фильтр: убираем приторную ласковость принудительной перегенерацией.
         reply = await neutral_reply(user_id, char_info["prompt"], text, reply)
+        # Финальная 100%-защита имени перед отправкой пользователю: если вдруг
+        # в ответе остался «Нейро»/«NeuroBot» — заменяем на «AI Companion».
+        reply = _sanitize_bot_name(reply)
 
         if reply.startswith("DRAW:"):
             prompt_en = reply.replace("DRAW:", "").strip()
