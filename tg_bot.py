@@ -15,7 +15,7 @@ import sqlite3
 import ssl
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -632,6 +632,52 @@ def _spawn(coro):
             pass
 
 
+async def _del_file_after(path: str) -> None:
+    """Удаляет временный файл (видеокружок) через небольшую задержку."""
+    try:
+        await asyncio.sleep(30)
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+@asynccontextmanager
+async def keep_typing(bot: Bot, chat_id: int, action: str = "typing"):
+    """Держит индикатор «печатает...» / действие всё время генерации ответа.
+
+    Сразу отправляет chat_action, затем фоновой задачей повторяет его каждые
+    4 секунды, пока выполняется тело блока.
+    """
+    task_holder = {}
+
+    async def _pulse():
+        try:
+            while True:
+                try:
+                    await bot.send_chat_action(chat_id=chat_id, action=action)
+                except Exception as exc:
+                    logger.debug("send_chat_action: %s", exc)
+                await asyncio.sleep(4)
+        except asyncio.CancelledError:
+            pass
+
+    try:
+        await bot.send_chat_action(chat_id=chat_id, action=action)
+    except Exception as exc:
+        logger.debug("keep_typing initial: %s", exc)
+    task = asyncio.create_task(_pulse())
+    task_holder["task"] = task
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 # ============================== РЕФЕРАЛКА ==============================
 def referral_link(user_id: int, bot_username: str = "") -> str:
     if bot_username:
@@ -852,7 +898,7 @@ async def _send_admin(text: str) -> None:
 # ============================== AIOGRAM: КЛАВИАТУРЫ ==============================
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart, Command
-from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
+from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, BotCommand,
                            InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
                            ContentType, ReplyKeyboardRemove)
 
@@ -861,13 +907,23 @@ _router = Router()
 
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     rows = [
-        [KeyboardButton(text="📄 Документ Word"), KeyboardButton(text="🎁 +3 дня бесплатно")],
+        [KeyboardButton(text="📄 Документ Word"), KeyboardButton(text="🔮 Гороскоп")],
+        [KeyboardButton(text="🎭 Фишки и игры"), KeyboardButton(text="🎁 +3 дня бесплатно")],
         [KeyboardButton(text="⏳ Мой доступ"), KeyboardButton(text="💎 Тарифы и подписка")],
         [KeyboardButton(text="⭐ Отзывы")],
     ]
     if is_admin(user_id):
         rows.append([KeyboardButton(text="⚙️ Админ-панель")])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
+
+
+def start_wow_keyboard() -> InlineKeyboardMarkup:
+    """«Вау-кнопки» под стартовым приветствием."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔮 Гороскоп на сегодня", callback_data="horoscope:pick")],
+        [InlineKeyboardButton(text="⚡ Пример Word (.docx) за 5 сек", callback_data="word:demo")],
+        [InlineKeyboardButton(text="🎁 Пригласить друга (+3 дня)", callback_data="refer")],
+    ])
 
 
 def gender_keyboard() -> ReplyKeyboardMarkup:
@@ -980,6 +1036,11 @@ async def cmd_start(message: Message):
             await message.answer("🎁 Твой подарок за переход по ссылке друга: **+3 дня к пробному периоду**!")
 
     await message.answer(build_start_message(user), reply_markup=main_keyboard(user_id), parse_mode="HTML")
+    # «Вау-кнопки» при старте (inline) — сразу после приветствия.
+    try:
+        await message.answer("✨ **Быстрый старт:**", reply_markup=start_wow_keyboard())
+    except Exception as exc:
+        logger.debug("start wow buttons: %s", exc)
     _spawn(_send_welcome_video(message))
 
     # Выбор пола, если не выбран.
@@ -1057,8 +1118,10 @@ async def reviews_button(message: Message):
             who = (item.get("first_name") or "Аноним")
             parts.append(f"**{who}**: «{item['text'].strip()}»")
         text = "\n".join(parts)
-    kb = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="✍️ Оставить отзыв")],
-                                       [KeyboardButton(text="⬅️ Назад в меню")]], resize_keyboard=True)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✍️ Оставить отзыв (+1 день)", callback_data="review:ask_bonus")],
+        [InlineKeyboardButton(text="⬅️ Назад в меню", callback_data="main_menu")],
+    ])
     await message.answer(text, parse_mode="HTML", reply_markup=kb)
 
 
@@ -1099,6 +1162,17 @@ async def on_text(message: Message):
     username = message.from_user.username or ""
     first_name = message.from_user.first_name or ""
     user = get_or_create_user(uid, username, first_name)
+
+    # Первое сообщение без /start: регистрируем и сразу показываем нижнее меню.
+    if user.get("_is_new_user", False):
+        try:
+            await message.answer(build_start_message(user), reply_markup=main_keyboard(uid), parse_mode="HTML")
+            await message.answer("✨ **Быстрый старт:**", reply_markup=start_wow_keyboard())
+        except Exception:
+            pass
+        if get_user_gender(uid) == "" and not is_admin(uid):
+            await message.answer("Скажи, как к тебе обращаться 😊", reply_markup=gender_keyboard())
+        return
 
     # Админ-кнопки обрабатываем раньше всего.
     if is_admin(uid):
@@ -1173,7 +1247,8 @@ async def on_text(message: Message):
     if wait == "doc_topic":
         _set_ui_state(uid, None)
         await message.answer("📄 Составляю документ, пару секунд...")
-        doc_bytes = await make_document_for_user(uid, text)
+        async with keep_typing(message.bot, message.chat.id, action="upload_document"):
+            doc_bytes = await make_document_for_user(uid, text)
         if doc_bytes:
             await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
                                           caption="📄 Документ готов!")
@@ -1181,7 +1256,16 @@ async def on_text(message: Message):
             await message.answer("⚠️ Не удалось собрать документ. Попробуй ещё раз.")
         return
 
-    # Ожидание отзыва.
+    # Ожидание знака зодиака (выбор из ReplyKeyboard).
+    if text in ZODIAC_SIGNS:
+        set_zodiac(uid, text)
+        async with keep_typing(message.bot, message.chat.id):
+            horo = await _generate_horoscope(text)
+        await message.answer(f"🔮 **Гороскоп ({text})**\n\n{horo}",
+                             reply_markup=horoscope_inline(text), parse_mode="HTML")
+        return
+
+    # Ожидание отзыва (+1 день за первый отзыв).
     if wait == "review_text":
         if len(text) < 10:
             await message.answer("Отзыв слишком короткий. Напиши чуть подробнее (от 10 символов).")
@@ -1189,7 +1273,69 @@ async def on_text(message: Message):
         save_feedback(uid, text)
         _set_ui_state(uid, None)
         _spawn(notify_admin_review(user, text))
-        await message.answer("✅ Спасибо! Ваш отзыв опубликован", reply_markup=main_keyboard(uid))
+        # Бонус +1 день за первый отзыв.
+        bonus_txt = ""
+        _ensure_review_bonus_col()
+        if not _review_bonus_given(uid):
+            with db() as conn:
+                conn.execute("UPDATE users SET review_bonus = 1 WHERE user_id = ?", (uid,))
+            grant_subscription(uid, 1)
+            bonus_txt = "\n\n🎁 **+1 день** добавлен за первый отзыв!"
+        await message.answer("✅ Спасибо! Ваш отзыв опубликован" + bonus_txt, reply_markup=main_keyboard(uid))
+        return
+
+    # Говорящий видеокружок (ввод фразы).
+    if wait == "game_video_text":
+        _set_ui_state(uid, None)
+        await message.answer("🎬 Собираю говорящий видеокружок...")
+        async with keep_typing(message.bot, message.chat.id, action="record_video_note"):
+            path = await generate_ai_video_note(text, get_user_gender(uid))
+        if path:
+            await message.answer_video_note(FSInputFile(path))
+            _spawn(_del_file_after(path))
+        else:
+            await message.answer("⚠️ Не удалось создать видеокружок.")
+        return
+
+    # Прожарка.
+    if wait == "game_roast":
+        _set_ui_state(uid, None)
+        async with keep_typing(message.bot, message.chat.id):
+            roast = await _roast(text)
+        await _send_with_word_answer(message, "🔥 " + roast)
+        return
+
+    # Совместимость имён.
+    if wait == "game_compat":
+        _set_ui_state(uid, None)
+        parts = [p.strip() for p in text.split(",")]
+        name1, name2 = (parts + ["", ""])[:2]
+        async with keep_typing(message.bot, message.chat.id):
+            comp = await _compat(name1 or "Аноним", name2 or "Аноним")
+        await _send_with_word_answer(message, "💞 " + comp)
+        return
+
+    # Объясни на пальцах.
+    if wait == "game_explain":
+        _set_ui_state(uid, None)
+        async with keep_typing(message.bot, message.chat.id):
+            exp = await _explain(text)
+        await _send_with_word_answer(message, "🧠 " + exp)
+        return
+
+    # Кнопки главного меню.
+    if text == "🔮 Гороскоп":
+        if not get_zodiac(uid):
+            await message.answer("🔮 Выбери свой знак зодиака:", reply_markup=zodiac_keyboard())
+        else:
+            sign = get_zodiac(uid)
+            async with keep_typing(message.bot, message.chat.id):
+                horo = await _generate_horoscope(sign)
+            await message.answer(f"🔮 **Гороскоп ({sign})**\n\n{horo}",
+                                 reply_markup=horoscope_inline(sign), parse_mode="HTML")
+        return
+    if text == "🎭 Фишки и игры":
+        await message.answer("🎭 **Фишки и игры** — выбери:", reply_markup=games_keyboard())
         return
 
     # Ожидание ввода цены.
@@ -1253,14 +1399,16 @@ async def on_text(message: Message):
     rest = text.replace(url, "").strip() if url else text
     if url and (not rest or len(rest.split()) <= 3):
         await message.answer("🔗 Открываю ссылку и делаю выжимку...")
-        summary = await summarize_url(url)
-        await message.answer("🔗 **Выжимка по ссылке:**\n" + summary, parse_mode="HTML")
+        async with keep_typing(message.bot, message.chat.id):
+            summary = await summarize_url(url)
+        await _send_with_word_answer(message, "🔗 **Выжимка по ссылке:**\n" + summary)
         return
 
     # Голос → слово (документ).
     if low and voice_needs_document(text):
         await message.answer("📄 Собираю Word-документ...")
-        doc_bytes = await make_document_for_user(uid, text)
+        async with keep_typing(message.bot, message.chat.id, action="upload_document"):
+            doc_bytes = await make_document_for_user(uid, text)
         if doc_bytes:
             await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
                                           caption="📄 Документ готов!")
@@ -1268,9 +1416,27 @@ async def on_text(message: Message):
             await message.answer("⚠️ Не удалось собрать документ.")
         return
 
-    # Обычный ИИ-чат.
-    reply = await ask_gigachat(uid, text)
-    await message.answer(reply, parse_mode="HTML")
+    # Рисование картинок прямо в чате: «нарисуй...» и т.п.
+    draw_prompt = _detect_draw(text)
+    if draw_prompt:
+        await message.answer("🎨 Рисую, пару секунд...")
+        async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
+            img = await _gigachat_draw(draw_prompt) or await _pollinations_draw(draw_prompt)
+        if img:
+            import io as _io
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
+            ])
+            await message.answer_photo(BufferedInputFile(img, filename="art.jpg"),
+                                       caption="🎨 Готово!", reply_markup=kb)
+        else:
+            await message.answer("⚠️ Не удалось нарисовать. Попробуй описать проще.")
+        return
+
+    # Обычный ИИ-чат (с индикатором «печатает...» и кнопками 🔊/📄).
+    async with keep_typing(message.bot, message.chat.id):
+        reply = await ask_gigachat(uid, text)
+    await _send_with_word_answer(message, reply)
 
 
 # ============================== ФОТО ==============================
@@ -1282,9 +1448,9 @@ async def on_photo(message: Message):
     photo = message.photo[-1]
     file = await message.bot.get_file(photo.file_id)
     await message.answer("📸 Смотрю на фото и разбираю...")
-    caption = message.caption or ""
-    answer = await analyze_image_by_url(message.bot, file.file_path, caption)
-    await message.answer("📸 **Разбор по фото:**\n" + answer, parse_mode="HTML")
+    async with keep_typing(message.bot, message.chat.id):
+        answer = await analyze_image_by_url(message.bot, file.file_path, message.caption or "")
+    await _send_with_word_answer(message, "📸 **Разбор по фото:**\n" + answer)
 
 
 # ============================== ФАЙЛЫ ==============================
@@ -1301,11 +1467,11 @@ async def on_document(message: Message):
     file = await message.bot.get_file(doc.file_id)
     path = file.file_path
     await message.answer("📑 Читаю документ и делаю выжимку...")
-    # Скачиваем через bot.download_file
-    data = await message.bot.download_file(path)
-    data_bytes = data.read()
-    reply_doc = await analyze_document_by_data(data_bytes, fname)
-    await message.answer("📑 **Выжимка документа:**\n" + reply_doc, parse_mode="HTML")
+    async with keep_typing(message.bot, message.chat.id):
+        data = await message.bot.download_file(path)
+        data_bytes = data.read()
+        reply_doc = await analyze_document_by_data(data_bytes, fname)
+    await _send_with_word_answer(message, "📑 **Выжимка документа:**\n" + reply_doc)
 
 
 # ============================== ГОЛОСОВЫЕ ==============================
@@ -1319,18 +1485,22 @@ async def on_voice(message: Message):
     data = await message.bot.download_file(file.file_path)
     audio_bytes = data.read()
     await message.answer("🎤 Распознаю голосовое...")
-    text = await _transcribe_audio(audio_bytes)
+    async with keep_typing(message.bot, message.chat.id):
+        text = await _transcribe_audio(audio_bytes)
     if not text:
         await message.answer("🎤 Не смог разобрать голосовое. Попробуй ещё раз или напиши текстом.")
         return
     if voice_needs_document(text):
-        doc_bytes = await make_document_for_user(uid, text)
+        await message.answer("📄 Собираю Word-документ...")
+        async with keep_typing(message.bot, message.chat.id, action="upload_document"):
+            doc_bytes = await make_document_for_user(uid, text)
         if doc_bytes:
             await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
                                           caption="📄 Вот ваш Word-документ по голосовой просьбе!")
             return
-    reply = await ask_gigachat(uid, "Распознанный голос: " + text)
-    await message.answer("🎤 Распознал: «" + text + "»\n\n" + reply, parse_mode="HTML")
+    async with keep_typing(message.bot, message.chat.id):
+        reply = await ask_gigachat(uid, "Распознанный голос: " + text)
+    await _send_with_word_answer(message, "🎤 Распознал: «" + text + "»\n\n" + reply)
 
 
 async def _transcribe_audio(data: bytes) -> str:
@@ -1616,9 +1786,558 @@ async def _start_yookassa_server():
         logger.error("Не удалось запустить ЮKassa-сервер: %s", exc)
 
 
+
+# ============================== НОВЫЕ ВАУ-ФУНКЦИИ ==============================
+# --- Рисование картинок (GigaChat Kandinsky + fallback Pollinations) ---
+_DRAW_TRIGGERS = ("нарисуй", "сделай картинку", "сгенерируй картинку", "создай арт",
+                  "нарисуй аватарку", "сделай обои", "нарисуй картинку", "создай картинку")
+
+
+def _detect_draw(text: str) -> str:
+    low = (text or "").strip().lower()
+    for t in _DRAW_TRIGGERS:
+        if low.startswith(t):
+            rest = text.strip()[len(t):].strip(" .:,;")
+            return rest or text
+    return ""
+
+
+async def _gigachat_draw(prompt: str) -> bytes | None:
+    """Генерирует картинку через GigaChat (Kandinsky), возвращает байты или None."""
+    try:
+        msgs = [{"role": "user", "content": "Нарисуй: " + prompt}]
+        payload = {"model": "GigaChat-Max", "messages": msgs, "function_call": "auto"}
+        token = await get_gigachat_token()
+        headers = {"Content-Type": "application/json", "Accept": "application/json",
+                   "Authorization": f"Bearer {token}"}
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=60.0) as client:
+            resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
+            if resp.status_code != 200:
+                return None
+            content = resp.json()["choices"][0]["message"]["content"] or ""
+        m = re.search(r'<img[^>]+src="([^"]+)"', content)
+        if not m:
+            return None
+        file_id = m.group(1)
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=60.0) as client:
+            r2 = await client.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
+                                  headers={"Authorization": f"Bearer {token}"})
+            if r2.status_code == 200 and r2.content:
+                return r2.content
+    except Exception as exc:
+        logger.warning("GigaChat draw error: %s", exc)
+    return None
+
+
+async def _pollinations_draw(prompt: str) -> bytes | None:
+    """Резерв: Pollinations (промпт переводим на английский простым словарём)."""
+    try:
+        import urllib.parse
+        en = _guess_en_prompt(prompt)
+        url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(en)}?nologo=true&safe=true&width=832&height=832"
+        async with httpx.AsyncClient(timeout=45.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.status_code == 200 and len(resp.content) > 1000:
+                return resp.content
+    except Exception as exc:
+        logger.warning("Pollinations draw error: %s", exc)
+    return None
+
+
+_EN_DICT = {"кот": "cat", "собака": "dog", "космос": "space", "природа": "nature",
+            "море": "sea", "лес": "forest", "город": "city", "автомобиль": "car",
+            "машина": "car", "домик": "house", "замок": "castle", "дракон": "dragon",
+            "робот": "robot", "цветы": "flowers", "цветок": "flower", "небо": "sky",
+            "закат": "sunset", "луна": "moon", "звёзды": "stars", "аниме": "anime",
+            "пейзаж": "landscape", "портрет": "portrait", "арт": "art work"}
+
+
+def _guess_en_prompt(text: str) -> str:
+    low = text.lower()
+    out = []
+    for ru, en in _EN_DICT.items():
+        if ru in low:
+            out.append(en)
+    if not out:
+        return "colorful detailed illustration " + text
+    return ", ".join(out) + ", highly detailed"
+
+
+# --- Говорящий ИИ-видеокружочек (send_video_note) ---
+async def _tts_bytes(text: str, voice: str = "ru-RU-DmitryNeural") -> bytes | None:
+    try:
+        import edge_tts
+        com = edge_tts.Communicate(text[:300], voice=voice)
+        chunks = bytearray()
+        async for chunk in com.stream():
+            if chunk.get("type") == "audio":
+                chunks.extend(chunk.get("data") or b"")
+        return bytes(chunks) if len(chunks) > 1000 else None
+    except Exception as exc:
+        logger.warning("edge_tts error: %s", exc)
+        return None
+
+
+async def generate_ai_video_note(text: str, gender: str = "") -> str:
+    """Озвучивает текст edge_tts + Pillow рендер 384x384 -> MP4 H.264 с аудио.
+
+    Возвращает путь к .mp4 (квадратный, видеокружочек) или "".
+    """
+    import io, tempfile
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        voice = "ru-RU-SvetlanaNeural" if gender == "female" else "ru-RU-DmitryNeural"
+        audio = await _tts_bytes(text, voice)
+        if not audio:
+            audio = await _tts_bytes(text, "ru-RU-DmitryNeural")
+        audio_path = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False).name
+        audio_path = audio_path.replace("\\", "/")
+        with open(audio_path, "wb") as f:
+            f.write(audio or b"")
+
+        SZ = 384
+        img = Image.new("RGB", (SZ, SZ), (14, 10, 40))
+        draw = ImageDraw.Draw(img)
+        # Неоновое ИИ-кольцо
+        for r in (360, 344, 328, 312):
+            draw.ellipse([SZ//2-r//2, SZ//2-r//2, SZ//2+r//2, SZ//2+r//2],
+                         outline=(0, 191, 255) if r % 2 == 0 else (255, 0, 191), width=3)
+        # Логотип
+        f_l = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 26)
+        draw.text((SZ//2 - draw.textlength("NeuroBot AI", font=f_l)//2, 30),
+                  "NeuroBot AI", font=f_l, fill=(0, 255, 255))
+        # Текст по центру
+        f_t = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 22)
+        words = text.split()
+        lines, cur = [], ""
+        for w in words:
+            t = (cur + " " + w).strip()
+            if draw.textlength(t, font=f_t) <= SZ - 60:
+                cur = t
+            else:
+                if cur: lines.append(cur)
+                cur = w
+        if cur: lines.append(cur)
+        y = SZ // 2 - (len(lines) * 30) // 2
+        for ln in lines[:6]:
+            draw.text((SZ//2 - draw.textlength(ln, font=f_t)//2, y), ln[:35], font=f_t, fill=(255, 255, 255))
+            y += 30
+        frame_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name.replace("\\", "/")
+        img.save(frame_path)
+
+        video_path = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False).name.replace("\\", "/")
+        _ffmpeg_video(frame_path, audio_path, video_path)
+        for p in (frame_path, audio_path):
+            try: os.remove(p)
+            except OSError: pass
+        return video_path if os.path.getsize(video_path) > 1000 else ""
+    except Exception as exc:
+        logger.error("video note error: %s", exc)
+        return ""
+
+
+def _ffmpeg_video(frame_path: str, audio_path: str, out: str) -> None:
+    import subprocess
+    # 10 кадров/сек, прокрутка 2 сек для успокоения; длительность по аудио.
+    cmd = ["ffmpeg", "-y", "-loop", "1", "-i", frame_path, "-i", audio_path,
+           "-vf", "scale=384:384,format=yuv420p",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
+           "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p", out]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            logger.warning("ffmpeg video note: %s", r.stderr[-500:])
+    except Exception as exc:
+        logger.warning("ffmpeg video note err: %s", exc)
+
+
+async def _send_with_word_answer(message: Message, text: str):
+    """Прикрепляет к ответу 2 inline-кнопки: 🔊 Озвучить + 📄 В Word."""
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔊 Озвучить голосом", callback_data="tts:" + str(hash(text) % 10**9)),
+         InlineKeyboardButton(text="📄 В файл Word (.docx)", callback_data="word:" + str(hash(text) % 10**9))],
+    ])
+    # Сохраняем текст ответа во временном хранилище по ключу.
+    _TEXT_CACHE[str(hash(text) % 10**9)] = text
+    try:
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        await message.answer(text, reply_markup=kb)
+
+
+_TEXT_CACHE = {}
+
+
+# ============================== ГОРОСКОП ==============================
+ZODIAC_SIGNS = ["Овен", "Телец", "Близнецы", "Рак", "Лев", "Дева", "Весы", "Скорпион",
+                "Стрелец", "Козерог", "Водолей", "Рыбы"]
+
+
+def _ensure_zodiac_columns():
+    try:
+        with db() as conn:
+            for col in ("zodiac TEXT DEFAULT ''", "daily_horoscope INTEGER DEFAULT 0"):
+                try:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col}")
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.warning("zodiac columns: %s", exc)
+
+
+def get_zodiac(user_id: int) -> str:
+    u = get_user_by_id(user_id)
+    return (u or {}).get("zodiac", "") or ""
+
+
+def set_zodiac(user_id: int, sign: str) -> None:
+    with db() as conn:
+        conn.execute("UPDATE users SET zodiac = ? WHERE user_id = ?", (sign, user_id))
+
+
+def get_horoscope_on(user_id: int) -> bool:
+    u = get_user_by_id(user_id)
+    return bool(u and int((u or {}).get("daily_horoscope") or 0) == 1)
+
+
+def set_horoscope_on(user_id: int, on: bool) -> None:
+    with db() as conn:
+        conn.execute("UPDATE users SET daily_horoscope = ? WHERE user_id = ?", (1 if on else 0, user_id))
+
+
+def zodiac_keyboard() -> ReplyKeyboardMarkup:
+    rows = []
+    for i in range(0, 12, 3):
+        rows.append([KeyboardButton(text=ZODIAC_SIGNS[i]),
+                     KeyboardButton(text=ZODIAC_SIGNS[i+1]),
+                     KeyboardButton(text=ZODIAC_SIGNS[i+2])])
+    rows.append([KeyboardButton(text="🔙 Назад в меню")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
+
+
+async def _generate_horoscope(sign: str) -> str:
+    today = datetime.now(MIASS_TZ).strftime("%d.%m.%Y")
+    try:
+        reply = await gigachat_chat([
+            {"role": "system", "content": "Ты — астролог. Пиши короткий добрый прогноз на день (3-5 предложений), без воды, по-русски."},
+            {"role": "user", "content": f"Гороскоп на {today} для знака {sign}."},
+        ], timeout=40.0)
+        return (reply or "").strip()
+    except Exception as exc:
+        logger.error("horoscope error: %s", exc)
+        return f"🌟 {sign}: хороший день для новых идей и приятных встреч!"
+
+
+def horoscope_inline(sign: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔊 Озвучить голосом", callback_data="horoscope_tts"),
+         InlineKeyboardButton(text="🌅 Утренний прогноз: Вкл/Выкл", callback_data="horoscope_toggle")],
+        [InlineKeyboardButton(text="🔄 Сменить знак", callback_data="horoscope:pick"),
+         InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="horoscope_share")],
+    ])
+
+
+async def horoscope_cycle():
+    """Раз в 15 мин: утром 08:30-09:00 (UTC+5) шлём прогноз включившим."""
+    _ensure_zodiac_columns()
+    while True:
+        try:
+            now = datetime.now(MIASS_TZ)
+            if now.hour == 8 and now.minute >= 30:
+                with db() as conn:
+                    users = [dict(r) for r in conn.execute(
+                        "SELECT user_id FROM users WHERE daily_horoscope = 1 AND zodiac != ''").fetchall()]
+                for u in users:
+                    try:
+                        sign = get_zodiac(u["user_id"])
+                        if sign and format_access_countdown(u["user_id"]).get("active"):
+                            text = await _generate_horoscope(sign)
+                            await bot.send_message(u["user_id"],
+                                                   f"🌅 **Утренний гороскоп** ({sign})\n\n{text}",
+                                                   reply_markup=horoscope_inline(sign), parse_mode="HTML")
+                    except Exception as exc:
+                        logger.debug("horoscope send: %s", exc)
+                await asyncio.sleep(3500)  # задержка после утреннего окна
+        except Exception as exc:
+            logger.warning("horoscope cycle: %s", exc)
+        await asyncio.sleep(900)
+
+
+# ============================== ФИШКИ И ИГРЫ ==============================
+def games_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎬 Говорящий ИИ-видеокружок", callback_data="game:video")],
+        [InlineKeyboardButton(text="🔥 Дружеская прожарка", callback_data="game:roast")],
+        [InlineKeyboardButton(text="💞 Совместимость имён", callback_data="game:compat")],
+        [InlineKeyboardButton(text="🧠 Объясни на пальцах и играх", callback_data="game:explain")],
+        [InlineKeyboardButton(text="⬅️ Назад в меню", callback_data="main_menu")],
+    ])
+
+
+async def _roast(name: str) -> str:
+    try:
+        return (await gigachat_chat([
+            {"role": "system", "content": "Ты — добрый дружеский стендап-комик. Сделай вежливый, смешной подкол без оскорблений (2-3 предложения)."},
+            {"role": "user", "content": f"Прожарь {name}."}], timeout=30.0)).strip()
+    except Exception:
+        return f"🔥 {name}: единственный человек, который открывает дверь и на автомате ждёт, пока она сама откроется!"
+
+
+async def _compat(name1: str, name2: str) -> str:
+    try:
+        return (await gigachat_chat([
+            {"role": "system", "content": "Ты — шутливый эксперт по совместимости имён. Дай процент совместимости и смешной разбор дуэта (2-3 предложения)."},
+            {"role": "user", "content": f"Совместимость {name1} и {name2}."}], timeout=30.0)).strip()
+    except Exception:
+        return f"💞 {name1} & {name2} — совместимость 87%. Яркий дуэт!"
+
+
+async def _explain(topic: str) -> str:
+    try:
+        return (await gigachat_chat([
+            {"role": "system", "content": "Ты объясняешь сложные темы за 30 секунд на примерах из игр и жизни, простым языком."},
+            {"role": "user", "content": f"Объясни: {topic}"}], timeout=30.0)).strip()
+    except Exception:
+        return f"🧠 Про «{topic}»: представь, что это уровень в игре — проходишь по шагам, и всё становится просто!"
+
+
+
+# ============================== КОМАНДЫ И CALLBACK (НОВЫЕ) ==============================
+@_router.message(Command("word"))
+async def cmd_word(message: Message):
+    if not _is_allowed(message):
+        return
+    uid = message.from_user.id
+    get_or_create_user(uid, message.from_user.username or "", message.from_user.first_name or "")
+    _set_ui_state(uid, {"wait": "doc_topic"})
+    await message.answer("📄 **Документ Word**\nОпиши, какой документ нужен — я соберу готовый .docx.",
+                         reply_markup=main_keyboard(uid), parse_mode="HTML")
+
+
+@_router.message(Command("horoscope"))
+async def cmd_horoscope(message: Message):
+    if not _is_allowed(message):
+        return
+    uid = message.from_user.id
+    if not get_zodiac(uid):
+        await message.answer("🔮 Выбери свой знак зодиака:", reply_markup=zodiac_keyboard())
+        return
+    sign = get_zodiac(uid)
+    async with keep_typing(message.bot, message.chat.id):
+        text = await _generate_horoscope(sign)
+    await message.answer(f"🔮 **Гороскоп ({sign})**\n\n{text}", reply_markup=horoscope_inline(sign), parse_mode="HTML")
+
+
+@_router.message(Command("games"))
+async def cmd_games(message: Message):
+    if not _is_allowed(message):
+        return
+    await message.answer("🎭 **Фишки и игры** — выбери:", reply_markup=games_keyboard())
+
+
+@_router.message(Command("access"))
+async def cmd_access(message: Message):
+    if not _is_allowed(message):
+        return
+    uid = message.from_user.id
+    await message.answer("👤 **Ваш доступ**\n" + access_text_for(uid), parse_mode="HTML",
+                         reply_markup=main_keyboard(uid))
+
+
+@_router.callback_query(F.data == "main_menu")
+async def cb_main_menu(call: CallbackQuery):
+    await call.message.answer("Главное меню:", reply_markup=main_keyboard(call.from_user.id))
+    await call.answer()
+
+
+@_router.callback_query(F.data == "horoscope:pick")
+async def cb_horo_pick(call: CallbackQuery):
+    await call.message.answer("🔮 Выбери знак зодиака:", reply_markup=zodiac_keyboard())
+    await call.answer()
+
+
+@_router.callback_query(F.data == "word:demo")
+async def cb_word_demo(call: CallbackQuery):
+    uid = call.from_user.id
+    demo_text = ("Пример документа Word\n\nЭтот файл сгенерирован NeuroBot AI за 5 секунд. "
+                 "Рефераты, договоры, заявления, резюме — всё можно собрать в один клик.")
+    doc = await make_document_for_user(uid, demo_text) if False else await _demo_docx()
+    if doc:
+        await call.message.answer_document(BufferedInputFile(doc, filename="demo.docx"), caption="⚡ Пример Word")
+    else:
+        await call.message.answer("⚡ Документ Word недоступен — опиши тему кнопкой «📄 Документ Word».")
+    await call.answer()
+
+
+async def _demo_docx() -> bytes | None:
+    try:
+        return await asyncio.to_thread(_build_docx_bytes,
+            "Пример документа Word\n\nЭтот файл сгенерирован NeuroBot AI за 5 секунд.", "Пример")
+    except Exception:
+        return None
+
+
+@_router.callback_query(F.data == "refer")
+async def cb_refer(call: CallbackQuery):
+    uid = call.from_user.id
+    try:
+        me = await call.message.bot.me()
+        uname = me.username or ""
+    except Exception:
+        uname = ""
+    await call.message.answer(get_refer_text(uid, uname), parse_mode="HTML")
+    await call.answer()
+
+
+# --- Отзывы: бонус +1 день ---
+def _review_bonus_given(user_id: int) -> bool:
+    u = get_user_by_id(user_id)
+    return bool(u and int((u or {}).get("review_bonus") or 0) == 1)
+
+
+def _ensure_review_bonus_col():
+    try:
+        with db() as conn:
+            try:
+                conn.execute("ALTER TABLE users ADD COLUMN review_bonus INTEGER DEFAULT 0")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+@_router.callback_query(F.data == "review:ask_bonus")
+async def cb_review_ask(call: CallbackQuery):
+    uid = call.from_user.id
+    _ensure_review_bonus_col()
+    _set_ui_state(uid, {"wait": "review_text"})
+    await call.message.answer("📝 Напиши отзыв одним сообщением — **+1 день** за первый отзыв!")
+    await call.answer()
+
+
+# --- Озвучка ответа (inline 🔊) ---
+@_router.callback_query(F.data.startswith("tts:"))
+async def cb_tts(call: CallbackQuery):
+    uid = call.from_user.id
+    key = call.data.split(":", 1)[1]
+    text = _TEXT_CACHE.get(key, "")
+    if not text:
+        await call.answer("⚠️ Текст не найден", show_alert=True)
+        return
+    await call.answer("🔊 Озвучиваю...")
+    gender = get_user_gender(uid)
+    voice = "ru-RU-SvetlanaNeural" if gender == "female" else "ru-RU-DmitryNeural"
+    audio = await _tts_bytes(text, voice)
+    if not audio:
+        await call.message.answer("⚠️ Не удалось озвучить.")
+        return
+    import io
+    await call.message.answer_voice(BufferedInputFile(audio, filename="voice.ogg"))
+
+
+# --- Сохранение ответа в Word (inline 📄) ---
+@_router.callback_query(F.data.startswith("word:"))
+async def cb_word(call: CallbackQuery):
+    key = call.data.split(":", 1)[1]
+    text = _TEXT_CACHE.get(key, "")
+    if not text:
+        await call.answer("⚠️ Текст не найден", show_alert=True)
+        return
+    await call.answer("📄 Собираю Word...")
+    doc = await asyncio.to_thread(_build_docx_bytes, text, "Ответ NeuroBot AI")
+    if doc:
+        await call.message.answer_document(BufferedInputFile(doc, filename="answer.docx"),
+                                           caption="📄 Ответ в файле Word")
+    else:
+        await call.message.answer("⚠️ Не удалось собрать Word.")
+
+
+# --- Гороскоп inline ---
+@_router.callback_query(F.data == "horoscope_tts")
+async def cb_horo_tts(call: CallbackQuery):
+    uid = call.from_user.id
+    sign = get_zodiac(uid)
+    if not sign:
+        await call.answer("Сначала выбери знак", show_alert=True)
+        return
+    text = await _generate_horoscope(sign)
+    audio = await _tts_bytes(f"Гороскоп для {sign}: {text}", "ru-RU-SvetlanaNeural")
+    if audio:
+        await call.message.answer_voice(BufferedInputFile(audio, filename="horo.ogg"))
+    await call.answer()
+
+
+@_router.callback_query(F.data == "horoscope_toggle")
+async def cb_horo_toggle(call: CallbackQuery):
+    uid = call.from_user.id
+    cur = get_horoscope_on(uid)
+    set_horoscope_on(uid, not cur)
+    await call.message.answer("🌅 Утренний прогноз: " + ("**включён**" if not cur else "**выключен**"),
+                              parse_mode="HTML")
+    await call.answer()
+
+
+@_router.callback_query(F.data == "horoscope_share")
+async def cb_horo_share(call: CallbackQuery):
+    uid = call.from_user.id
+    sign = get_zodiac(uid) or "твой знак"
+    text = await _generate_horoscope(sign)
+    try:
+        me = await call.message.bot.me()
+        uname = me.username or "neurobot"
+    except Exception:
+        uname = "neurobot"
+    await call.message.answer(f"🔮 Гороскоп ({sign})\n\n{text}\n\n— от @{uname}")
+    await call.answer()
+
+
+# --- Фишки и игры inline ---
+@_router.callback_query(F.data == "game:video")
+async def cb_game_video(call: CallbackQuery):
+    uid = call.from_user.id
+    _set_ui_state(uid, {"wait": "game_video_text"})
+    await call.message.answer("🎬 Напиши короткую фразу (до 300 симв.) — я сделаю говорящий ИИ-видеокружок!")
+    await call.answer()
+
+
+@_router.callback_query(F.data == "game:roast")
+async def cb_game_roast(call: CallbackQuery):
+    uid = call.from_user.id
+    _set_ui_state(uid, {"wait": "game_roast"})
+    await call.message.answer("🔥 Напиши имя друга (или @username) для дружеской прожарки:")
+    await call.answer()
+
+
+@_router.callback_query(F.data == "game:compat")
+async def cb_game_compat(call: CallbackQuery):
+    uid = call.from_user.id
+    _set_ui_state(uid, {"wait": "game_compat"})
+    await call.message.answer("💞 Напиши два имени через запятую (например: Маша, Ваня):")
+    await call.answer()
+
+
+@_router.callback_query(F.data == "game:explain")
+async def cb_game_explain(call: CallbackQuery):
+    uid = call.from_user.id
+    _set_ui_state(uid, {"wait": "game_explain"})
+    await call.message.answer("🧠 Напиши сложную тему — объясню за 30 секунд на примерах из игр и жизни:")
+    await call.answer()
+
+
+def _persistent_kb_text() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
+    ])
+
+
+@_router.callback_query(F.data == "share")
+async def cb_share(call: CallbackQuery):
+    await call.answer()
 # ============================== MAIN ==============================
 async def main():
     init_db()
+    _ensure_zodiac_columns()  # колонки zodiac/daily_horoscope
+    _ensure_review_bonus_col()  # колонка review_bonus (бонус +1 день)
     logger.info("БД инициализирована: %s", DB_PATH)
 
     global bot
@@ -1626,9 +2345,22 @@ async def main():
     dp = Dispatcher()
     dp.include_router(_router)
 
-    # Запускаем ЮKassa-сервер и watcher в фоне (в текущем event loop).
+    # Системное меню команд Telegram (кнопка «Меню» появляется сразу).
+    try:
+        await bot.set_my_commands([
+            BotCommand(command="start", description="🚀 Главное меню"),
+            BotCommand(command="word", description="📄 Создать документ Word"),
+            BotCommand(command="horoscope", description="🔮 Гороскоп на сегодня"),
+            BotCommand(command="games", description="🎭 Фишки и видеокружочки"),
+            BotCommand(command="access", description="⏳ Мой доступ и тарифы"),
+        ])
+    except Exception as exc:
+        logger.warning("Не удалось установить команды бота: %s", exc)
+
+    # Запускаем ЮKassa-сервер, watcher доступа и цикл гороскопов в фоне.
     _spawn(_start_yookassa_server())
     _spawn(background_watcher())
+    _spawn(horoscope_cycle())
 
     logger.info("NeuroBot AI (TG) запущен! polling...")
     try:
