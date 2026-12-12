@@ -802,6 +802,14 @@ def init_db():
             "user_id INTEGER PRIMARY KEY, score INTEGER DEFAULT 0, "
             "wins INTEGER DEFAULT 0, last_at TEXT)"
         )
+        # Дедупликация входящих сообщений по mid (в БД, чтобы работало между процессами).
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS processed_mids ("
+            "mid TEXT PRIMARY KEY, created_at INTEGER NOT NULL)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_processed_mids_created ON processed_mids(created_at)"
+        )
         # Индексы новых колонок.
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_banned ON users(is_banned)")
         # Индексы: без них выборки истории и статистика деградируют с ростом базы.
@@ -8995,6 +9003,73 @@ _processed_mids_deque: deque = deque(maxlen=1000)
 _processed_mids_set: set = set()
 
 
+# === ЖЕЛЕЗОБЕТОННАЯ ДЕДУПЛИКАЦИЯ mid ЧЕРЕЗ SQLite ===
+# Таблица processed_mids создаётся в init_db(). Дедуп по БД работает даже при
+# нескольких процессах/вебхуках, т.к. INSERT OR IGNORE атомарен в SQLite.
+def _cleanup_old_mids(now: int | None = None) -> None:
+    """Удаляет записи processed_mids старше 1 часа."""
+    if now is None:
+        now = int(time.time())
+    cutoff = now - 3600
+    try:
+        with db() as conn:
+            conn.execute("DELETE FROM processed_mids WHERE created_at < ?", (cutoff,))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Очистка processed_mids не удалась: %s", exc)
+
+
+def _claim_mid(mid: str, now: int | None = None) -> bool:
+    """Атомарно забирает mid в работу. True — первый раз (можно обрабатывать),
+    False — этот mid уже обрабатывался (пропускаем)."""
+    if not mid:
+        return True
+    if now is None:
+        now = int(time.time())
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO processed_mids (mid, created_at) VALUES (?, ?)",
+                (mid, now),
+            )
+            return cur.rowcount == 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_claim_mid не сработал (%s): %s", mid[:24], exc)
+        # Если БД недоступна — используем in-memory fallback.
+        global _processed_mids_set, _processed_mids_deque
+        if mid in _processed_mids_set:
+            return False
+        _processed_mids_set.add(mid)
+        _processed_mids_deque.append(mid)
+        if len(_processed_mids_set) > 1000:
+            while len(_processed_mids_deque) > 1000:
+                _processed_mids_set.discard(_processed_mids_deque.popleft())
+        return True
+
+
+# Блокировка «флуда/дублей»: последний (user_id, text) с временной меткой.
+_flood_state: dict = {}
+
+
+def _flood_blocked(user_id: int, text: str, now: float | None = None) -> bool:
+    """True, если этот user_id+text получал ответ за последние 4 секунды."""
+    if not text:
+        return False
+    if now is None:
+        now = time.time()
+    key = (user_id, text)
+    prev = _flood_state.get(key)
+    if prev is not None and (now - prev) < 4:
+        logger.info("Флуд-блок: %s повтор «%s» (%.1fс)", user_id, text[:40], now - prev)
+        return True
+    _flood_state[key] = now
+    # Ограничиваем рост словаря.
+    if len(_flood_state) > 2000:
+        cutoff_keys = [k for k, v in _flood_state.items() if (now - v) >= 4]
+        for k in cutoff_keys:
+            _flood_state.pop(k, None)
+    return False
+
+
 @dp.message_created()
 async def on_message(event: MessageCreated):
     msg = event.message
@@ -9011,18 +9086,19 @@ async def on_message(event: MessageCreated):
     text = (msg.body.text or "").strip()
     lower_text = text.lower()
 
-    # Надёжная защита от дублей по уникальному mid сообщения (msg.body.mid).
-    # Если это сообщение уже обрабатывали — сразу пропускаем, не отвечая повторно.
+    # ЖЕЛЕЗОБЕТОННАЯ дедупликация по mid через SQLite: атомарный INSERT OR IGNORE.
+    # Периодически чистим записи старше 1 часа (не чаще раза в ~60 сек).
     mid = getattr(msg.body, "mid", None)
-    if mid is not None:
-        if mid in _processed_mids_set:
-            logger.info("Дубликат mid подавлен: %s (user=%s)", str(mid)[:24], user_id)
-            return
-        _processed_mids_set.add(mid)
-        _processed_mids_deque.append(mid)
-        if len(_processed_mids_set) > 1000:
-            while len(_processed_mids_deque) > 1000:
-                _processed_mids_set.discard(_processed_mids_deque.popleft())
+    _now_i = int(time.time())
+    if _now_i % 60 == 0:
+        _cleanup_old_mids(_now_i)
+    if not _claim_mid(mid, _now_i):
+        logger.info("mid уже обработан (SQLite), пропускаю: %s (user=%s)", str(mid)[:24], user_id)
+        return
+
+    # Блокировка флуда/дублей: если тот же user_id+текст уже обработан за 4 сек — пропускаем.
+    if _flood_blocked(user_id, text):
+        return
 
     user = get_or_create_user(
         user_id,
@@ -10401,9 +10477,16 @@ async def main():
             await _shutdown_event.wait()
         else:
             logger.warning(
-                "Long polling не рекомендован для production (TTL событий 24 ч). "
-                "Для боевого режима включите USE_WEBHOOK=1."
+                "Long polling: включён. Перед стартом удаляю старый webhook, "
+                "чтобы события не дублировались по двум каналам (webhook+longpoll)."
             )
+            # При long polling обязательно снимаем старую подписку на webhook,
+            # иначе MAX шлёт события и в вебхук, и в polling → тройные ответы.
+            try:
+                await bot.delete_webhook()
+                logger.info("Старый webhook удалён перед запуском long polling")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Не удалось удалить старый webhook: %s", exc)
             await dp.start_polling(bot)
     finally:
         _shutdown_event.set()
