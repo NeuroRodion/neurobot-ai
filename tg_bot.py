@@ -15,6 +15,7 @@ import sqlite3
 import ssl
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -85,6 +86,7 @@ def _build_ssl_context():
 SSL_CONTEXT = _build_ssl_context()
 
 # ============================== БАЗА ДАННЫХ ==============================
+@contextmanager
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
