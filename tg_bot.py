@@ -17,7 +17,7 @@ import time
 import uuid
 from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Any
 
 import httpx
 
@@ -643,7 +643,7 @@ async def _del_file_after(path: str) -> None:
 
 
 @asynccontextmanager
-async def keep_typing(bot: Bot, chat_id: int, action: str = "typing"):
+async def keep_typing(bot: Any, chat_id: int, action: str = "typing"):
     """Держит индикатор «печатает...» / действие всё время генерации ответа.
 
     Сразу отправляет chat_action, затем фоновой задачей повторяет его каждые
