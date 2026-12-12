@@ -1882,8 +1882,10 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
     """Озвучивает текст edge_tts + Pillow рендер 384x384 -> MP4 H.264 с аудио.
 
     Возвращает путь к .mp4 (квадратный, видеокружочек) или "".
+    Работает и в Docker (python:3.11-slim): ffmpeg берём из imageio_ffmpeg,
+    шрифт с кириллицей ищем безопасно, рендер/сборка в фоновом потоке.
     """
-    import io, tempfile
+    import tempfile
     try:
         from PIL import Image, ImageDraw, ImageFont
         voice = "ru-RU-SvetlanaNeural" if gender == "female" else "ru-RU-DmitryNeural"
@@ -1894,6 +1896,17 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
         audio_path = audio_path.replace("\\", "/")
         with open(audio_path, "wb") as f:
             f.write(audio or b"")
+        if not audio:
+            raise RuntimeError("edge_tts не вернул аудио")
+
+        # Безопасный шрифт с кириллицей (в Linux отсутствуют arial.ttf).
+        font_path = _find_font()
+        if font_path:
+            f_logo = ImageFont.truetype(font_path, 26)
+            f_text = ImageFont.truetype(font_path, 22)
+        else:
+            f_logo = ImageFont.load_default()
+            f_text = ImageFont.load_default()
 
         SZ = 384
         img = Image.new("RGB", (SZ, SZ), (14, 10, 40))
@@ -1903,16 +1916,14 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
             draw.ellipse([SZ//2-r//2, SZ//2-r//2, SZ//2+r//2, SZ//2+r//2],
                          outline=(0, 191, 255) if r % 2 == 0 else (255, 0, 191), width=3)
         # Логотип
-        f_l = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 26)
-        draw.text((SZ//2 - draw.textlength("NeuroBot AI", font=f_l)//2, 30),
-                  "NeuroBot AI", font=f_l, fill=(0, 255, 255))
-        # Текст по центру
-        f_t = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 22)
-        words = text.split()
+        tw = draw.textlength("NeuroBot AI", font=f_logo)
+        draw.text((SZ//2 - tw//2, 30), "NeuroBot AI", font=f_logo, fill=(0, 255, 255))
+        # Текст по центру с переносом
+        words = (text or "").split()
         lines, cur = [], ""
         for w in words:
             t = (cur + " " + w).strip()
-            if draw.textlength(t, font=f_t) <= SZ - 60:
+            if draw.textlength(t, font=f_text) <= SZ - 60:
                 cur = t
             else:
                 if cur: lines.append(cur)
@@ -1920,35 +1931,77 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
         if cur: lines.append(cur)
         y = SZ // 2 - (len(lines) * 30) // 2
         for ln in lines[:6]:
-            draw.text((SZ//2 - draw.textlength(ln, font=f_t)//2, y), ln[:35], font=f_t, fill=(255, 255, 255))
+            draw.text((SZ//2 - draw.textlength(ln, font=f_text)//2, y), ln[:35],
+                      font=f_text, fill=(255, 255, 255))
             y += 30
         frame_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name.replace("\\", "/")
         img.save(frame_path)
 
         video_path = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False).name.replace("\\", "/")
-        _ffmpeg_video(frame_path, audio_path, video_path)
+        await _ffmpeg_video(frame_path, audio_path, video_path)
         for p in (frame_path, audio_path):
             try: os.remove(p)
             except OSError: pass
-        return video_path if os.path.getsize(video_path) > 1000 else ""
+        if os.path.getsize(video_path) > 1000:
+            return video_path
+        raise RuntimeError("результат ffmpeg пуст")
     except Exception as exc:
-        logger.error("video note error: %s", exc)
+        logger.exception("generate_ai_video_note error")
+        # Краткая техническая причина владельцу (без ловли повторных ошибок).
+        _spawn(_send_admin(f"⚠️ Ошибка видеокружочка: {type(exc).__name__}: {exc}"))
         return ""
 
 
-def _ffmpeg_video(frame_path: str, audio_path: str, out: str) -> None:
+def _find_ffmpeg() -> str:
+    """Возвращает путь к ffmpeg: через imageio_ffmpeg (обычно в Docker его нет) или shutil.which."""
+    import shutil
+    try:
+        import imageio_ffmpeg
+        p = imageio_ffmpeg.get_ffmpeg_exe()
+        if p and os.path.exists(p):
+            return p
+    except Exception as exc:
+        logger.debug("imageio_ffmpeg недоступен: %s", exc)
+    p = shutil.which("ffmpeg")
+    if p:
+        return p
+    return "ffmpeg"
+
+
+def _find_font() -> str:
+    """Возвращает путь к шрифту с кириллицей или '' (для ImageFont.load_default)."""
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return ""
+
+
+async def _ffmpeg_video(frame_path: str, audio_path: str, out: str) -> None:
+    """Собирает MP4 из PNG+MP3 через ffmpeg (путь из imageio_ffmpeg) в отдельном потоке."""
     import subprocess
-    # 10 кадров/сек, прокрутка 2 сек для успокоения; длительность по аудио.
-    cmd = ["ffmpeg", "-y", "-loop", "1", "-i", frame_path, "-i", audio_path,
+    ffmpeg_bin = _find_ffmpeg()
+    cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", frame_path, "-i", audio_path,
            "-vf", "scale=384:384,format=yuv420p",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
-           "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p", out]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if r.returncode != 0:
-            logger.warning("ffmpeg video note: %s", r.stderr[-500:])
-    except Exception as exc:
-        logger.warning("ffmpeg video note err: %s", exc)
+           "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p",
+           "-movflags", "+faststart", out]
+
+    def _run():
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if r.returncode != 0:
+                raise RuntimeError(f"ffmpeg rc={r.returncode}: {r.stderr[-700:]}")
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"ffmpeg timeout: {exc}")
+
+    await asyncio.to_thread(_run)
 
 
 async def _send_with_word_answer(message: Message, text: str):
