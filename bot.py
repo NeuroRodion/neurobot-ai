@@ -1833,6 +1833,78 @@ def clear_user_history(user_id: int) -> str:
     return f"🧹 История пользователя `{user_id}` очищена (удалено {removed} сообщений)."
 
 
+def get_user_history_preview(user_id: int, limit: int = 10) -> str:
+    """Предпросмотр истории диалога пользователя для админа."""
+    rows = get_history(int(user_id))
+    if not rows:
+        return f"📭 У пользователя `{user_id}` история пуста."
+    lines = [f"📜 **История диалога `{user_id}`** (всего {len(rows)} записей):"]
+    for r in rows[-limit:]:
+        who = "👤" if r["role"] == "user" else "🤖"
+        lines.append(f"{who} {r['content'][:90].replace(chr(10),' ')}")
+    return "\n".join(lines)
+
+
+def clear_all_history() -> str:
+    """Полностью очищает историю всех пользователей."""
+    with db() as conn:
+        cur = conn.execute("DELETE FROM history")
+    return f"🧹 История всех пользователей очищена (удалено {cur.rowcount} записей)."
+
+
+def get_saccharine_filter_status() -> str:
+    """Статус фильтра слащавости + список кастомных слов."""
+    on = _saccharine_enabled()
+    words = _custom_saccharine_words()
+    wl = ", ".join(words) if words else "—"
+    return (
+        f"🎚 **Фильтр слащавости**: {'🟢 ВКЛ' if on else '🔴 ВЫКЛ'}\n"
+        f"Дополнительные слова в чёрном списке:\n`{wl}`\n\n"
+        "Можно вкл/выкл фильтр, просмотреть историю, очистить её или добавить слово."
+    )
+
+
+def add_saccharine_word(word: str) -> str:
+    """Добавляет слово в чёрный список фильтра слащавости."""
+    w = (word or "").strip().lower()
+    if not w:
+        return "❌ Пустое слово."
+    if w in _saccharine_markers():
+        return f"⚠️ Слово «{w}» уже в списке."
+    current = [x for x in _custom_saccharine_words()]
+    current.append(w)
+    set_setting("saccharine_custom", ", ".join(current))
+    return f"✅ Слово «{w}» добавлено в чёрный список слащавости."
+
+
+def remove_saccharine_word(word: str) -> str:
+    """Удаляет пользовательское слово из чёрного списка."""
+    w = (word or "").strip().lower()
+    current = _custom_saccharine_words()
+    if w not in current:
+        return f"❌ «{w}» нет в дополнительном списке."
+    current = [x for x in current if x != w]
+    set_setting("saccharine_custom", ", ".join(current))
+    return f"✅ Слово «{w}» убрано из дополнительного списка."
+
+
+def build_sac_filter_attachment():
+    """Кнопки управления фильтром слащавости."""
+    on = _saccharine_enabled()
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text=f"{'🟢 Фильтр ВКЛ' if on else '🔴 Фильтр ВЫКЛ'}", payload="admin_sac_toggle"),
+        ],
+        [
+            CallbackButton(text="➕ Добавить слово", payload="admin_sac_add"),
+            CallbackButton(text="➖ Убрать слово", payload="admin_sac_rm"),
+        ],
+        [
+            CallbackButton(text="⬅️ Админ-панель", payload="admin_panel"),
+        ],
+    ]).pack()
+
+
 def purge_inactive_users(days: int = 90) -> tuple[int, int]:
     """Удаляет неактивных пользователей (нет оплат и не было активности N дней).
     Возвращает (удалено_истории, удалено_пользователей)."""
@@ -1941,8 +2013,16 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="📈 Аналитика фич", payload="admin_features"),
         ],
         [
+            CallbackButton(text="🧹 Очистить историю", payload="admin_history"),
+            CallbackButton(text="🎚 Фильтр слащавости", payload="admin_sac"),
+        ],
+        [
+            CallbackButton(text="🧪 Тест ответа бота", payload="admin_test"),
             CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
+        ],
+        [
             CallbackButton(text="🚫 Разрешить роль", payload="admin_mode"),
+            CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
         ],
         [
             CallbackButton(text="📊 Отчёт по тарифам", payload="admin_plans"),
@@ -2892,9 +2972,27 @@ _SACCHARINE_REDO_INSTR = (
 )
 
 
+def _saccharine_enabled() -> bool:
+    """Фильтр слащавости вкл/выкл (настраивается из админки). По умолчанию вкл."""
+    return get_bool_setting("saccharine_filter", True)
+
+
+def _custom_saccharine_words() -> list[str]:
+    """Дополнительные слова в чёрный список (добавляются из админки, хранятся в settings)."""
+    raw = get_setting("saccharine_custom", "")
+    return [w.strip().lower() for w in raw.split(",") if w.strip()]
+
+
+def _saccharine_markers() -> tuple[str, ...]:
+    """Все маркеры слащавости: встроенные + добавленные админом."""
+    return SACCHARINE_MARKERS + tuple(_custom_saccharine_words())
+
+
 def _is_saccharine(text: str) -> bool:
+    if not _saccharine_enabled():
+        return False
     low = (text or "").lower()
-    return any(m in low for m in SACCHARINE_MARKERS)
+    return any(m in low for m in _saccharine_markers())
 
 
 async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str) -> str:
@@ -2936,6 +3034,21 @@ async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str)
     # Гарантированный нейтральный фолбэк — никогда не отдаём слащавый текст.
     logger.warning("Слащавость не устранена перегенерацией — отдаю нейтральный шаблон (user=%s)", user_id)
     return _fallback()
+
+
+async def test_bot_reply(user_id: int, text: str, mode_key: str | None = None) -> str:
+    """Отправляет тестовый текст боту и возвращает ответ (как увидит пользователь).
+
+    Используется из админ-панели, чтобы владелец мог проверить ответ бота,
+    не отправляя сообщение реальному юзеру. Возвращает текст ответа.
+    """
+    role_key = mode_key if mode_key in CHARACTERS else DEFAULT_MODE
+    sp = CHARACTERS[role_key]["prompt"]
+    raw = await ask_gigachat(user_id, sp, text)
+    clean = await neutral_reply(user_id, sp, text, raw)
+    if clean.startswith("DRAW:"):
+        return "🎨 (запрос ушёл в рисование)"
+    return clean
 
 
 async def gigachat_chat(messages: list[dict], *, function_call: str | None = None,
@@ -7884,6 +7997,36 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             await edit_or_send(event, target, get_tariffs_report(), build_admin_panel_attachment(user_id))
+        elif payload == "admin_history":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_history_id"})
+            await edit_or_send(event, target, "🧹 **История диалогов**\nВведи ID пользователя — покажу его историю. Или напиши `все`, чтобы очистить историю всех.", build_admin_panel_attachment(user_id))
+        elif payload == "admin_sac":
+            if not is_admin(user_id):
+                return
+            await edit_or_send(event, target, get_saccharine_filter_status(), build_sac_filter_attachment())
+        elif payload.startswith("admin_sac_toggle"):
+            if not is_admin(user_id):
+                return
+            cur = _saccharine_enabled()
+            set_bool_setting("saccharine_filter", not cur)
+            await edit_or_send(event, target, get_saccharine_filter_status(), build_sac_filter_attachment())
+        elif payload.startswith("admin_sac_add"):
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_sac_add"})
+            await edit_or_send(event, target, "🎚 Введи слово, которое добавить в чёрный список слащавости:", build_sac_filter_attachment())
+        elif payload.startswith("admin_sac_rm"):
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_sac_rm"})
+            await edit_or_send(event, target, "🎚 Введи слово, которое убрать из дополнительные списка слащавости:", build_sac_filter_attachment())
+        elif payload == "admin_test":
+            if not is_admin(user_id):
+                return
+            set_ui_state(user_id, {"wait": "admin_test_text"})
+            await edit_or_send(event, target, "🧪 **Тест ответа бота**\nВведи текст (например, `привет`) — я прогоню его через бота и покажу, каким будет ответ.", build_admin_panel_attachment(user_id))
         elif payload == "admin_rev":
             if not is_admin(user_id):
                 return
@@ -9024,7 +9167,7 @@ async def on_message(event: MessageCreated):
             msg = set_birthday(user_id, text)
             await send_text(target, msg, [build_main_menu_attachment(user_id)])
             return
-        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id", "admin_nurture", "admin_limit_id", "admin_limit_val", "admin_birthday"):
+        if wait_state in ("admin_ban_id", "admin_grant_id", "admin_promo_code", "admin_promo_delete_code", "admin_price_val", "admin_broadcast_text", "admin_msg_id", "admin_msg_text", "admin_mode_id", "admin_mode_key", "admin_reset_id", "admin_cleanup_id", "admin_nurture", "admin_limit_id", "admin_limit_val", "admin_birthday", "admin_history_id", "admin_sac_add", "admin_sac_rm", "admin_test_text"):
             # Все админ-многошаговые состояния доступны только владельцу.
             if not is_admin(user_id):
                 set_ui_state(user_id, None)
@@ -9258,6 +9401,35 @@ async def on_message(event: MessageCreated):
                 await send_text(target, clear_user_history(val), [build_admin_panel_attachment(user_id)])
             else:
                 await send_text(target, "❌ Некорректный ввод. Формат: ID пользователя или `все 90`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_history_id":
+            set_ui_state(user_id, None)
+            val = text.strip().lower()
+            if val in ("все", "all"):
+                await send_text(target, clear_all_history(), [build_admin_panel_attachment(user_id)])
+            elif val.isdigit():
+                await send_text(target, get_user_history_preview(int(val)), [build_admin_panel_attachment(user_id)])
+            else:
+                await send_text(target, "❌ Введи ID пользователя или `все`.", [build_admin_panel_attachment(user_id)])
+            return
+        if wait_state == "admin_sac_add":
+            set_ui_state(user_id, None)
+            await send_text(target, add_saccharine_word(text), [build_sac_filter_attachment()])
+            return
+        if wait_state == "admin_sac_rm":
+            set_ui_state(user_id, None)
+            await send_text(target, remove_saccharine_word(text), [build_sac_filter_attachment()])
+            return
+        if wait_state == "admin_test_text":
+            set_ui_state(user_id, None)
+            await send_typing_action(chat_id)
+            await send_text(target, "🧪 Проверяю ответ бота, секунду...", None, notify=False)
+            try:
+                test_reply = await test_bot_reply(user_id, text)
+                await send_text(target, f"🧪 **Тест ответа бота** на «{text[:60]}»:\n\n{test_reply}", [build_admin_panel_attachment(user_id)])
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Тест ответа не сработал: %s", exc)
+                await send_text(target, "❌ Не удалось получить ответ бота. Возможно, GigaChat перегружен.", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "admin_nurture":
             set_ui_state(user_id, None)
