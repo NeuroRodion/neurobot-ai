@@ -12,6 +12,7 @@ import ssl
 import time
 import urllib.parse
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -8986,11 +8987,12 @@ async def recognize_voice(msg) -> tuple[str, str]:
     return "", note or "🎤 Не удалось распознать голосовое сообщение. Напиши, пожалуйста, текстом. 🌸"
 
 
-# Защита от дубликатов ответов: хранит ключ последнего обработанного сообщения
-# (user_id|text|chat_id) и время. Если то же сообщение придёт повторно за <3 сек,
-# on_message его проигнорирует (исключает двойной ответ от webhook+longpoll либо
-# случайно запущенного второго процесса).
-_dedup_state: dict = {}
+# Надёжная защита от дубликатов: храним до последних ~1000 обработанных mid
+# сообщений в deque (для порядка/вытеснения) и в set (для быстрого поиска).
+# Это исключает двойной ответ, когда одно и то же сообщение (mid) приходит
+# повторно (webhook+longpoll, повторная доставка, второй процесс).
+_processed_mids_deque: deque = deque(maxlen=1000)
+_processed_mids_set: set = set()
 
 
 @dp.message_created()
@@ -9009,16 +9011,18 @@ async def on_message(event: MessageCreated):
     text = (msg.body.text or "").strip()
     lower_text = text.lower()
 
-    # Защита от дубликатов: если то же самое сообщение (user+текст) пришло
-    # повторно в течение пары секунд (например, webhook+longpoll или двойной
-    # запуск), не обрабатываем его второй раз.
-    global _dedup_state
-    _dedup_key = f"{user_id}|{text}|{chat_id}"
-    _dedup_now = time.time()
-    if _dedup_state.get("last_key") == _dedup_key and (_dedup_now - _dedup_state.get("ts", 0)) < 3:
-        logger.info("Дубликат сообщения подавлен (user=%s)", user_id)
-        return
-    _dedup_state = {"last_key": _dedup_key, "ts": _dedup_now}
+    # Надёжная защита от дублей по уникальному mid сообщения (msg.body.mid).
+    # Если это сообщение уже обрабатывали — сразу пропускаем, не отвечая повторно.
+    mid = getattr(msg.body, "mid", None)
+    if mid is not None:
+        if mid in _processed_mids_set:
+            logger.info("Дубликат mid подавлен: %s (user=%s)", str(mid)[:24], user_id)
+            return
+        _processed_mids_set.add(mid)
+        _processed_mids_deque.append(mid)
+        if len(_processed_mids_set) > 1000:
+            while len(_processed_mids_deque) > 1000:
+                _processed_mids_set.discard(_processed_mids_deque.popleft())
 
     user = get_or_create_user(
         user_id,
