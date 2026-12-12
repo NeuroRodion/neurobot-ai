@@ -143,10 +143,12 @@ MIASS_TZ = timezone(timedelta(hours=5))
 BASIC_PRICE = 99
 PREMIUM_PRICE = 599
 MODE_PRICE = 99
-# Мини-тариф «🔥 Экспресс» — полный доступ на 3 дня (72 часа). Цена через env.
-EXPRESS_DAYS = 3
 # TARIFF_EXPRESS_PRICE — основная переменная окружения для цены Экспресса.
 EXPRESS_PRICE = int(os.getenv("TARIFF_EXPRESS_PRICE", os.getenv("EXPRESS_PRICE", "79")) or 79)
+# Цены тарифов «Мини (7 дней)» / «Оптимальный (30 дней)» / «Максимум (90 дней)».
+PRICE_7D = int(os.getenv("PRICE_7D", "99") or 99)
+PRICE_30D = int(os.getenv("PRICE_30D", "249") or 249)
+PRICE_90D = int(os.getenv("PRICE_90D", "599") or 599)
 
 # === АНТИ-СПАМ ЗАЩИТА ===
 # Если обычный пользователь отправил больше ANTISPAM_MAX запросов за ANTISPAM_WINDOW
@@ -966,6 +968,79 @@ def trial_progress_line(user: dict) -> str:
     )
 
 
+def format_access_countdown(user_id: int) -> dict:
+    """Единый наглядный счётчик доступа пользователя (по Миассу UTC+5).
+
+    Автоматически выбирает активный источник доступа: платную подписку
+    (plan_until / plan = premium/express/basic) или пробный период (trial_until),
+    учитывая продление от рефералов (+3 дня). Возвращает dict с ключами:
+    kind ('trial'|'plan'|'admin'|'none'|'expired'), text, bar, ends, end_iso.
+    """
+    out = {"kind": "none", "text": "", "bar": "", "ends": "", "end_dt": None}
+    user = get_user_by_id(user_id)
+    if not user:
+        return out
+    if is_admin(user_id):
+        out.update(kind="admin", text="не ограничен (владелец)", bar="👑")
+        return out
+
+    now = datetime.now(MIASS_TZ)
+    end_iso = None
+    kind = None
+
+    plan = (user.get("plan") or "trial")
+    # Платная подписка активна.
+    if plan in ("premium", "express", "basic"):
+        pe = user.get("plan_until")
+        if pe:
+            try:
+                end = datetime.fromisoformat(pe).astimezone(MIASS_TZ)
+                if end > now:
+                    end_iso, kind = pe, "plan"
+            except (TypeError, ValueError):
+                end_iso, kind = None, None
+
+    # Триал (если нет активной подписки).
+    if kind is None and plan == "trial":
+        te = user.get("trial_until") or user.get("trial_ends_at")
+        if te:
+            try:
+                end = datetime.fromisoformat(te).astimezone(MIASS_TZ)
+                if end > now:
+                    end_iso, kind = te, "trial"
+            except (TypeError, ValueError):
+                pass
+
+    if end_iso is None:
+        out["kind"] = "expired"
+        out["text"] = "доступ завершён — нужна подписка"
+        return out
+
+    end_dt = datetime.fromisoformat(end_iso).astimezone(MIASS_TZ)
+    left = end_dt - now
+    total_min = max(1, int(left.total_seconds() // 60))
+    days = left.days
+    hours = (left.seconds // 3600)
+    minutes = (left.seconds % 3600) // 60
+
+    if days > 0:
+        text = f"{days} дн. {hours} ч. {minutes} мин."
+    elif hours > 0:
+        text = f"{hours} ч. {minutes} мин."
+    else:
+        text = f"{minutes} мин."
+
+    total_days_total = {"trial": TRIAL_DAYS, "plan": _plan_days()}[kind]
+    remaining_days = (total_min + 1439) // 1440
+    remaining_days = max(0, min(total_days_total, remaining_days))
+    used_cells = total_days_total - remaining_days
+    bar = "🟩" * remaining_days + "⬜" * used_cells
+
+    ends = end_dt.strftime("%d.%m.%Y в %H:%M (UTC+5)")
+    out.update(kind=kind, text=text, bar=bar, ends=ends, end_dt=end_dt)
+    return out
+
+
 def trial_purchase_nudge(user_id: int) -> str:
     """Мягкое напоминание о тарифе, пока триал идёт."""
     if is_admin(user_id):
@@ -1320,24 +1395,18 @@ def set_nsfw_filter_enabled(enabled: bool) -> bool:
 
 # Цены тарифов из БД (константы — только значения по умолчанию при первом запуске).
 def get_price_basic() -> int:
-    try:
-        return int(float(get_setting("price_basic", str(BASIC_PRICE))))
-    except (TypeError, ValueError):
-        return BASIC_PRICE
+    """Алиас цены «Мини (7 дней)»: 99 ₽ по умолчанию."""
+    return get_price_7d()
 
 
 def get_price_premium() -> int:
-    try:
-        return int(float(get_setting("price_premium", str(PREMIUM_PRICE))))
-    except (TypeError, ValueError):
-        return PREMIUM_PRICE
+    """Алиас цены «Максимум (90 дней)»: 599 ₽ по умолчанию."""
+    return get_price_90d()
 
 
 def get_price_express() -> int:
-    try:
-        return int(float(get_setting("price_express", str(EXPRESS_PRICE))))
-    except (TypeError, ValueError):
-        return EXPRESS_PRICE
+    """Алиас цены «Оптимальный (30 дней)»: 249 ₽ по умолчанию."""
+    return get_price_30d()
 
 
 def get_price_mode() -> int:
@@ -1347,6 +1416,30 @@ def get_price_mode() -> int:
         return MODE_PRICE
 
 
+def get_price_7d() -> int:
+    """Цена «Мини (7 дней)» из SQLite (по умолчанию 99 ₽)."""
+    try:
+        return int(float(get_setting("price_7d", str(PRICE_7D))))
+    except (TypeError, ValueError):
+        return PRICE_7D
+
+
+def get_price_30d() -> int:
+    """Цена «Оптимальный (30 дней)» из SQLite (по умолчанию 249 ₽)."""
+    try:
+        return int(float(get_setting("price_30d", str(PRICE_30D))))
+    except (TypeError, ValueError):
+        return PRICE_30D
+
+
+def get_price_90d() -> int:
+    """Цена «Максимум (90 дней)» из SQLite (по умолчанию 599 ₽)."""
+    try:
+        return int(float(get_setting("price_90d", str(PRICE_90D))))
+    except (TypeError, ValueError):
+        return PRICE_90D
+
+
 def seed_default_settings():
     """Заполняет настройки значениями по умолчанию при первом создании БД."""
     defaults = {
@@ -1354,6 +1447,9 @@ def seed_default_settings():
         "price_premium": str(PREMIUM_PRICE),
         "price_express": str(EXPRESS_PRICE),
         "price_mode": str(MODE_PRICE),
+        "price_7d": str(PRICE_7D),
+        "price_30d": str(PRICE_30D),
+        "price_90d": str(PRICE_90D),
         "flag_maintenance": "0",
         "flag_winback": "1",
         "flag_notify_payment": "1",
@@ -2050,10 +2146,9 @@ def get_prices_manage_text() -> str:
     lines = [
         "💰 **Управление ценами**",
         "Текущие цены (₽):",
-        f"• ⚡ Базовый: **{get_price_basic()}**",
-        f"• 👑 Максимум: **{get_price_premium()}**",
-        f"• 🔥 Экспресс (3 дн.): **{get_price_express()}**",
-        f"• 🧩 PRO-роль: **{get_price_mode()}**",
+        f"• ⚡ Мини (7 дней): **{get_price_7d()}**",
+        f"• 🔥 Оптимальный (30 дней): **{get_price_30d()}**",
+        f"• 👑 Максимум (90 дней): **{get_price_90d()}**",
         "",
         "Нажми кнопку тарифа, затем введи новую цену числом.",
     ]
@@ -2062,11 +2157,14 @@ def get_prices_manage_text() -> str:
 
 def build_prices_attachment():
     return ButtonsPayload(buttons=[
-        [CallbackButton(text="⚡ Базовый", payload="admin_price_ask:basic")],
-        [CallbackButton(text="👑 Максимум", payload="admin_price_ask:premium")],
-        [CallbackButton(text="🔥 Экспресс", payload="admin_price_ask:express")],
-        [CallbackButton(text="🧩 PRO-роль", payload="admin_price_ask:mode")],
-        [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+        [
+            CallbackButton(text="✏️ Цена 7 дней", payload="admin_price_ask:7d"),
+            CallbackButton(text="✏️ Цена 30 дней", payload="admin_price_ask:30d"),
+        ],
+        [
+            CallbackButton(text="✏️ Цена 90 дней", payload="admin_price_ask:90d"),
+            CallbackButton(text="🔙 Назад в админку", payload="back_admin"),
+        ],
     ]).pack()
 
 
@@ -4202,12 +4300,14 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="⏳ Мой доступ", payload="open_profile"),
             CallbackButton(text="💎 Тарифы и подписка", payload="open_tariffs"),
         ],
+        [
+            CallbackButton(text="⭐ Отзывы", payload="open_reviews"),
+            (CallbackButton(text="⚙️ Админ-панель", payload="admin_panel") if is_admin(user_id) else None),
+        ],
     ]
-    if is_admin(user_id):
-        # Отдельный ряд только для владельца (1 кнопка, без пустых мест).
-        buttons.append([
-            CallbackButton(text="⚙️ Админ-панель", payload="admin_panel"),
-        ])
+    # Убираем пустые ячейки (для обычного пользователя в 3-м ряду одна кнопка).
+    buttons = [row for row in buttons if any(b is not None for b in row)]
+    buttons = [[b for b in row if b is not None] for row in buttons]
 
     return ButtonsPayload(buttons=buttons).pack()
 
@@ -4619,6 +4719,11 @@ def apply_promocode(user: dict, code: str) -> str:
     # чтобы не держать блокировку открытой.
     grant_subscription(user["user_id"], bonus_days)
     track_usage(user["user_id"], "promo")
+    # Уведомление владельцу (имя + @ник) — в фоне, т.к. функция синхронная.
+    try:
+        _spawn(notify_admin_promo(user["user_id"], code))
+    except Exception:  # noqa: BLE001
+        pass
     if bonus_days > 0:
         return f"🎟 Промокод **{code}** активирован! Начислено **+{bonus_days} дн.** к подписке. 🎁"
     return f"🎟 Промокод **{code}** активирован! 🎁"
@@ -5088,12 +5193,25 @@ def get_profile_text(user: dict) -> str:
     gender_label = {"male": "👦 Парень", "female": "👧 Девушка"}.get(user.get("gender") or "", "— не выбран")
     gender_line = f"• Пол: **{gender_label}**"
 
+    # Единый наглядный счётчик доступа (подписка/триал, UTC+5).
+    cd = format_access_countdown(user["user_id"])
+    if cd["kind"] == "admin":
+        access_line = "• Доступ: 👑 не ограничен (владелец)"
+    elif cd["kind"] in ("trial", "plan"):
+        label = "пробный период" if cd["kind"] == "trial" else "подписка"
+        access_line = (
+            f"• ⏳ **{label}**: осталось **{cd['text']}**\n"
+            f"   {cd['bar']}\n"
+            f"   до {cd['ends']}"
+        )
+    else:
+        access_line = "• ⏳ Доступ завершён — нужна подписка"
+
     return (
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
         f"• Ваш цифровой ID: `{user['user_id']}`\n"
         f"• Статус подписки: {status_line}\n"
-        f"{trial_progress_line(user)}\n"
-        f"{trial_counter_line(user)}\n"
+        f"{access_line}\n"
         f"• Текущая роль: **{CHARACTERS[user['active_mode']]['name']}**\n"
         f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
         f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
@@ -7485,6 +7603,67 @@ async def notify_admin_new_user(user: dict):
         logger.error("Не удалось отправить уведомление админу о новом пользователе: %s", e)
 
 
+def _admin_notify_enabled(kind: str) -> bool:
+    """Включены ли уведомления владельцу (оплаты / новые пользователи)."""
+    if kind == "payment":
+        return get_bool_setting("flag_notify_payment", True)
+    return get_bool_setting("flag_notify_newuser", False)
+
+
+async def notify_admin_purchase(user_id: int, item_type: str, amount: int) -> None:
+    """Уведомляет владельца об успешной оплате (имя + @ник, без числового ID)."""
+    if ADMIN_ID == 0 or not _admin_notify_enabled("payment") or is_admin(user_id):
+        return
+    try:
+        u = get_user_by_id(user_id) or {}
+        name = (u.get("first_name") or "Без имени").strip() or "Без имени"
+        uname = f" (@{u['username']})" if u.get("username") else ""
+        label = {
+            "7d": "⚡ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)",
+            "90d": "👑 Максимум (90 дней)",
+            "basic": "⚡ Мини (7 дней)", "premium": "👑 Максимум (90 дней)",
+            "express": "🔥 Оптимальный (30 дней)",
+            "mode": "PRO-роль",
+        }.get(item_type, item_type)
+        await bot.send_message(
+            user_id=ADMIN_ID,
+            text=f"💰 **Новая оплата!**\nПользователь: **{name}**{uname}\nТариф: {label}\nСумма: **{amount} ₽**",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось уведомить админа об оплате: %s", e)
+
+
+async def notify_admin_promo(user_id: int, code: str) -> None:
+    """Уведомляет владельца об активации промокода (имя + @ник)."""
+    if ADMIN_ID == 0 or is_admin(user_id):
+        return
+    try:
+        u = get_user_by_id(user_id) or {}
+        name = (u.get("first_name") or "Без имени").strip() or "Без имени"
+        uname = f" (@{u['username']})" if u.get("username") else ""
+        await bot.send_message(
+            user_id=ADMIN_ID,
+            text=f"🎟 **Активирован промокод** `{code}` пользователем **{name}**{uname}",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось уведомить админа о промокоде: %s", e)
+
+
+async def notify_admin_review(user: dict, review_text: str) -> None:
+    """Уведомляет владельца о новом отзыве (имя + @ник)."""
+    if ADMIN_ID == 0 or is_admin(user.get("user_id")):
+        return
+    try:
+        name = (user.get("first_name") or "Без имени").strip() or "Без имени"
+        uname = f" (@{user['username']})" if user.get("username") else ""
+        await bot.send_message(
+            user_id=ADMIN_ID,
+            text=f"⭐ **Новый отзыв от {name}**{uname}:\n«{(review_text or '')[:300]}»",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Не удалось уведомить админа об отзыве: %s", e)
+
+
 async def send_typing_action(chat_id: int | None):
     if not chat_id:
         return
@@ -7642,6 +7821,63 @@ async def background_trial_watcher():
                 except (TypeError, ValueError):
                     pass
 
+            # Платная подписка: предупреждение за 24 часа и уведомление о завершении
+            # (по флагам — без дублей), с кнопкой продления.
+            try:
+                with db() as pconn:
+                    paid_users = [dict(r) for r in pconn.execute(
+                        "SELECT * FROM users WHERE plan IN ('basic','premium','express') "
+                        "AND plan_until IS NOT NULL"
+                    ).fetchall()]
+                for pu in paid_users:
+                    if _shutdown_event.is_set():
+                        break
+                    uid_p = pu["user_id"]
+                    if is_admin(uid_p):
+                        continue
+                    try:
+                        pend = datetime.fromisoformat(pu["plan_until"])
+                    except (TypeError, ValueError):
+                        continue
+                    pnow = datetime.now(MIASS_TZ)
+                    pend_m = pend.astimezone(MIASS_TZ)
+                    ptgt = delivery_target(pu)
+                    if pend_m <= pnow and not pu.get("trial_expired_notified"):
+                        # Подписка кончилась — уведомляем с кнопкой продления.
+                        with db() as ppc:
+                            ppc.execute(
+                                "UPDATE users SET plan = 'free', trial_expired_notified = 1 "
+                                "WHERE user_id = ? AND plan IN ('basic','premium','express')",
+                                (uid_p,),
+                            )
+                        try:
+                            await send_text(
+                                ptgt,
+                                "⏳ **Ваш доступ закончился** — подписка завершилась.\n"
+                                f"Она действовала до {pend_m.strftime('%d.%m.%Y в %H:%M')} (UTC+5).\n"
+                                "Продлите доступ, чтобы снова пользоваться ботом без ограничений.",
+                                [build_tariffs_attachment(uid_p)],
+                                notify=False,
+                            )
+                        except Exception as send_err:  # noqa: BLE001
+                            logger.error("Ошибка уведомления о конце подписки %s: %s", uid_p, send_err)
+                    elif (pend_m - pnow) <= timedelta(hours=24) and not pu.get("trial_warned_24h"):
+                        with db() as ppc2:
+                            ppc2.execute("UPDATE users SET trial_warned_24h = 1 WHERE user_id = ?", (uid_p,))
+                        try:
+                            await send_text(
+                                ptgt,
+                                f"⏰ До окончания доступа осталось **менее 24 часов**.\n"
+                                f"Подписка действует до {pend_m.strftime('%d.%m.%Y в %H:%M')} (UTC+5).\n"
+                                "Продлите сейчас, чтобы доступ не прерывался.",
+                                [build_tariffs_attachment(uid_p)],
+                                notify=False,
+                            )
+                        except Exception as warn_err:  # noqa: BLE001
+                            logger.error("Ошибка напоминания <24ч подписки %s: %s", uid_p, warn_err)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Обработка подписок в watcher не удалась: %s", exc)
+
             # Авто-дожим: триал закончился ~24 часа назад, не забанен, не купил, не слали ещё.
             if get_bool_setting("flag_winback", True):
                 try:
@@ -7775,23 +8011,31 @@ def build_start_message(user: dict) -> str:
         trial_info = f"осталось {trial_cd['text']} (до {ends_str})"
     else:
         trial_info = "закончился"
+    # Счётчик пользователей — СТРОГО только для владельца.
+    admin_line = ""
+    if is_admin(user["user_id"]):
+        try:
+            with db() as conn:
+                _total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            admin_line = f"\n👥 Всего пользователей: **{_total} чел.**\n"
+        except Exception:  # noqa: BLE001
+            admin_line = ""
     return (
         "🤖 **NeuroBot AI** — твой умный ИИ-ассистент в мессенджере MAX!\n"
         "Отвечаю на любые вопросы 24/7 и делаю полезные файлы за секунды.\n"
         "\n"
-        "● 📄 Создам **готовые документы Word (.docx)** — реферат, договор, заявление, "
-        "резюме, план — за пару секунд! Нажми «Документ Word»\n"
-        "● 💬 Умный **ИИ-чат 24/7** — отвечу на любой вопрос и помогу с задачами\n"
-        "● 🎁 **7 дней бесплатно** со старта и ещё **+3 дня бесплатно** "
-        "за каждого приглашённого друга\n"
+        "● 📸 Пришли фото задачи, учебника или квитанции — решу и объясню\n"
+        "● 📄 Напиши тему или надиктуй голосом — соберу готовый Word (.docx)\n"
+        "● 📑 Кинь файл (.docx/.txt) или ссылку на статью — сделаю выжимку\n"
+        "● 💬 Спроси любой вопрос по учёбе, работе или дому 24/7\n"
         "\n"
         f"⏳ Твой пробный период: **{trial_info}**.\n"
         "После пробного доступен удобный тариф:\n"
-        "• ⚡ Базовый — **99 ₽/мес**\n"
-        "• 🔥 Экспресс — **249 ₽**\n"
-        "• 👑 Максимум — **599 ₽/мес**\n"
-        "\n"
-        "📌 Закрепи меня в списке чатов, чтобы я всегда был под рукой!"
+        f"• ⚡ Мини (7 дней) — **{get_price_7d()} ₽**\n"
+        f"• 🔥 Оптимальный (30 дней) — **{get_price_30d()} ₽**\n"
+        f"• 👑 Максимум (90 дней) — **{get_price_90d()} ₽**\n"
+        f"{admin_line}"
+        "\n📌 Закрепи меня в списке чатов, чтобы я всегда был под рукой!"
     )
 
 
@@ -8404,7 +8648,7 @@ async def _on_callback_inner(event):
             parts = payload.split(":")
             key = parts[1] if len(parts) > 1 else ""
             val = parts[2] if len(parts) > 2 else ""
-            mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
+            mapping = {"7d": "price_7d", "30d": "price_30d", "90d": "price_90d"}
             skey = mapping.get(key)
             if skey and val.lstrip("-").isdigit():
                 set_setting(skey, str(int(val)))
@@ -8415,7 +8659,7 @@ async def _on_callback_inner(event):
             if not is_admin(user_id):
                 return
             key = payload.split(":", 1)[1]
-            label = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс", "mode": "🧩 PRO-роль"}.get(key, key)
+            label = {"7d": "✏️ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)", "90d": "👑 Максимум (90 дней)"}.get(key, key)
             set_ui_state(user_id, {"wait": "admin_price_val", "price_key": key, "price_label": label})
             await edit_or_send(
                 event, target,
@@ -9206,6 +9450,143 @@ def _match(lower_text: str, phrases: tuple[str, ...], *, max_len: int = 40) -> b
     return False
 
 
+async def analyze_image_by_url(url: str, user_text: str = "") -> str:
+    """«Решение и разбор по фото» через GigaChat Vision.
+
+    Скачивает изображение (лимит 10 МБ), загружает в GigaChat Files и
+    отправляет в chat/completions с attachments=[file_id], моделью GigaChat-Pro
+    с fallback на GigaChat-Max. Возвращает ответ модели или строку-ошибку.
+    """
+    GIGA_DOWNLOAD_IMAGE_LIMIT = 10 * 1024 * 1024
+    try:
+        data = await bot.download_bytes(url)
+        if not data:
+            return "⚠️ Не удалось скачать изображение."
+        if len(data) > GIGA_DOWNLOAD_IMAGE_LIMIT:
+            return "⚠️ Изображение слишком большое (более 10 МБ)."
+        file_id = await gigachat_upload_file(data, "photo.jpg", "image/jpeg")
+        if not file_id:
+            return "⚠️ Не удалось загрузить изображение в обработчик."
+        user_prompt = (
+            user_text.strip()
+            or "Внимательно изучи изображение. Если это учебная задача или упражнение — "
+            "реши её по шагам и объясни простыми словами. Если это документ, квитанция, "
+            "текст или скриншот — разбери суть, переведи или объясни простым языком."
+        )
+        msg_user = {"role": "user", "content": user_prompt, "attachments": [file_id]}
+        try:
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — внимательный ИИ-помощник, который анализирует изображения."},
+                 msg_user],
+                timeout=60.0, model="GigaChat-Pro",
+            )
+        except Exception:  # noqa: BLE001
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — внимательный ИИ-помощник, который анализирует изображения."},
+                 msg_user],
+                timeout=60.0, model="GigaChat-Max",
+            )
+        _spawn(gigachat_delete_file(file_id))
+        return reply or "⚠️ Не удалось разобрать изображение."
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Разбор фото не удался: %s", exc)
+        return "⚠️ Не удалось разобрать изображение. Попробуй ещё раз."
+
+
+def _extract_docx_text(data: bytes) -> str:
+    """Извлекает текст из .docx (python-docx) или возвращает ''."""
+    if not _DOCX_AVAILABLE:
+        return ""
+    try:
+        from docx import Document
+        import io as _io
+        doc = Document(_io.BytesIO(data))
+        return "\n".join(p.text for p in doc.paragraphs)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("docx извлечение не удалось: %s", exc)
+        return ""
+
+
+def _extract_txt_text(data: bytes) -> str:
+    try:
+        return data.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def analyze_document_by_data(data: bytes, filename: str, user_text: str = "") -> str:
+    """Краткая выжимка из .docx/.txt файла через GigaChat (до 12 000 символов)."""
+    name = (filename or "").lower()
+    if name.endswith(".docx"):
+        raw = _extract_docx_text(data)
+    elif name.endswith(".txt"):
+        raw = _extract_txt_text(data)
+    else:
+        return "⚠️ Неподдерживаемый формат файла (нужен .docx или .txt)."
+    raw = (raw or "").strip()[:12000]
+    if not raw:
+        return "⚠️ Не удалось извлечь текст из файла (возможно, это не .docx/.txt)."
+    prompt = (
+        "Сделай краткую выжимку из документа. Выдели главные мысли и важные условия, "
+        "числа и сроки. Структурируй тезисами, по-русски, без воды.\n\n"
+        f"Содержимое документа:\n{raw}"
+    )
+    try:
+        reply = await gigachat_chat(
+            [{"role": "system", "content": "Ты — аналитик, делающий чёткие краткие выжимки документов."},
+             {"role": "user", "content": prompt}],
+            timeout=45.0,
+        )
+        return reply or "⚠️ Не удалось сделать выжимку."
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Анализ документа не удался: %s", exc)
+        return "⚠️ Не удалось сделать выжимку. Попробуй ещё раз."
+
+
+async def summarize_url(url: str) -> str:
+    """Скачивает HTML страницы (8 сек) и выдаёт 5 главных тезисов."""
+    try:
+        async with httpx.AsyncClient(timeout=8.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+        html = resp.text[:20000] if resp.status_code == 200 else ""
+        if not html:
+            return "⚠️ Не удалось открыть страницу по ссылке."
+        text_clean = re.sub(r"<[^>]+>", " ", html)
+        text_clean = re.sub(r"\s+", " ", text_clean).strip()[:8000]
+        if not text_clean:
+            return "⚠️ На странице нет текста."
+        prompt = (
+            "Выдели 5 главных тезисов по ссылке/статье. Коротко, по делу, по-русски.\n\n"
+            f"Содержимое страницы:\n{text_clean}"
+        )
+        reply = await gigachat_chat(
+            [{"role": "system", "content": "Ты — помощник, выделяющий 5 ключевых тезисов из текста."},
+             {"role": "user", "content": prompt}],
+            timeout=30.0,
+        )
+        return reply or "⚠️ Не удалось сделать выжимку."
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Выжимка по ссылке не удалась: %s", exc)
+        return "⚠️ Не удалось открыть страницу по ссылке (возможно, недоступна или слишком большая)."
+
+
+def _looks_like_url(text: str) -> str:
+    """Возвращает первый URL http(s):// из текста или ''."""
+    m = re.search(r"https?://[^\s]+", text or "")
+    return m.group(0) if m else ""
+
+
+VOICE_TO_WORD_TRIGGERS = ("сделай документ", "в ворде", "файл word", "формат word",
+                          "реферат", "договор", "заявление", "резюме", "доверенность",
+                          "план работы", "word", "docx")
+
+
+def voice_needs_document(text: str) -> bool:
+    """True, если распознанный голос содержит просьбу собрать Word-документ."""
+    low = (text or "").lower()
+    return any(t in low for t in VOICE_TO_WORD_TRIGGERS)
+
+
 async def recognize_voice(msg) -> tuple[str, str]:
     """Достаёт текст из голосовых вложений сообщения.
 
@@ -9436,6 +9817,12 @@ async def on_message(event: MessageCreated):
     if text and int(user.get("awaiting_review") or 0) == 1:
         set_awaiting_review(user_id, False)
         save_feedback(user_id, text=text, source="request")
+        # Уведомление владельцу о новом отзыве (имя + @ник).
+        if len(text) >= FEEDBACK_MIN_LENGTH:
+            try:
+                _spawn(notify_admin_review(user, text))
+            except Exception:  # noqa: BLE001
+                pass
         if len(text) >= FEEDBACK_MIN_LENGTH:
             reply_text = (
                 "🌟 Спасибо большое за отзыв! Он уже в разделе «Отзывы» — "
@@ -9711,8 +10098,8 @@ async def on_message(event: MessageCreated):
             val = text.strip()
             if val.lstrip("-").isdigit():
                 key = ui_state["price_key"]
-                mapping = {"basic": "price_basic", "premium": "price_premium", "express": "price_express", "mode": "price_mode"}
-                set_setting(mapping.get(key, "price_basic"), str(int(val)))
+                mapping = {"7d": "price_7d", "30d": "price_30d", "90d": "price_90d"}
+                set_setting(mapping.get(key, "price_7d"), str(int(val)))
                 set_ui_state(user_id, None)
                 await send_text(target, f"💰 Цена обновлена.\n{get_prices_manage_text()}",
                                 [build_prices_attachment()])
@@ -10201,6 +10588,71 @@ async def on_message(event: MessageCreated):
                                 [build_main_menu_attachment(user_id)])
             return
 
+    # === ОБРАБОТКА ВЛОЖЕНИЙ (фото / файл) и ссылок ===
+    # 1) Картинка → «Решение и разбор по фото» через GigaChat Vision.
+    img_att = next((a for a in (getattr(msg, "attachments", None) or [])
+                    if str(getattr(a, "type", "")).lower() == "image"), None)
+    if img_att is not None and not pending_draw and wait_state != "photocard_photo":
+        payload_img = getattr(img_att, "payload", None)
+        url_img = (getattr(payload_img, "url", "") or "") if payload_img is not None else ""
+        if url_img:
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            track_usage(user_id, "vision")
+            await send_text(target, "📸 Смотрю на фото и разбираю...", None, notify=False)
+            await send_typing_action(chat_id)
+            answer = await analyze_image_by_url(url_img, text)
+            await send_text(target, "📸 **Разбор по фото:**\n" + answer, [build_main_menu_attachment(user_id)])
+            return
+
+    # 2) Файл (.docx / .txt) → краткая выжимка.
+    file_att = next((a for a in (getattr(msg, "attachments", None) or [])
+                     if str(getattr(a, "type", "")).lower() in ("file", "document")), None)
+    FIVE_MB = 5 * 1024 * 1024
+    if file_att is not None and not text:
+        payload_f = getattr(file_att, "payload", None)
+        url_f = (getattr(payload_f, "url", "") or "") if payload_f is not None else ""
+        fname = (getattr(payload_f, "filename", "") or "") if payload_f is not None else ""
+        fname = fname or (getattr(file_att, "filename", "") or "")
+        if url_f and (fname.lower().endswith(".docx") or fname.lower().endswith(".txt")):
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            track_usage(user_id, "file_analyze")
+            await send_text(target, "📑 Читаю документ и делаю выжимку...", None, notify=False)
+            await send_typing_action(chat_id)
+            try:
+                fdata = await bot.download_bytes(url_f)
+                if fdata and len(fdata) > FIVE_MB:
+                    fdata = None
+                    reply_doc = "⚠️ Файл слишком большой (более 5 МБ)."
+                else:
+                    reply_doc = await analyze_document_by_data(fdata, fname, text)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Файл не скачался: %s", exc)
+                reply_doc = "⚠️ Не удалось скачать файл."
+            await send_text(target, "📑 **Выжимка документа:**\n" + reply_doc, [build_main_menu_attachment(user_id)])
+            return
+
+    # 3) Ссылка http(s) → 5 главных тезисов.
+    if text and not pending_draw:
+        found_url = _looks_like_url(text)
+        rest = text.replace(found_url, "").strip() if found_url else text
+        if found_url and (not rest or len(rest.split()) <= 3):
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            track_usage(user_id, "link_summary")
+            await send_text(target, "🔗 Открываю ссылку и делаю выжимку...", None, notify=False)
+            await send_typing_action(chat_id)
+            summary = await summarize_url(found_url)
+            await send_text(target, "🔗 **Выжимка по ссылке:**\n" + summary, [build_main_menu_attachment(user_id)])
+            return
+
     # Голосовые: сначала готовая транскрипция MAX, затем GigaChat Audio.
     if not text and VOICE_ENABLED:
         voice_text, voice_note = await recognize_voice(msg)
@@ -10227,6 +10679,14 @@ async def on_message(event: MessageCreated):
                 f"🎤 Я услышал голосовое и разобрал его так:\n«{balance_markdown(text)}»\n"
                 f"Отвечаю ниже. Если распознал неточно — поправь меня текстом. 🌸",
             )
+            # Голосовое → Документ Word: если в распознанной речи есть просьба собрать
+            # документ (реферат/договор/заявление/резюме/word) — сразу собираем .docx.
+            if voice_needs_document(text):
+                set_ui_state(user_id, None)
+                await send_text(target, "📄 Надиктовал(а) просьбу — собираю Word-документ...", None, notify=False)
+                await asyncio.sleep(0.2)
+                await make_document_for_user(target, user_id, text)
+                return
         elif voice_note:
             await send_text(
                 target,
@@ -10711,22 +11171,10 @@ async def yookassa_webhook(request: web.Request):
             except Exception as send_err:  # noqa: BLE001
                 logger.error("Не удалось уведомить пользователя %s об оплате: %s", user_id, send_err)
 
-            # Уведомление владельцу о новой покупке (если включено).
-            if get_bool_setting("flag_notify_payment", True):
+            # Уведомление владельцу о новой покупке (имя + @ник, без числового ID).
+            if ADMIN_ID and get_bool_setting("flag_notify_payment", True):
                 try:
-                    it_name = {"basic": "⚡ Базовый", "premium": "👑 Максимум", "express": "🔥 Экспресс"}.get(item_type, item_type)
-                    who = (user.get("first_name") or f"`{user_id}`")
-                    uname = f" (@{user.get('username')})" if user.get("username") else ""
-                    await bot.send_message(
-                        user_id=ADMIN_ID,
-                        text=(
-                            f"💰 **Новая покупка в {BOT_NAME}!**\n"
-                            f"• Кто: **{who}**{uname}\n"
-                            f"• ID: `{user_id}`\n"
-                            f"• Тариф: **{it_name}**\n"
-                            f"• Сумма: **{paid_amount} ₽**"
-                        ),
-                    )
+                    await notify_admin_purchase(user_id, item_type, paid_amount)
                 except Exception as notify_err:  # noqa: BLE001
                     logger.debug("Не удалось уведомить админа о покупке: %s", notify_err)
 
@@ -10764,7 +11212,7 @@ BOT_COMMANDS = [
 # Хук остановки: в maxapi 1.2.4 у Dispatcher нет on_shutdown(), поэтому
 # остановка выполняется в finally функции main() и через app.on_cleanup.
 async def main():
-    logger.info("=== ЗАПУСК ВЕРСИИ NEUROBOT-AI d28c15b-v2 ===")
+    logger.info("=== ЗАПУСК ВЕРСИИ NEUROBOT-AI v3 ===")
     init_db()
     seed_default_settings()
     logger.info("БД инициализирована: %s", DB_PATH)
