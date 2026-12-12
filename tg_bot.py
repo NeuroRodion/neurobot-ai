@@ -38,9 +38,6 @@ MIASS_TZ = timezone(timedelta(hours=5))  # UTC+5, часовой пояс Миа
 # Токен Telegram-бота. На Bothost часто передаётся в BOT_TOKEN.
 TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or "").strip()
 
-# Необязательный прокси (socks5://... http://...)
-TELEGRAM_PROXY_URL = os.getenv("TELEGRAM_PROXY_URL", "").strip() or None
-
 ADMIN_ID = int(os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ADMIN_ID") or "0")
 ADMIN_IDS = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
 
@@ -852,22 +849,12 @@ async def _send_admin(text: str) -> None:
 
 # ============================== AIOGRAM: КЛАВИАТУРЫ ==============================
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
                            InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
                            ContentType, ReplyKeyboardRemove)
 
 _router = Router()
-
-_session = None
-if TELEGRAM_PROXY_URL:
-    try:
-        from aiohttp_socks import ProxyConnector
-        from aiohttp import ClientSession
-        _session = AiohttpSession(proxy=TELEGRAM_PROXY_URL)
-    except Exception as exc:
-        logger.warning("Не удалось настроить прокси для Telegram: %s", exc)
 
 
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
@@ -1618,7 +1605,7 @@ async def main():
     logger.info("БД инициализирована: %s", DB_PATH)
 
     global bot
-    bot = Bot(token=TOKEN, session=_session) if _session else Bot(token=TOKEN)
+    bot = Bot(token=TOKEN)
     dp = Dispatcher()
     dp.include_router(_router)
 
