@@ -21,3 +21,6 @@ edge-tts>=6.1.12
 # imageio-ffmpeg: сборка MP4-роликов локально (при сбое облачной генерации видео)
 imageio>=2.31.0
 imageio-ffmpeg>=0.4.9
+
+# python-docx: генерация Word-файлов (.docx) по кнопке «Документ Word»
+python-docx>=1.1.0

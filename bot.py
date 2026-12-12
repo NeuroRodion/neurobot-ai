@@ -61,6 +61,15 @@ from maxapi.types.input_media import InputMediaBuffer
 from maxapi.utils.deep_linking import create_start_link, decode_payload
 from maxapi.webhook.aiohttp import AiohttpMaxWebhook
 
+# python-docx: генерация Word-файлов (.docx). Не обязателен для работы остального
+# бота — при отсутствии пакета кнопка «Документ Word» вежливо сообщит об ошибке.
+try:
+    import docx
+    _DOCX_AVAILABLE = True
+except Exception:  # noqa: BLE001
+    docx = None  # type: ignore
+    _DOCX_AVAILABLE = False
+
 load_dotenv()
 
 # === ЧАСТЬ 1: НАСТРОЙКИ И ПЕРСОНАЖИ ===
@@ -1971,6 +1980,7 @@ _FEATURE_TOGGLE_KEYS = {
     "videocard": ("feature_videocard", "🎞 Видео-поздравление"),
     "reminders": ("feature_reminders", "⏰ Напоминания"),
     "fortune": ("feature_fortune", "🎯 Судьба дня"),
+    "doc": ("feature_doc", "📄 Документ Word"),
 }
 
 
@@ -1996,9 +2006,9 @@ def _toggle_feature(key: str) -> str:
 
 
 def build_admin_panel_attachment(user_id: int = 0):
-    """Панель владельца «🔐 Сводка»: ровно 12 кнопок управления, только для ADMIN_ID.
+    """Панель владельца: ровно 12 главных кнопок (6 рядов по 2). Только для ADMIN_ID.
 
-    Каждая кнопка ведёт на свой обрабоютчик, все защищены проверкой
+    Каждая кнопка ведёт на свой обработчик, все защищены проверкой
     `if not is_admin(user_id): return`. По 2 кнопки в ряд.
     """
     if not is_admin(user_id):
@@ -2006,91 +2016,31 @@ def build_admin_panel_attachment(user_id: int = 0):
             [CallbackButton(text="🌸 Главное меню", payload="main_menu")],
         ]).pack()
     antispam_state = "Вкл" if get_bool_setting("flag_antispam", True) else "Выкл"
-    winback_state = "Вкл" if get_bool_setting("flag_winback", True) else "Выкл"
     nsfw_state = "ВКЛ ✅" if is_nsfw_filter_enabled() else "ВЫКЛ ❌"
     rows = [
         [
+            CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
+            CallbackButton(text="💰 Продажи", payload="admin_sales"),
+        ],
+        [
+            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
+            CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
+        ],
+        [
             CallbackButton(text="🎟 Создать промокод", payload="admin_promo"),
             CallbackButton(text="🗑️ Удалить промокод", payload="admin_promo_delete"),
+        ],
+        [
+            CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
+            CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
         ],
         [
             CallbackButton(text=f"🛡️ Фильтр 18+: {nsfw_state}", payload="admin_nsfw_toggle"),
             CallbackButton(text=f"🛡️ Анти-спам: {antispam_state}", payload="admin_antispam", intent=Intent.POSITIVE if antispam_state == "Вкл" else Intent.NEGATIVE),
         ],
         [
-            CallbackButton(text="📢 Умная рассылка", payload="admin_broadcast"),
-            CallbackButton(text="🚫 Бан / Разбан", payload="admin_ban_menu", intent=Intent.NEGATIVE),
-        ],
-        [
-            CallbackButton(text="🎁 Выдать подписку", payload="admin_grant_menu"),
-            CallbackButton(text="💰 Управление ценами", payload="admin_prices"),
-        ],
-        [
-            CallbackButton(text="📊 Популярность функций", payload="admin_usage"),
-            CallbackButton(text="📈 Аналитика фич", payload="admin_features"),
-        ],
-        [
-            CallbackButton(text="🧹 Очистить историю", payload="admin_history"),
-            CallbackButton(text="🎚 Фильтр слащавости", payload="admin_sac"),
-        ],
-        [
-            CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
-        ],
-        [
-            CallbackButton(text="🚫 Разрешить роль", payload="admin_mode"),
-            CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
-        ],
-        [
-            CallbackButton(text="📊 Отчёт по тарифам", payload="admin_plans"),
-            CallbackButton(text="📤 Скачать CSV юзеров", payload="admin_csv"),
-        ],
-        [
-            CallbackButton(text="🎚 Переключатели фич", payload="admin_ftoggles"),
-            CallbackButton(text="📨 Активные напоминания", payload="admin_reminders"),
-        ],
-        [
-            CallbackButton(text="💰 Выручка по дням", payload="admin_rev"),
-            CallbackButton(text="📅 Отчёт за сегодня", payload="admin_today"),
-        ],
-        [
-            CallbackButton(text="🔄 Возвраты (рефанды)", payload="admin_refunds"),
-            CallbackButton(text="🎯 A/B тест приветствия", payload="admin_ab"),
-        ],
-        [
-            CallbackButton(text="📢 Авто-прогрев", payload="admin_nurture"),
-            CallbackButton(text="🎂 Дни рождения", payload="admin_bday"),
-        ],
-        [
-            CallbackButton(text="🔥 Персональный лимит", payload="admin_limit"),
-            CallbackButton(text="🔄 Сброс счётчиков", payload="admin_reset"),
-        ],
-        [
-            CallbackButton(text="🧹 Чистка данных", payload="admin_cleanup"),
             CallbackButton(text="💾 Скачать бэкап БД", payload="admin_backup"),
-        ],
-        [
             CallbackButton(text="🔧 Режим техработ", payload="admin_maint"),
-            CallbackButton(text="🔔 Уведомления владельцу", payload="admin_notif"),
-        ],
-        [
-            CallbackButton(text="🎥 Приветственное видео", payload="admin_welcome_video"),
-            CallbackButton(text="🗑 Удалить стартовое видео", payload="admin_welcome_video_del"),
-        ],
-        [
-            CallbackButton(text=f"🧲 Авто-дожим: {winback_state}", payload="admin_winback", intent=Intent.POSITIVE if winback_state == "Вкл" else Intent.NEGATIVE),
-            CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
-        ],
-        [
-            CallbackButton(text="🗑 Управление отзывами", payload="admin_reviews:list"),
-            CallbackButton(text="📣 Попросить отзывы", payload="admin_ask_reviews"),
-        ],
-        [
-            CallbackButton(text="💰 Продажи", payload="admin_sales"),
-            CallbackButton(text="🚪 Кто заходил", payload="admin_visits"),
-        ],
-        [
-            CallbackButton(text="📣 Отзывы", payload="admin_feedback"),
-            CallbackButton(text="⬅️ В главное меню", payload="main_menu"),
         ],
     ]
     return ButtonsPayload(buttons=rows).pack()
@@ -2143,6 +2093,13 @@ def build_ban_confirm_attachment(target_id: int):
             CallbackButton(text="✅ Разблокировать", payload=f"admin_unban_dynamic:{target_id}"),
         ],
         [CallbackButton(text="⬅️ Админ-панель", payload="admin_stats")],
+    ]).pack()
+
+
+def build_ban_menu_attachment():
+    """Клавиатура режима «🚫 Бан / Разбан»: ввод ника/ID + кнопка назад."""
+    return ButtonsPayload(buttons=[
+        [CallbackButton(text="⬅️ Назад в админку", payload="back_admin")],
     ]).pack()
 
 
@@ -4238,7 +4195,7 @@ def build_main_menu_attachment(user_id: int = 0):
     # без пустых рядов — новый пользователь сразу видит суть.
     buttons = [
         [
-            CallbackButton(text="📄 Документ Word", payload="select_mode:business"),
+            CallbackButton(text="📄 Документ Word", payload="doc:open"),
             CallbackButton(text="🎁 +3 дня бесплатно", payload="open_refer"),
         ],
         [
@@ -4528,6 +4485,39 @@ def set_user_ban(user_id: int, banned: bool) -> bool:
         return cur.rowcount == 1
 
 
+def find_user_by_username_or_id(query: str) -> dict | None:
+    """Ищет пользователя по числовому ID, никнейму (@user / ivan) или имени.
+
+    Приоритет: точный ID > никнейм > имя (регистронезависимо, без @). Админа
+    вернуть нельзя (защита ADMIN_ID от бана). Возвращает row-словарь или None.
+    """
+    q = (query or "").strip().lstrip("@").strip()
+    if not q:
+        return None
+    with db() as conn:
+        if q.isdigit():
+            row = conn.execute(
+                "SELECT * FROM users WHERE user_id = ?", (int(q),)
+            ).fetchone()
+        else:
+            # Ищем точный ник, потом частичное совпадение по нику или имени.
+            row = conn.execute(
+                "SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1", (q,)
+            ).fetchone()
+            if row is None:
+                row = conn.execute(
+                    "SELECT * FROM users WHERE username LIKE ? OR LOWER(first_name) = LOWER(?) "
+                    "LIMIT 1",
+                    (f"%{q}%", q),
+                ).fetchone()
+        if not row:
+            return None
+        user_id = int(row["user_id"])
+        if is_admin(user_id):
+            return None  # нельзя банить администратора
+        return dict(row)
+
+
 def grant_subscription(user_id: int, days: int) -> str:
     """Выдаёт/продлевает подписку (полный безлимит, как Максимум) на N дней.
 
@@ -4787,17 +4777,13 @@ def build_feedback_attachment():
 
 
 def build_quick_actions_attachment():
-    """Быстрые кнопки под текстовым ответом: «Короче», «Проще» и «🔊 Озвучить»."""
-    return ButtonsPayload(buttons=[
-        [
-            CallbackButton(text="✂️ Короче", payload="quick:shorter"),
-            CallbackButton(text="🛠 Проще", payload="quick:simpler"),
-        ],
-        [
-            CallbackButton(text="🔊 Озвучить", payload="quick:speak"),
-            CallbackButton(text="🔙 Назад", payload="main_menu"),
-        ],
-    ]).pack()
+    """Быстрые кнопки под текстовым ответом.
+
+    «Генеральная уборка»: под обычными ответами клавиатура убрана — сообщение
+    приходит чистым текстом без простыни кнопок (Короче/Проще/Озвучить/Назад).
+    Возвращаем None, чтобы вызðвающий код не прикреплял кнопки.
+    """
+    return None
 
 
 # === БЫСТРЫЕ ШАБЛОНЫ ===
@@ -6702,6 +6688,108 @@ TTS_VOICE_MALE_BTN = "tts:voice:male"
 TTS_WAIT_STATE = "tts_text"
 
 
+# === ДОКУМЕНТ WORD (.docx) ===
+# Кнопка «📄 Документ Word»: бот просит тему, генерирует текст через GigaChat
+# и собирает настоящий .docx-файл (python-docx), отправляя его вложением.
+DOC_OPEN_PAYLOAD = "doc:open"
+DOC_WAIT_STATE = "doc_topic"
+
+
+def _build_docx_bytes(text: str, title: str) -> bytes:
+    """Собирает .docx из готового текста (СИНХРОННАЯ функция, через to_thread).
+
+    Возвращает байты .docx. Бросает исключение, если python-docx недоступен.
+    """
+    if not _DOCX_AVAILABLE:
+        raise RuntimeError("python-docx not installed")
+    from docx import Document
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    import io
+
+    doc = Document()
+    # Заголовок документа.
+    h = doc.add_heading((title or "Документ").strip(), level=1)
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    # Основной текст: обычный параграф, переносы строк сохраняем.
+    for block in (text or "").split("\n"):
+        p = doc.add_paragraph()
+        run = p.add_run(block if isinstance(block, str) else "")
+        run.font.size = Pt(12)
+    stream = io.BytesIO()
+    doc.save(stream)
+    return stream.getvalue()
+
+
+async def make_document_for_user(target: dict, user_id: int, topic: str) -> bool:
+    """Генерирует текст документа через GigaChat и отправляет .docx вложением."""
+    topic = (topic or "").strip()
+    if not topic:
+        await send_text(target, "📄 Напиши, какой документ нужен (например: «реферат про космос», «заявление на отпуск», «резюме»).")
+        return False
+    if not _DOCX_AVAILABLE:
+        await send_text(
+            target,
+            "⚠️ Генерация Word-файлов временно недоступна (не установлен python-docx). "
+            "Попробуй чуть позже!",
+            [build_main_menu_attachment(user_id)],
+        )
+        return False
+    sys_prompt = (
+        "Ты — помощник, который составляет готовые документы на русском языке. "
+        f"Пользователь просит документ: «{topic}». "
+        "Составь полный, структурированный документ: заголовок, при необходимости адресат/автор, "
+        "разделы и краткий логичный текст. Пиши грамотно, по делу, без лишней воды и без слащавости. "
+        "Верни ТОЛЬКО текст документа (без технических пояснений)."
+    )
+    chat_id = target.get("chat_id")
+    if chat_id:
+        await send_typing_action(chat_id)
+    try:
+        content = await asyncio.wait_for(
+            gigachat_chat(
+                [{"role": "system", "content": sys_prompt},
+                 {"role": "user", "content": topic}],
+                timeout=45.0,
+            ),
+            timeout=doc_synth_timeout(),
+        )
+    except asyncio.TimeoutError:
+        await send_text(target, "⚠️ Генерация документа заняла слишком много времени. Попробуй ещё раз чуть позже!", [build_main_menu_attachment(user_id)])
+        return False
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("GigaChat не сгенерировал документ: %s", exc)
+        await send_text(target, "⚠️ Не удалось сгенерировать документ. Попробуй ещё раз!", [build_main_menu_attachment(user_id)])
+        return False
+    text = (content or "").strip()
+    if not text:
+        await send_text(target, "⚠️ Не удалось сформировать текст документа. Попробуй ещё раз!", [build_main_menu_attachment(user_id)])
+        return False
+    # Собираем .docx в фоновом потоке, чтобы не блокировать event loop.
+    try:
+        doc_bytes = await asyncio.to_thread(_build_docx_bytes, text, topic)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось собрать .docx: %s", exc)
+        await send_text(target, "⚠️ Не удалось собрать Word-файл. Попробуй ещё раз!", [build_main_menu_attachment(user_id)])
+        return False
+    try:
+        await bot.send_message(
+            text="📄 Документ готов!",
+            attachments=[InputMediaBuffer(doc_bytes, filename="document.docx", type="file")],
+            **target,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Не удалось отправить .docx: %s", exc)
+        await send_text(target, "📄 Документ сгенерирован, но не удалось отправить файл. Попробуй ещё раз!", [build_main_menu_attachment(user_id)])
+        return False
+    await send_text(target, "Хочешь ещё один документ? Просто опиши его темой!", [build_main_menu_attachment(user_id)])
+    return True
+
+
+def doc_synth_timeout() -> float:
+    return 55.0
+
+
 def build_tts_attachment():
     """Клавиатура выбора голоса для озвучки: Женский (Светлана) / Мужской (Дмитрий)."""
     return ButtonsPayload(buttons=[
@@ -7792,10 +7880,17 @@ async def _on_callback_inner(event):
             set_ui_state(user_id, {"wait": "admin_ban_id"})
             await edit_or_send(
                 event, target,
-                "🚫 **Бан / Разбан**\nВведи числовой ID пользователя: я заблокирую его. "
-                "Для разблокировки — просто введи ID снова (бот спросит).",
-                build_admin_panel_attachment(user_id),
+                "🚫 **Бан / Разбан**\n"
+                "Введи **ник** пользователя (`@user` или `ivan`) или **числовой ID** — "
+                "я найду его и переключу статус (заблокирован ⇄ разблокирован).",
+                build_ban_menu_attachment(),
             )
+        elif payload == "back_admin":
+            if is_admin(user_id):
+                report = await asyncio.to_thread(get_admin_stats_report)
+                await edit_or_send(event, target, report, build_admin_panel_attachment(user_id))
+            else:
+                await edit_or_send(event, target, "🌸 Главное меню", build_main_menu_attachment(user_id))
         elif payload.startswith("admin_ban_set:"):
             if not is_admin(user_id):
                 return
@@ -8718,6 +8813,19 @@ async def _on_callback_inner(event):
                 "Передумал(а)? Нажми «🌸 Меню».",
                 build_main_menu_attachment(user_id),
             )
+        elif payload == DOC_OPEN_PAYLOAD:
+            if not feature_enabled("doc"):
+                await edit_or_send(event, target, "🔕 Генерация документов временно отключена владельцем. Попробуй позже!", build_main_menu_attachment(user_id))
+                return
+            set_ui_state(user_id, {"wait": DOC_WAIT_STATE})
+            await edit_or_send(
+                event, target,
+                "📄 **Документ Word**\n"
+                "Опиши, какой документ нужен: реферат, договор, заявление, резюме, план работы, "
+                "доверенность или любой другой. Я сгенерирую готовый текст и соберу настоящий "
+                "`.docx` файл, пришлю его вложением.",
+                build_main_menu_attachment(user_id),
+            )
         elif payload == TTS_OPEN_PAYLOAD:
             if not feature_enabled("tts"):
                 await edit_or_send(event, target, "🔕 Озвучка временно отключена владельцем. Попробуй позже! 🌸", build_main_menu_attachment(user_id))
@@ -9414,37 +9522,63 @@ async def on_message(event: MessageCreated):
                 return
         if wait_state == "admin_ban_id":
             val = text.strip()
-            if val.isdigit() and not is_admin(int(val)):
-                tg = int(val)
+            found = find_user_by_username_or_id(val)
+            if found:
+                tg = int(found["user_id"])
                 set_ui_state(user_id, {"wait": "admin_ban_confirm", "target_id": tg})
+                who = found["username"] or found["first_name"] or str(tg)
                 await send_text(
                     target,
-                    f"🚫 Заблокировать пользователя `{tg}`?",
+                    f"🚫 Найден: `@{who}` (ID `{tg}`). Заблокировать?",
                     build_ban_confirm_attachment(tg),
                 )
-            elif val.isdigit():
+            elif val.lstrip("@").strip().isdigit() and not is_admin(int(val.lstrip("@").strip())):
+                # Числовой ID, но такого пользователя нет в БД.
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Пользователь с таким ID не найден.", [build_admin_panel_attachment(user_id)])
+            elif is_admin(val.lstrip("@").strip() if val.lstrip("@").strip().isdigit() else -1):
                 # ID админа — не баним, но состояние снимаем.
                 set_ui_state(user_id, None)
                 await send_text(target, "❌ Нельзя заблокировать администратора.", [build_admin_panel_attachment(user_id)])
-            else:
-                # Пришёл не ID (обычное сообщение) — это НЕ режим бана, снимаем
-                # состояние и отвечаем по-человечески (не ошибкой бана).
+            elif find_user_by_username_or_id(val) is None and val.strip():
+                # Никого не нашли по нику/имени/ID — пользователь введён неверно.
                 set_ui_state(user_id, None)
-                logger.info("Режим бана снят (введён не-ID) user=%s", user_id)
-                low = text.lower()
+                await send_text(
+                    target,
+                    "❌ Пользователь не найден. Проверь ник (`@user`), имя или ID.",
+                    [build_admin_panel_attachment(user_id)],
+                )
+            else:
+                # Пришёл не ID и не ник — это НЕ режим бана, снимаем состояние.
+                set_ui_state(user_id, None)
+                low = val.lower()
                 if low in ("привет", "здравствуйте", "здравствуй", "хай", "ку", "дарова"):
                     await send_text(target, "Здравствуйте! Чем могу помочь?", [build_main_menu_attachment(user_id)])
                 else:
                     await send_text(target, "Режим «Бан» отменён — был сброшен. Напишите, что нужно.", [build_main_menu_attachment(user_id)])
             return
         if wait_state == "admin_ban_confirm":
-            ok = set_user_ban(ui_state["target_id"], True)
+            tg = int(ui_state["target_id"])
+            # Переключаем статус: если уже забанен — разблокируем, иначе — баним.
+            with db() as conn:
+                row = conn.execute("SELECT is_banned FROM users WHERE user_id = ?", (tg,)).fetchone()
+            cur_banned = bool(row and row["is_banned"])
+            if not row:
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Пользователь не найден.", [build_admin_panel_attachment(user_id)])
+                return
+            new_banned = not cur_banned
+            ok = set_user_ban(tg, new_banned)
             set_ui_state(user_id, None)
             if ok:
-                await send_text(target, f"🚫 Пользователь `{ui_state['target_id']}` заблокирован.",
-                                [build_admin_panel_attachment(user_id)])
+                if new_banned:
+                    await send_text(target, f"🚫 Пользователь `{tg}` заблокирован.",
+                                    [build_admin_panel_attachment(user_id)])
+                else:
+                    await send_text(target, f"✅ Пользователь `{tg}` разблокирован.",
+                                    [build_admin_panel_attachment(user_id)])
             else:
-                await send_text(target, "❌ Не удалось заблокировать.", [build_admin_panel_attachment(user_id)])
+                await send_text(target, "❌ Не удалось изменить статус (админ или не найден).", [build_admin_panel_attachment(user_id)])
             return
         if wait_state == "admin_grant_id":
             val = text.strip()
@@ -9769,6 +9903,18 @@ async def on_message(event: MessageCreated):
                     "🖼 Готово! Сделать ещё открытку/баннер или что-то поправить?",
                     build_main_menu_attachment(user_id),
                 )
+            return
+        if wait_state == DOC_WAIT_STATE:
+            set_ui_state(user_id, None)
+            # Проверка доступа (триал/подписка/бан) перед генерацией документа.
+            g_ok, g_reason = check_user_access(user)
+            if not g_ok:
+                await send_text(target, g_reason, [build_tariffs_attachment(user_id)])
+                return
+            await send_text(target, "📄 Составляю документ, пару секунд...", None, notify=False)
+            made = await make_document_for_user(target, user_id, text)
+            if not made:
+                await send_text(target, "📄 Не получилось. Опиши тему ещё раз или вернись в меню.", build_main_menu_attachment(user_id))
             return
         if wait_state == TTS_WAIT_STATE:
             voice = ui_state.get("tts_voice") or TTS_VOICE_FEMALE
@@ -10352,11 +10498,11 @@ async def on_message(event: MessageCreated):
                         "SELECT answers_count FROM users WHERE user_id = ?", (user_id,)
                     ).fetchone()
                 asked = bool(total) and int(total[0] or 0) % FEEDBACK_EVERY == 0
-            reply_attach_builder = build_feedback_attachment if asked else build_quick_actions_attachment
+            reply_attach = build_feedback_attachment() if asked else None
             await send_text(
                 target,
                 balance_markdown(reply),
-                [reply_attach_builder()],
+                [reply_attach] if reply_attach else None,
             )
             # Сохраняем текст ответа для кнопок «Короче»/«Проще» — быстрая
             # переработка без повторного запроса и без нового типинга.
