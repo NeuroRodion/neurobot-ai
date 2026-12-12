@@ -6482,8 +6482,8 @@ def _design_default_copy(req: str) -> tuple[str, str]:
     """Безопасная заготовка (на случай сбоя GigaChat): заголовок/подзаголовок."""
     low = (req or "").strip()
     if not low:
-        return "Тёплые пожелания", "С любовью и заботой о тебе"
-    return "С праздником!", "Пусть сбудется всё задуманное"
+        return "Душевные пожелания", "С праздником!"
+    return "С праздником!", "Будьте счастливы"
 
 
 def _font_path(prefer_bold: bool = True) -> str:
