@@ -10764,6 +10764,7 @@ BOT_COMMANDS = [
 # Хук остановки: в maxapi 1.2.4 у Dispatcher нет on_shutdown(), поэтому
 # остановка выполняется в finally функции main() и через app.on_cleanup.
 async def main():
+    logger.info("=== ЗАПУСК ВЕРСИИ NEUROBOT-AI d28c15b-v2 ===")
     init_db()
     seed_default_settings()
     logger.info("БД инициализирована: %s", DB_PATH)

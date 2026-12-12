@@ -24,3 +24,4 @@ imageio-ffmpeg>=0.4.9
 
 # python-docx: генерация Word-файлов (.docx) по кнопке «Документ Word»
 python-docx>=1.1.0
+# build-cache-bust: 2026-12-12-v2
