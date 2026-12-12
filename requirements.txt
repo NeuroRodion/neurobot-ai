@@ -24,4 +24,8 @@ imageio-ffmpeg>=0.4.9
 
 # python-docx: генерация Word-файлов (.docx) по кнопке «Документ Word»
 python-docx>=1.1.0
+
+# Telegram-бот (tg_bot.py): aiogram 3 + прокси через aiohttp-socks
+aiogram>=3.13.0
+aiohttp-socks>=0.9.0
 # build-cache-bust: 2026-12-12-v2

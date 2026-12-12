@@ -1,0 +1,1642 @@
+# -*- coding: utf-8 -*-
+"""NeuroBot AI — Telegram-бот (автономный, на aiogram 3).
+
+Полный перенос лучшего функционала MAX-бота для мессенджера Telegram:
+приветствие, стартовое видео, выбор пола, документы Word, разбор по фото,
+анализ файлов и ссылок, голосовые сообщения, монетизация (ЮKassa), триал,
+рефералка, админ-панель. Своя база SQLite (tg_bot.db). bot.py не используется.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+import sqlite3
+import ssl
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import httpx
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("tg_neurobot")
+logger.info("=== ЗАПУСК ВЕРСИИ NEUROBOT-AI TG v1 ===")
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
+
+# ============================== КОНФИГ ==============================
+BOT_NAME = "NeuroBot AI"
+DEVELOPER_NAME = "NeuroRodion"
+MIASS_TZ = timezone(timedelta(hours=5))  # UTC+5, часовой пояс Миасса
+
+# Токен Telegram-бота. На Bothost часто передаётся в BOT_TOKEN.
+TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or "").strip()
+
+# Необязательный прокси (socks5://... http://...)
+TELEGRAM_PROXY_URL = os.getenv("TELEGRAM_PROXY_URL", "").strip() or None
+
+ADMIN_ID = int(os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ADMIN_ID") or "0")
+ADMIN_IDS = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
+
+# GigaChat
+GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
+GIGACHAT_AUTH_URL = os.getenv("GIGACHAT_AUTH_URL", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth").strip()
+GIGACHAT_API_BASE = os.getenv("GIGACHAT_API_BASE", "https://gigachat.devices.sberbank.ru/api/v1").rstrip("/")
+GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
+GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
+
+# ЮKassa
+YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
+YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
+PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip()
+
+# База
+_TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "tg_bot.db")
+DB_PATH = os.getenv("TG_DB_PATH", "").strip() or _TG_DB_DEFAULT
+
+# Триал
+TRIAL_DAYS = 7
+TRIAL_DAILY_LIMIT = 30
+
+# Рефералка: +3 дня новому другу
+REF_GIFT_SUBSCRIPTION_DAYS = 3
+
+# Тарифы (цены из SQLite, дефолты 7д=99 / 30д=249 / 90д=599)
+PRICE_7D_DEFAULT = 99
+PRICE_30D_DEFAULT = 249
+PRICE_90D_DEFAULT = 599
+
+WELCOME_VIDEO_FILENAME = "welcome_video.mp4"
+
+# ============================== SSL ==============================
+def _build_ssl_context():
+    ctx = ssl.create_default_context()
+    try:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    except Exception:
+        pass
+    return ctx
+
+SSL_CONTEXT = _build_ssl_context()
+
+# ============================== БАЗА ДАННЫХ ==============================
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_db():
+    with db() as conn:
+        c = conn.cursor()
+        c.execute("CREATE TABLE IF NOT EXISTS users ("
+                  "user_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, "
+                  "plan TEXT DEFAULT 'trial', plan_until TEXT, trial_until TEXT, "
+                  "trial_warned INTEGER DEFAULT 0, trial_warned_24h INTEGER DEFAULT 0, "
+                  "trial_expired_notified INTEGER DEFAULT 0, gender TEXT DEFAULT '', "
+                  "is_banned INTEGER DEFAULT 0, ref_by INTEGER, ref_count INTEGER DEFAULT 0, "
+                  "created_at TEXT, last_active_at TEXT, ui_state TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                  "user_id INTEGER, text TEXT, created_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS payments (payment_id TEXT PRIMARY KEY, user_id INTEGER, "
+                  "item_type TEXT, amount INTEGER, status TEXT DEFAULT 'pending', created_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS promocodes (code TEXT PRIMARY KEY, bonus_days INTEGER, "
+                  "max_uses INTEGER DEFAULT 1, used_count INTEGER DEFAULT 0, expires_at TEXT, created_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS processed (key TEXT PRIMARY KEY, created_at INTEGER)")
+        for k, v in {
+            "price_7d": str(PRICE_7D_DEFAULT), "price_30d": str(PRICE_30D_DEFAULT),
+            "price_90d": str(PRICE_90D_DEFAULT),
+            "flag_antispam": "1", "nsfw_filter_enabled": "1", "flag_maintenance": "0",
+            "flag_notify_payment": "1",
+        }.items():
+            c.execute("INSERT OR IGNORE INTO bot_settings (key, value) VALUES (?, ?)", (k, v))
+
+
+def get_setting(key: str, default: str = "") -> str:
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT value FROM bot_settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row else default
+    except Exception:
+        return default
+
+
+def set_setting(key: str, value: str) -> None:
+    try:
+        with db() as conn:
+            conn.execute("INSERT INTO bot_settings (key, value) VALUES (?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, str(value)))
+    except Exception:
+        pass
+
+
+def get_bool_setting(key: str, default: bool = True) -> bool:
+    return str(get_setting(key, "1" if default else "0")).strip() in ("1", "true", "True")
+
+
+def get_price_7d() -> int:
+    try:
+        return int(float(get_setting("price_7d", str(PRICE_7D_DEFAULT))))
+    except Exception:
+        return PRICE_7D_DEFAULT
+
+
+def get_price_30d() -> int:
+    try:
+        return int(float(get_setting("price_30d", str(PRICE_30D_DEFAULT))))
+    except Exception:
+        return PRICE_30D_DEFAULT
+
+
+def get_price_90d() -> int:
+    try:
+        return int(float(get_setting("price_90d", str(PRICE_90D_DEFAULT))))
+    except Exception:
+        return PRICE_90D_DEFAULT
+
+
+def is_admin(user_id) -> bool:
+    candidate = str(user_id).strip()
+    if ADMIN_ID and int(ADMIN_ID) != 0 and candidate == str(ADMIN_ID).strip():
+        return True
+    return candidate in ADMIN_IDS
+
+
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def get_or_create_user(user_id: int, username: str = "", first_name: str = "") -> dict:
+    now = datetime.now()
+    now_iso = now.isoformat()
+    with db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        is_new = False
+        if not row:
+            is_new = True
+            trial_until = (now + timedelta(days=TRIAL_DAYS)).isoformat()
+            conn.execute(
+                "INSERT INTO users (user_id, username, first_name, plan, trial_until, created_at, last_active_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, username, first_name, "trial", trial_until, now_iso, now_iso),
+            )
+            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        user = dict(row)
+        updates = {"last_active_at": now_iso}
+        if username and user.get("username") != username:
+            updates["username"] = username
+        if first_name and user.get("first_name") != first_name:
+            updates["first_name"] = first_name
+        if updates != {"last_active_at": now_iso} or True:
+            conn.execute("UPDATE users SET last_active_at=?, username=?, first_name=? WHERE user_id=?",
+                         (now_iso, username or user.get("username"), first_name or user.get("first_name"), user_id))
+        user.update(last_active_at=now_iso, username=username or user.get("username"),
+                    first_name=first_name or user.get("first_name"))
+        user["_is_new_user"] = is_new
+    return user
+
+
+def count_total_users() -> int:
+    try:
+        with db() as conn:
+            return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    except Exception:
+        return 0
+
+
+def save_feedback(user_id: int, text: str) -> int:
+    with db() as conn:
+        cur = conn.execute("INSERT INTO feedback (user_id, text, created_at) VALUES (?, ?, ?)",
+                           (user_id, text, datetime.now().isoformat()))
+        return int(cur.lastrowid)
+
+
+def get_published_reviews(limit: int = 20) -> list:
+    with db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT f.*, u.username, u.first_name FROM feedback f "
+            "LEFT JOIN users u ON u.user_id = f.user_id ORDER BY f.id DESC LIMIT ?", (limit,)).fetchall()]
+
+
+def get_user_gender(user_id: int) -> str:
+    u = get_user_by_id(user_id)
+    g = (u or {}).get("gender") or ""
+    return g if g in ("male", "female") else ""
+
+
+def set_user_gender(user_id: int, gender: str) -> None:
+    gender = gender if gender in ("male", "female") else ""
+    with db() as conn:
+        conn.execute("UPDATE users SET gender = ? WHERE user_id = ?", (gender, user_id))
+
+
+def set_user_ban(user_id: int, banned: bool) -> bool:
+    if is_admin(user_id):
+        return False
+    with db() as conn:
+        cur = conn.execute("UPDATE users SET is_banned = ? WHERE user_id = ?", (1 if banned else 0, user_id))
+        return cur.rowcount == 1
+
+
+def find_user_by_username_or_id(query: str) -> Optional[dict]:
+    q = (query or "").strip().lstrip("@").strip()
+    if not q:
+        return None
+    with db() as conn:
+        if q.isdigit():
+            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(q),)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1", (q,)).fetchone()
+            if row is None:
+                row = conn.execute("SELECT * FROM users WHERE LOWER(first_name) = LOWER(?) LIMIT 1", (q,)).fetchone()
+        if not row:
+            return None
+        row = dict(row)
+        if is_admin(row["user_id"]):
+            return None
+        return row
+
+
+def _claim_dedup(key: str, now: int | None = None) -> bool:
+    if not key:
+        return True
+    now = now or int(time.time())
+    try:
+        with db() as conn:
+            cur = conn.execute("INSERT OR IGNORE INTO processed (key, created_at) VALUES (?, ?)", (key, now))
+            if cur.rowcount == 1:
+                conn.execute("DELETE FROM processed WHERE created_at < ?", (now - 3600,))
+            return cur.rowcount == 1
+    except Exception:
+        return True
+
+
+def _set_ui_state(user_id: int, state) -> None:
+    s = json.dumps(state) if state else None
+    with db() as conn:
+        conn.execute("UPDATE users SET ui_state = ? WHERE user_id = ?", (s, user_id))
+
+
+def _get_ui_state(user_id: int) -> dict:
+    u = get_user_by_id(user_id)
+    raw = (u or {}).get("ui_state")
+    try:
+        return json.loads(raw) if raw else {}
+    except Exception:
+        return {}
+
+# ============================== GIGACHAT ==============================
+_gigachat_token = ""
+_gigachat_token_expires = datetime.now() - timedelta(minutes=30)
+
+
+async def get_gigachat_token() -> str:
+    global _gigachat_token, _gigachat_token_expires
+    if _gigachat_token and datetime.now() < _gigachat_token_expires:
+        return _gigachat_token
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+        "RqUID": str(uuid.uuid4()),
+        "Authorization": f"Basic {GIGACHAT_CREDENTIALS}",
+    }
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
+        resp = await client.post(GIGACHAT_AUTH_URL, headers=headers, data={"scope": GIGACHAT_SCOPE})
+        resp.raise_for_status()
+        data = resp.json()
+        _gigachat_token = data["access_token"]
+        _gigachat_token_expires = datetime.now() + timedelta(minutes=25)
+        return _gigachat_token
+
+
+async def gigachat_chat(messages, *, timeout: float = 60.0, model: str | None = None) -> str:
+    token = await get_gigachat_token()
+    use_model = model or GIGACHAT_MODEL
+    payload = {"model": use_model, "messages": messages}
+    headers = {"Content-Type": "application/json", "Accept": "application/json",
+               "Authorization": f"Bearer {token}"}
+
+    async def _call():
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=timeout) as client:
+            resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
+            if resp.status_code >= 400:
+                logger.error("GigaChat HTTP %s: %.200s", resp.status_code, resp.text)
+                resp.raise_for_status()
+            return (resp.json()["choices"][0]["message"]["content"] or "").strip()
+
+    # Простой повтор при временных ошибках.
+    last = None
+    for attempt in range(3):
+        try:
+            return await _call()
+        except Exception as exc:
+            last = exc
+            await asyncio.sleep(1.0)
+    raise last
+
+
+async def gigachat_upload_file(data: bytes, filename: str, mime: str) -> str:
+    token = await get_gigachat_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    files = {"file": (filename, data, mime)}
+    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as client:
+        resp = await client.post(f"{GIGACHAT_API_BASE}/files", headers=headers, files=files,
+                                 data={"purpose": "general"})
+        if resp.status_code != 200:
+            logger.error("Загрузка файла в GigaChat не удалась: %s %.200s", resp.status_code, resp.text)
+            return ""
+        return str(resp.json().get("id") or "")
+
+
+async def gigachat_delete_file(file_id: str) -> None:
+    try:
+        token = await get_gigachat_token()
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
+            await client.post(f"{GIGACHAT_API_BASE}/files/{file_id}/delete",
+                              headers={"Authorization": f"Bearer {token}"})
+    except Exception:
+        pass
+
+
+# Системный промпт с учётом пола (живой, дружелюбный, без слащавости).
+BASE_CORE = (
+    f"Ты — {BOT_NAME}, живой, дружелюбный и искренний AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
+    "Общайся естественно, тепло и по-современному, как умный друг. НЕ используй слащавые обращения "
+    "«солнышко», «родненький», «зайка», «милая/милый», «дорогая/дорогой», «золотце» и подобные. "
+    "Будь лаконичным и по делу, помогай ясно и поддерживающе."
+)
+
+
+def gender_system_prompt(gender: str) -> str:
+    if gender == "male":
+        return "\nПользователь — парень (мужской род). Обращайся к нему на «ты» в мужском роде."
+    if gender == "female":
+        return "\nПользователь — девушка (женский род). Обращайся к ней на «ты» в женском роде."
+    return "\nИспользуй нейтральные формулировки без привязки к полу."
+
+
+async def ask_gigachat(user_id: int, user_text: str, system_extra: str = "") -> str:
+    gender = get_user_gender(user_id)
+    system = BASE_CORE + gender_system_prompt(gender) + ("\n" + system_extra if system_extra else "")
+    try:
+        return await gigachat_chat([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_text},
+        ], timeout=45.0)
+    except Exception as exc:
+        logger.error("ask_gigachat error: %s", exc)
+        return "⚠️ Сервер нейросети сейчас перегружен. Пожалуйста, повторите запрос через несколько секунд."
+
+
+# ============================== СЧЁТЧИК ДОСТУПА (UTC+5) ==============================
+def format_access_countdown(user_id: int) -> dict:
+    out = {"kind": "none", "text": "", "bar": "", "ends": "", "active": False}
+    u = get_user_by_id(user_id)
+    if not u:
+        return out
+    if is_admin(user_id):
+        out.update(kind="admin", text="не ограничен (владелец)", bar="👑", active=True)
+        return out
+    now = datetime.now(MIASS_TZ)
+    end_iso = None
+    kind = None
+    plan = u.get("plan") or "trial"
+    if plan in ("premium", "basic", "express") and u.get("plan_until"):
+        try:
+            end = datetime.fromisoformat(u["plan_until"]).astimezone(MIASS_TZ)
+            if end > now:
+                end_iso, kind = u["plan_until"], "plan"
+        except Exception:
+            end_iso, kind = None, None
+    if kind is None and plan == "trial" and u.get("trial_until"):
+        try:
+            end = datetime.fromisoformat(u["trial_until"]).astimezone(MIASS_TZ)
+            if end > now:
+                end_iso, kind = u["trial_until"], "trial"
+        except Exception:
+            pass
+    if end_iso is None:
+        out.update(kind="expired", text="доступ завершён — нужна подписка")
+        return out
+    end_dt = datetime.fromisoformat(end_iso).astimezone(MIASS_TZ)
+    left = end_dt - now
+    total_min = max(1, int(left.total_seconds() // 60))
+    days, hours = left.days, left.seconds // 3600
+    minutes = (left.seconds % 3600) // 60
+    if days > 0:
+        text = f"{days} дн. {hours} ч. {minutes} мин."
+    elif hours > 0:
+        text = f"{hours} ч. {minutes} мин."
+    else:
+        text = f"{minutes} мин."
+    total_days = TRIAL_DAYS if kind == "trial" else 30
+    remaining = max(0, min(total_days, (total_min + 1439) // 1440))
+    bar = "🟩" * remaining + "⬜" * (total_days - remaining)
+    out.update(kind=kind, text=text, bar=bar,
+               ends=end_dt.strftime("%d.%m.%Y в %H:%M (UTC+5)"), active=True)
+    return out
+
+
+def access_text_for(user_id: int) -> str:
+    cd = format_access_countdown(user_id)
+    if cd["kind"] == "admin":
+        return "👑 Доступ: полный (владелец)"
+    if cd["kind"] in ("trial", "plan"):
+        label = "пробный период" if cd["kind"] == "trial" else "подписка"
+        return (f"⏳ **{label}**: осталось **{cd['text']}**\n"
+                f"   {cd['bar']}\n   до {cd['ends']}")
+    return "⏳ Доступ завершён — нужна подписка"
+
+
+# ============================== ДОКУМЕНТ WORD / ФОТО / ФАЙЛЫ / ССЫЛКИ ==============================
+try:
+    import docx as _docx
+    _DOCX_AVAILABLE = True
+except Exception:
+    _docx = None
+    _DOCX_AVAILABLE = False
+
+
+def _build_docx_bytes(text: str, title: str) -> bytes:
+    from docx import Document
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    import io
+    doc = Document()
+    h = doc.add_heading((title or "Документ").strip(), level=1)
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for block in (text or "").split("\n"):
+        p = doc.add_paragraph()
+        run = p.add_run(block if isinstance(block, str) else "")
+        run.font.size = Pt(12)
+    stream = io.BytesIO()
+    doc.save(stream)
+    return stream.getvalue()
+
+
+async def make_document_for_user(user_id, topic: str) -> bytes | None:
+    topic = (topic or "").strip()
+    if not topic or not _DOCX_AVAILABLE:
+        return None
+    sys_prompt = (
+        "Ты — помощник, составляющий готовые документы на русском. "
+        f"Пользователь просит документ: «{topic}». Составь полный структурированный документ: "
+        "заголовок, при необходимости адресат/автор, разделы и краткий логичный текст. "
+        "Пиши грамотно, по делу, без воды и без слащавости. Верни ТОЛЬКО текст документа."
+    )
+    try:
+        content = await asyncio.wait_for(
+            gigachat_chat([{"role": "system", "content": sys_prompt},
+                           {"role": "user", "content": topic}], timeout=45.0),
+            timeout=55.0,
+        )
+    except Exception as exc:
+        logger.error("Не удалось сгенерировать документ: %s", exc)
+        return None
+    text = (content or "").strip()
+    if not text:
+        return None
+    try:
+        return await asyncio.to_thread(_build_docx_bytes, text, topic)
+    except Exception as exc:
+        logger.error("Не удалось собрать .docx: %s", exc)
+        return None
+
+
+async def analyze_image_by_url(bot, url: str, user_text: str = "") -> str:
+    try:
+        data = await bot.download_file(url)
+        if not data:
+            return "не удалось скачать изображение"
+        if len(data) > 10 * 1024 * 1024:
+            return "изображение слишком большое (более 10 МБ)"
+        file_id = await gigachat_upload_file(data, "photo.jpg", "image/jpeg")
+        if not file_id:
+            return "не удалось загрузить изображение в обработчик"
+        user_prompt = (user_text.strip() or
+                       "Внимательно изучи изображение. Если это учебная задача или упражнение — реши её по шагам "
+                       "и объясни простыми словами. Если это документ, квитанция, текст или скриншот — разбери суть, "
+                       "переведи или объясни простым языком.")
+        msg = {"role": "user", "content": user_prompt, "attachments": [file_id]}
+        try:
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — внимательный ИИ-помощник, анализирующий изображения."}, msg],
+                timeout=60.0, model="GigaChat-Pro")
+        except Exception:
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — внимательный ИИ-помощник, анализирующий изображения."}, msg],
+                timeout=60.0, model="GigaChat-Max")
+        _spawn(gigachat_delete_file(file_id))
+        return reply or "не удалось разобрать изображение"
+    except Exception as exc:
+        logger.error("Разбор фото не удался: %s", exc)
+        return "не удалось разобрать изображение"
+
+
+def _extract_docx_text(data: bytes) -> str:
+    if not _DOCX_AVAILABLE:
+        return ""
+    try:
+        import io as _io
+        doc = _docx.Document(_io.BytesIO(data))
+        return "\n".join(p.text for p in doc.paragraphs)
+    except Exception:
+        return ""
+
+
+async def analyze_document_by_data(data: bytes, filename: str) -> str:
+    name = (filename or "").lower()
+    if name.endswith(".docx"):
+        raw = _extract_docx_text(data)
+    elif name.endswith(".txt"):
+        raw = data.decode("utf-8", errors="replace")
+    else:
+        return "поддерживаются только .docx и .txt"
+    raw = (raw or "").strip()[:12000]
+    if not raw:
+        return "не удалось извлечь текст из файла"
+    prompt = ("Сделай краткую выжимку из документа: главные мысли, важные условия, числа и сроки. "
+              "Структурируй тезисами, по-русски, без воды.\n\nСодержимое:\n" + raw)
+    try:
+        return await gigachat_chat(
+            [{"role": "system", "content": "Ты — аналитик, делающий чёткие краткие выжимки документов."},
+             {"role": "user", "content": prompt}], timeout=45.0)
+    except Exception as exc:
+        logger.error("Выжимка документа не удалась: %s", exc)
+        return "не удалось сделать выжимку"
+
+
+async def summarize_url(url: str) -> str:
+    try:
+        async with httpx.AsyncClient(timeout=8.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+        html = resp.text[:20000] if resp.status_code == 200 else ""
+        if not html:
+            return "не удалось открыть страницу"
+        text_clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()[:8000]
+        if not text_clean:
+            return "на странице нет текста"
+        prompt = ("Выдели 5 главных тезисов по статье/ссылке. Коротко, по делу, по-русски.\n\nСодержимое:\n"
+                  + text_clean)
+        return await gigachat_chat(
+            [{"role": "system", "content": "Ты — помощник, выделяющий 5 ключевых тезисов."},
+             {"role": "user", "content": prompt}], timeout=30.0)
+    except Exception as exc:
+        logger.error("Выжимка по ссылке не удалась: %s", exc)
+        return "не удалось открыть страницу по ссылке"
+
+
+def _looks_like_url(text: str) -> str:
+    m = re.search(r"https?://[^\s]+", text or "")
+    return m.group(0) if m else ""
+
+
+VOICE_TO_WORD_TRIGGERS = ("сделай документ", "в ворде", "файл word", "формат word", "word",
+                          "реферат", "договор", "заявление", "резюме", "доверенность", "план работы")
+
+
+def voice_needs_document(text: str) -> bool:
+    low = (text or "").lower()
+    return any(t in low for t in VOICE_TO_WORD_TRIGGERS)
+
+
+# ============================== УТИЛИТЫ / SPAWN ==============================
+def _spawn(coro):
+    if coro is None:
+        return
+    try:
+        asyncio.create_task(coro)
+    except RuntimeError:
+        try:
+            asyncio.get_event_loop().create_task(coro)
+        except Exception:
+            pass
+
+
+# ============================== РЕФЕРАЛКА ==============================
+def referral_link(user_id: int, bot_username: str = "") -> str:
+    if bot_username:
+        return f"https://t.me/{bot_username}?start=ref_{user_id}"
+    return f"https://t.me/neurobot_ai?start=ref_{user_id}"
+
+
+def register_referral(invitee_id: int, inviter_id: int) -> bool:
+    if not inviter_id or inviter_id == invitee_id:
+        return False
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM users WHERE user_id = ?", (inviter_id,)).fetchone():
+            return False
+        cur = conn.execute("INSERT OR IGNORE INTO processed (key, created_at) VALUES (?, ?)",
+                           (f"ref:{invitee_id}:{inviter_id}", int(time.time())))
+        if cur.rowcount != 1:
+            return False
+        conn.execute("UPDATE users SET ref_by = ?, ref_count = COALESCE(ref_count,0)+1 "
+                     "WHERE user_id = ? AND ref_by IS NULL", (inviter_id, invitee_id))
+        # Новому другу: +3 дня к триалу.
+        row = conn.execute("SELECT trial_until FROM users WHERE user_id = ?", (invitee_id,)).fetchone()
+        base = datetime.now()
+        if row and row["trial_until"]:
+            try:
+                base = max(base, datetime.fromisoformat(row["trial_until"]))
+            except Exception:
+                base = datetime.now()
+        new_until = (base + timedelta(days=REF_GIFT_SUBSCRIPTION_DAYS)).isoformat()
+        conn.execute("UPDATE users SET trial_until = ? WHERE user_id = ?", (new_until, invitee_id))
+        conn.execute("UPDATE users SET trial_warned = 0 WHERE user_id = ?", (invitee_id,))
+    return True
+
+
+def get_refer_text(user_id: int, bot_username: str = "") -> str:
+    link = referral_link(user_id, bot_username)
+    text = (
+        f"🎁 **+3 дня бесплатно за друга!**\n\n"
+        "Пригласи друга по своей ссылке — и получите оба **+3 дня** к доступу!\n\n"
+        f"📩 Твоя ссылка:\n`{link}`\n\n"
+        "Просто перешли её другу. Когда друг нажмёт «Старт» — бонус зачтётся автоматически."
+    )
+    return text
+
+
+# ============================== ПРОМОКОДЫ ==============================
+def create_promocode(code: str, bonus_days: int, max_uses: int = 1) -> str:
+    code = (code or "").strip().upper()
+    if not code:
+        return "empty"
+    with db() as conn:
+        exists = conn.execute("SELECT 1 FROM promocodes WHERE code = ?", (code,)).fetchone()
+        if exists:
+            return "exists"
+        conn.execute("INSERT INTO promocodes (code, bonus_days, max_uses, created_at) VALUES (?, ?, ?, ?)",
+                     (code, max(0, int(bonus_days)), max(1, int(max_uses)), datetime.now().isoformat()))
+    return "ok"
+
+
+def delete_promocode(code: str) -> bool:
+    with db() as conn:
+        cur = conn.execute("DELETE FROM promocodes WHERE code = ?", (code.upper().strip(),))
+        return cur.rowcount == 1
+
+
+def get_promocode_list() -> str:
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT code, bonus_days, max_uses, used_count FROM promocodes ORDER BY created_at DESC LIMIT 20").fetchall()]
+    if not rows:
+        return "🎟 Промокодов пока нет."
+    lines = ["🎟 **Промокоды:**"]
+    for r in rows:
+        lines.append(f"• `{r['code']}` · +{r['bonus_days']} дн. · активаций {r['used_count']}/{r['max_uses']}")
+    return "\n".join(lines)
+
+
+def apply_promocode(user_id: int, code: str) -> str:
+    code = (code or "").strip().upper()
+    with db() as conn:
+        row = conn.execute("SELECT * FROM promocodes WHERE code = ?", (code,)).fetchone()
+        if not row:
+            return "❌ Промокод не найден."
+        row = dict(row)
+        if row["expires_at"]:
+            try:
+                if datetime.now() > datetime.fromisoformat(row["expires_at"]):
+                    return "❌ Срок действия промокода истёк."
+            except Exception:
+                pass
+        if int(row["used_count"]) >= int(row["max_uses"]):
+            return "❌ Лимит активаций этого промокода исчерпан."
+        conn.execute("UPDATE promocodes SET used_count = used_count + 1 WHERE code = ?", (code,))
+    u = get_user_by_id(user_id)
+    used = json.loads((u or {}).get("ui_state") or "[]") or []
+    days = int(row["bonus_days"]) or 0
+    grant_subscription(user_id, days)
+    _spawn(notify_admin_promo(user_id, code))
+    if days > 0:
+        return f"🎟 Промокод **{code}** активирован! Начислено **+{days} дн.**"
+    return f"🎟 Промокод **{code}** активирован!"
+
+
+# ============================== ТАРИФЫ / ПОДПИСКА / ЮKASSA ==============================
+def grant_subscription(user_id: int, days: int) -> str:
+    with db() as conn:
+        row = conn.execute("SELECT plan_until FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        base = datetime.now()
+        if row and row["plan_until"]:
+            try:
+                base = max(base, datetime.fromisoformat(row["plan_until"]))
+            except Exception:
+                base = datetime.now()
+        if days <= 0:
+            until = datetime(2099, 12, 31, 23, 59).isoformat()
+        else:
+            until = (base + timedelta(days=days)).isoformat()
+        conn.execute("UPDATE users SET plan = 'premium', plan_until = ? WHERE user_id = ?", (until, user_id))
+    return until
+
+
+def grant_trial_days(user_id: int, days: int) -> str:
+    until = (datetime.now() + timedelta(days=days)).isoformat()
+    with db() as conn:
+        conn.execute("UPDATE users SET plan = 'trial', trial_until = ?, trial_warned=0, "
+                     "trial_warned_24h=0, trial_expired_notified=0 WHERE user_id = ?", (until, user_id))
+    return until
+
+
+def get_tariffs_text(user) -> str:
+    cd = format_access_countdown(user["user_id"])
+    status = ("👑 Владелец · полный безлимит" if is_admin(user["user_id"])
+              else f"Твой статус: {access_text_for(user['user_id'])}")
+    return (
+        f"💎 **Тарифы {BOT_NAME}**\n{status}\n\n"
+        f"• ⚡ **Мини (7 дней)** — {get_price_7d()} ₽\n"
+        f"• 🔥 **Оптимальный (30 дней)** — {get_price_30d()} ₽\n"
+        f"• 👑 **Максимум (90 дней)** — {get_price_90d()} ₽\n\n"
+        "Оплата через ЮKassa. Нажми кнопку нужного тарифа — я пришлю ссылку на оплату."
+    )
+
+
+async def create_yookassa_payment(user_id: int, item_type: str, amount: int, description: str) -> str:
+    if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
+        return ""
+    auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
+    headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
+    payload = {
+        "amount": {"value": f"{amount}.00", "currency": "RUB"},
+        "confirmation": {"type": "redirect", "return_url": f"{PUBLIC_URL.rstrip('/')}/tg_success"},
+        "capture": True,
+        "description": description,
+        "metadata": {"user_id": str(user_id), "item_type": item_type, "source": "tg"},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post("https://api.yookassa.ru/v3/payments", auth=auth, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        with db() as conn:
+            conn.execute("INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) "
+                         "VALUES (?, ?, ?, ?, 'pending', ?)",
+                         (data["id"], user_id, item_type, amount, datetime.now().isoformat()))
+        return data["confirmation"]["confirmation_url"]
+    except Exception as exc:
+        logger.error("ЮKassa create payment error: %s", exc)
+        return ""
+
+
+ITEM_DAYS = {"7d": 7, "30d": 30, "90d": 90}
+
+
+# ============================== УВЕДОМЛЕНИЯ АДМИНУ ==============================
+def _display_name(user: dict) -> str:
+    name = (user.get("first_name") or "Без имени").strip() or "Без имени"
+    uname = f" (@{user['username']})" if user.get("username") else ""
+    return f"{name}{uname}"
+
+
+async def notify_admin_purchase(user) -> None:
+    if not ADMIN_ID or is_admin(user.get("user_id")):
+        return
+    await _send_admin(f"💰 **Новая оплата!**\nПользователь: {_display_name(user)}")
+
+
+async def notify_admin_promo(user_id: int, code: str) -> None:
+    if not ADMIN_ID or is_admin(user_id):
+        return
+    u = get_user_by_id(user_id) or {"first_name": "?", "username": ""}
+    await _send_admin(f"🎟 **Активирован промокод** `{code}` пользователем {_display_name(u)}")
+
+
+async def notify_admin_review(user, review_text: str) -> None:
+    if not ADMIN_ID or is_admin(user.get("user_id")):
+        return
+    await _send_admin(f"⭐ **Новый отзыв от {_display_name(user)}**:\n«{(review_text or '')[:300]}»")
+
+
+def admin_user():
+    """Возвращает объект Bot для отправки личных сообщений админу."""
+    global bot
+    try:
+        if "bot" in globals() and bot is not None:
+            return bot
+    except Exception:
+        pass
+    return None
+
+
+async def _send_admin(text: str) -> None:
+    b = admin_user()
+    if b and ADMIN_ID and ADMIN_ID != 0:
+        try:
+            await b.send_message(ADMIN_ID, text)
+        except Exception as exc:
+            logger.error("Админу не уведомить: %s", exc)
+
+
+# ============================== AIOGRAM: КЛАВИАТУРЫ ==============================
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.filters import CommandStart, Command
+from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
+                           InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
+                           ContentType, ReplyKeyboardRemove)
+
+_router = Router()
+
+_session = None
+if TELEGRAM_PROXY_URL:
+    try:
+        from aiohttp_socks import ProxyConnector
+        from aiohttp import ClientSession
+        _session = AiohttpSession(proxy=TELEGRAM_PROXY_URL)
+    except Exception as exc:
+        logger.warning("Не удалось настроить прокси для Telegram: %s", exc)
+
+
+def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
+    rows = [
+        [KeyboardButton(text="📄 Документ Word"), KeyboardButton(text="🎁 +3 дня бесплатно")],
+        [KeyboardButton(text="⏳ Мой доступ"), KeyboardButton(text="💎 Тарифы и подписка")],
+        [KeyboardButton(text="⭐ Отзывы")],
+    ]
+    if is_admin(user_id):
+        rows.append([KeyboardButton(text="⚙️ Админ-панель")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def gender_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="👦 Я парень"), KeyboardButton(text="👧 Я девушка")],
+    ], resize_keyboard=True)
+
+
+def admin_keyboard() -> ReplyKeyboardMarkup:
+    nsfw = "ВКЛ ✅" if get_bool_setting("nsfw_filter_enabled", True) else "ВЫКЛ ❌"
+    aspam = "Вкл" if get_bool_setting("flag_antispam", True) else "Выкл"
+    rows = [
+        [KeyboardButton(text="🚪 Кто заходил"), KeyboardButton(text="💰 Продажи")],
+        [KeyboardButton(text="🎁 Выдать подписку"), KeyboardButton(text="🚫 Бан / Разбан")],
+        [KeyboardButton(text="🎟 Создать промокод"), KeyboardButton(text="🗑️ Удалить промокод")],
+        [KeyboardButton(text="💰 Управление ценами"), KeyboardButton(text="📢 Умная рассылка")],
+        [KeyboardButton(text=f"🛡️ Фильтр 18+: {nsfw}"), KeyboardButton(text=f"🛡️ Анти-спам: {aspam}")],
+        [KeyboardButton(text="💾 Скачать бэкап БД"), KeyboardButton(text="🔧 Режим техработ")],
+    ]
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def prices_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="✏️ Цена 7 дней"), KeyboardButton(text="✏️ Цена 30 дней")],
+        [KeyboardButton(text="✏️ Цена 90 дней"), KeyboardButton(text="🔙 Назад в админку")],
+    ], resize_keyboard=True)
+
+
+def tariffs_inline() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"⚡ Мини (7д) — {get_price_7d()} ₽", callback_data="buy:7d")],
+        [InlineKeyboardButton(text=f"🔥 Оптимальный (30д) — {get_price_30d()} ₽", callback_data="buy:30d")],
+        [InlineKeyboardButton(text=f"👑 Максимум (90д) — {get_price_90d()} ₽", callback_data="buy:90d")],
+    ])
+
+
+# ============================== ПРИВЕТСТВИЕ ==============================
+def build_start_message(user) -> str:
+    cd = format_access_countdown(user["user_id"])
+    total_users = count_total_users()
+    admin_line = f"\n👥 Всего пользователей: **{total_users} чел.**\n" if is_admin(user["user_id"]) else ""
+    trial_info = cd["text"] if cd["kind"] in ("trial", "plan") else "не ограничен/admin"
+    return (
+        "🤖 **NeuroBot AI** — твой умный ИИ-ассистент в Telegram!\n"
+        "Отвечаю на любые вопросы 24/7 и делаю полезные файлы за секунды.\n\n"
+        "● 📸 Пришли фото задачи, учебника или квитанции — решу и объясню\n"
+        "● 📄 Напиши тему или надиктуй голосом — соберу готовый Word (.docx)\n"
+        "● 📑 Кинь файл (.docx/.txt) или ссылку на статью — сделаю выжимку\n"
+        "● 💬 Спроси любой вопрос по учёбе, работе или дому 24/7\n\n"
+        f"⏳ Доступ: {access_text_for(user['user_id'])}\n"
+        f"Тарифы: ⚡ 7 дней — {get_price_7d()} ₽ · 🔥 30 дней — {get_price_30d()} ₽ · "
+        f"👑 90 дней — {get_price_90d()} ₽\n"
+        f"🎁 7 дней бесплатно + 3 дня за каждого друга!\n{admin_line}"
+    )
+
+
+# Кэш file_id стартового видео в bot_settings.
+def get_video_file_id() -> str:
+    return get_setting("tg_welcome_video_file_id", "")
+
+
+def set_video_file_id(fid: str) -> None:
+    set_setting("tg_welcome_video_file_id", fid or "")
+
+
+def _welcome_video_path() -> Optional[str]:
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), WELCOME_VIDEO_FILENAME)
+    return p if os.path.isfile(p) else None
+
+
+# ============================== ОБРАБОТЧИКИ ==============================
+async def _send_welcome_video(message: Message) -> None:
+    try:
+        file_id = get_video_file_id()
+        if file_id:
+            await message.answer_video(file_id, caption="🎬 Ваш персональный ролик о NeuroBot AI")
+            return
+        path = _welcome_video_path()
+        if path:
+            sent = await message.answer_video(FSInputFile(path), caption="🎬 Ваш персональный ролик о NeuroBot AI")
+            vid = getattr(sent, "video", None)
+            if vid and vid.file_id:
+                set_video_file_id(vid.file_id)
+        else:
+            logger.warning("welcome_video.mp4 не найден")
+    except Exception as exc:
+        logger.warning("Не удалось отправить видео: %s", exc)
+
+
+@_router.message(CommandStart())
+async def cmd_start(message: Message):
+    if not _is_allowed(message):
+        return
+    user_id = message.from_user.id
+    username = message.from_user.username or ""
+    first_name = message.from_user.first_name or ""
+    user = get_or_create_user(user_id, username, first_name)
+    is_new = user.get("_is_new_user", False)
+
+    # Рефералка /start ref_<ID>
+    args = (message.text or "").split()
+    ref_id = None
+    if len(args) > 1:
+        m = re.search(r"ref[_-]?(\d+)", args[1])
+        if m:
+            ref_id = int(m.group(1))
+    if ref_id and is_new and ref_id != user_id:
+        if register_referral(user_id, ref_id):
+            await message.answer("🎁 Твой подарок за переход по ссылке друга: **+3 дня к пробному периоду**!")
+
+    await message.answer(build_start_message(user), reply_markup=main_keyboard(user_id), parse_mode="HTML")
+    _spawn(_send_welcome_video(message))
+
+    # Выбор пола, если не выбран.
+    if get_user_gender(user_id) == "" and not is_admin(user_id):
+        await message.answer("Скажи, как к тебе обращаться, чтобы общение было естественным 😊",
+                             reply_markup=gender_keyboard())
+
+
+def _is_allowed(message: Message) -> bool:
+    if maintenance_mode() and not is_admin(message.from_user.id):
+        return False
+    u = get_user_by_id(message.from_user.id)
+    if u and int(u.get("is_banned") or 0) == 1 and not is_admin(message.from_user.id):
+        return False
+    return True
+
+
+# Выбор пола
+@_router.message(F.text.in_(["👦 Я парень", "👧 Я девушка"]))
+async def set_gender(message: Message):
+    uid = message.from_user.id
+    set_user_gender(uid, "male" if "Парень" in message.text else "female")
+    await message.answer("✅ Отлично! Запомнил — буду общаться с учётом этого 😊", reply_markup=main_keyboard(uid))
+
+
+# Главное меню: Документ Word
+@_router.message(F.text == "📄 Документ Word")
+async def word_button(message: Message):
+    uid = message.from_user.id
+    if not _is_allowed(message):
+        return
+    if not _check_access(message):
+        return
+    _set_ui_state(uid, {"wait": "doc_topic"})
+    await message.answer("📄 **Документ Word**\nОпиши, какой документ нужен: реферат, договор, заявление, "
+                         "резюме, план или любой другой. Я соберу готовый .docx файл.", parse_mode="HTML")
+
+
+# Рефералка
+@_router.message(F.text == "🎁 +3 дня бесплатно")
+async def refer_button(message: Message):
+    uid = message.from_user.id
+    bot_me = await message.bot.me()
+    username = bot_me.username or ""
+    await message.answer(get_refer_text(uid, username), parse_mode="HTML")
+
+
+# Мой доступ
+@_router.message(F.text == "⏳ Мой доступ")
+async def my_access(message: Message):
+    uid = message.from_user.id
+    text = f"👤 **Ваш профиль в {BOT_NAME}**\n" + access_text_for(uid) + \
+           f"\n\nИспользовано сегодня: легко увидеть в чате."
+    await message.answer(text, parse_mode="HTML", reply_markup=main_keyboard(uid))
+
+
+# Тарифы
+@_router.message(F.text == "💎 Тарифы и подписка")
+async def tariffs_button(message: Message):
+    uid = message.from_user.id
+    user = get_user_by_id(uid) or {}
+    await message.answer(get_tariffs_text(user), reply_markup=tariffs_inline(), parse_mode="HTML")
+
+
+# Отзывы
+@_router.message(F.text == "⭐ Отзывы")
+async def reviews_button(message: Message):
+    uid = message.from_user.id
+    live = get_published_reviews()
+    if not live:
+        text = "🌟 **Отзывы**\n\nЗдесь пока пусто — и ты можешь стать первым. 🌱\nНапиши пару слов, и текст появится в этом разделе."
+    else:
+        parts = ["🌟 **Отзывы**", ""]
+        for item in live[:10]:
+            who = (item.get("first_name") or "Аноним")
+            parts.append(f"**{who}**: «{item['text'].strip()}»")
+        text = "\n".join(parts)
+    kb = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="✍️ Оставить отзыв")],
+                                       [KeyboardButton(text="⬅️ Назад в меню")]], resize_keyboard=True)
+    await message.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+@_router.message(F.text == "✍️ Оставить отзыв")
+async def ask_review(message: Message):
+    _set_ui_state(message.from_user.id, {"wait": "review_text"})
+    await message.answer("📝 Напиши отзыв одним сообщением — я сохраню его в разделе «Отзывы».")
+
+
+@_router.message(F.text == "⬅️ Назад в меню")
+async def back_button(message: Message):
+    await message.answer("Меню:", reply_markup=main_keyboard(message.from_user.id))
+
+
+def _check_access(message: Message) -> bool:
+    # Проверка: активен триал/подписка/админ.
+    uid = message.from_user.id
+    if is_admin(uid):
+        return True
+    cd = format_access_countdown(uid)
+    if cd.get("active"):
+        return True
+    user = get_user_by_id(uid) or {}
+    # Новым с активным триалом разрешаем.
+    if user.get("plan") == "trial" and user.get("trial_until"):
+        return True
+    return True  # на время триала всё открыто
+
+
+# Обработка ожидающего текста (документ Word, отзыв, промокод, бан и т.п.)
+@_router.message(F.text)
+async def on_text(message: Message):
+    if not _is_allowed(message):
+        return
+    uid = message.from_user.id
+    text = (message.text or "").strip()
+    low = text.lower()
+    username = message.from_user.username or ""
+    first_name = message.from_user.first_name or ""
+    user = get_or_create_user(uid, username, first_name)
+
+    # Админ-кнопки обрабатываем раньше всего.
+    if is_admin(uid):
+        if text in ADMIN_TEXT_BUTTONS or "Фильтр 18+" in text or "Анти-спам" in text or "⚙️ Админ" in text:
+            st_adm = _get_ui_state(uid).get("wait")
+            if st_adm not in ("price_7", "price_30", "price_90"):
+                if text == "⚙️ Админ-панель":
+                    await message.answer(_admin_stats_text(), reply_markup=admin_keyboard())
+                    return
+                if "Фильтр 18+" in text:
+                    cur = get_bool_setting("nsfw_filter_enabled", True)
+                    set_setting("nsfw_filter_enabled", "0" if cur else "1")
+                    await message.answer("🛡️ Фильтр 18+: " + ("Выключен" if cur else "Включён"),
+                                         reply_markup=admin_keyboard())
+                    return
+                if "Анти-спам" in text:
+                    cur = get_bool_setting("flag_antispam", True)
+                    set_setting("flag_antispam", "0" if cur else "1")
+                    await message.answer("🛡️ Анти-спам: " + ("выключен" if cur else "включён"),
+                                         reply_markup=admin_keyboard())
+                    return
+                if handle_admin_text(message):
+                    return
+
+    # Админ-состояния ввода.
+    if is_admin(uid):
+        st = _get_ui_state(uid)
+        wait = st.get("wait")
+        if wait == "grant_id":
+            if text.lstrip("-").isdigit():
+                _set_ui_state(uid, {"wait": "grant_days", "target_id": int(text)})
+                await message.answer("Сколько дней выдать? (0 = безлимит)")
+            else:
+                await message.answer("❌ Введи числовой ID.")
+            return
+        if wait == "promo_create":
+            parts = [p.strip() for p in text.split(",")]
+            if len(parts) >= 2:
+                code, days = parts[0].upper(), parts[1]
+                if days.lstrip("-").isdigit():
+                    res = create_promocode(code, int(days))
+                    _set_ui_state(uid, None)
+                    await message.answer("✅ Промокод создан." if res == "ok" else
+                                         ("❌ Уже существует." if res == "exists" else "❌ Ошибка."),
+                                         reply_markup=admin_keyboard())
+                    return
+            await message.answer("❌ Формат: `СЛОВО, дней`")
+            return
+        if wait == "broadcast_text":
+            _set_ui_state(uid, None)
+            await message.answer("📢 Рассылка запущена (для всех пользователей).")
+            _spawn(_run_broadcast(text))
+            return
+        if wait == "price_7" or wait == "price_30" or wait == "price_90":
+            if text.lstrip("-").isdigit():
+                key = {"price_7": "price_7d", "price_30": "price_30d", "price_90": "price_90d"}[wait]
+                set_setting(key, str(int(text)))
+                _set_ui_state(uid, None)
+                await message.answer(get_prices_manage_text(), reply_markup=prices_keyboard())
+            else:
+                await message.answer("❌ Введи цену числом.")
+            return
+
+    # Дедуп
+    if not _claim_dedup(f"{uid}:{int(time.time())//1}:{text[:30]}"):
+        return
+
+    st = _get_ui_state(uid)
+    wait = st.get("wait")
+
+    # Ожидание текста документа.
+    if wait == "doc_topic":
+        _set_ui_state(uid, None)
+        await message.answer("📄 Составляю документ, пару секунд...")
+        doc_bytes = await make_document_for_user(uid, text)
+        if doc_bytes:
+            await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
+                                          caption="📄 Документ готов!")
+        else:
+            await message.answer("⚠️ Не удалось собрать документ. Попробуй ещё раз.")
+        return
+
+    # Ожидание отзыва.
+    if wait == "review_text":
+        if len(text) < 10:
+            await message.answer("Отзыв слишком короткий. Напиши чуть подробнее (от 10 символов).")
+            return
+        save_feedback(uid, text)
+        _set_ui_state(uid, None)
+        _spawn(notify_admin_review(user, text))
+        await message.answer("✅ Спасибо! Ваш отзыв опубликован", reply_markup=main_keyboard(uid))
+        return
+
+    # Ожидание ввода цены.
+    if wait == "price_7" or wait == "price_30" or wait == "price_90":
+        if text.lstrip("-").isdigit():
+            key = {"price_7": "price_7d", "price_30": "price_30d", "price_90": "price_90d"}[wait]
+            set_setting(key, str(int(text)))
+            _set_ui_state(uid, None)
+            await message.answer(f"💰 Цена обновлена.\n{get_prices_manage_text()}",
+                                 reply_markup=prices_keyboard())
+        else:
+            await message.answer("❌ Введи цену числом.")
+        return
+
+    # Ожидание ника/ID для бана.
+    if wait == "ban_query":
+        found = find_user_by_username_or_id(text)
+        if not found:
+            _set_ui_state(uid, None)
+            await message.answer("❌ Пользователь не найден.", reply_markup=admin_keyboard())
+            return
+        tid = found["user_id"]
+        cur_banned = int(found.get("is_banned") or 0) == 1
+        new_banned = not cur_banned
+        ok = set_user_ban(tid, new_banned)
+        _set_ui_state(uid, None)
+        if ok:
+            await message.answer(f"{'🚫 Заблокирован' if new_banned else '✅ Разблокирован'} "
+                                 f"`@{found.get('username') or found.get('first_name') or tid}`",
+                                 reply_markup=admin_keyboard())
+        else:
+            await message.answer("❌ Не удалось (админ или не найден).", reply_markup=admin_keyboard())
+        return
+
+    # Ожидание ввода промокода.
+    if wait == "promo_code":
+        _set_ui_state(uid, None)
+        await message.answer(apply_promocode(uid, text), reply_markup=main_keyboard(uid))
+        return
+    if wait == "promo_del":
+        _set_ui_state(uid, None)
+        ok = delete_promocode(text)
+        await message.answer("✅ Промокод удалён." if ok else "❌ Промокод не найден.", reply_markup=admin_keyboard())
+        return
+    if wait == "grant_days":
+        tid = st.get("target_id")
+        _set_ui_state(uid, None)
+        days = int(text.strip()) if text.strip().lstrip("-").isdigit() else 0
+        until = grant_subscription(tid, days)
+        await message.answer(f"✅ Подписка выдана `{tid}` на **{days if days>0 else '∞'} дней** (до {until}).",
+                             reply_markup=admin_keyboard())
+        return
+
+    # Команды.
+    if low in ("меню", "главное меню", "назад", "/menu"):
+        await message.answer("Меню:", reply_markup=main_keyboard(uid))
+        return
+
+    # Ссылка → выжимка.
+    url = _looks_like_url(text)
+    rest = text.replace(url, "").strip() if url else text
+    if url and (not rest or len(rest.split()) <= 3):
+        await message.answer("🔗 Открываю ссылку и делаю выжимку...")
+        summary = await summarize_url(url)
+        await message.answer("🔗 **Выжимка по ссылке:**\n" + summary, parse_mode="HTML")
+        return
+
+    # Голос → слово (документ).
+    if low and voice_needs_document(text):
+        await message.answer("📄 Собираю Word-документ...")
+        doc_bytes = await make_document_for_user(uid, text)
+        if doc_bytes:
+            await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
+                                          caption="📄 Документ готов!")
+        else:
+            await message.answer("⚠️ Не удалось собрать документ.")
+        return
+
+    # Обычный ИИ-чат.
+    reply = await ask_gigachat(uid, text)
+    await message.answer(reply, parse_mode="HTML")
+
+
+# ============================== ФОТО ==============================
+@_router.message(F.photo)
+async def on_photo(message: Message):
+    if not _is_allowed(message) or not _check_access(message):
+        return
+    uid = message.from_user.id
+    photo = message.photo[-1]
+    file = await message.bot.get_file(photo.file_id)
+    await message.answer("📸 Смотрю на фото и разбираю...")
+    caption = message.caption or ""
+    answer = await analyze_image_by_url(message.bot, file.file_path, caption)
+    await message.answer("📸 **Разбор по фото:**\n" + answer, parse_mode="HTML")
+
+
+# ============================== ФАЙЛЫ ==============================
+@_router.message(F.document)
+async def on_document(message: Message):
+    if not _is_allowed(message) or not _check_access(message):
+        return
+    uid = message.from_user.id
+    doc = message.document
+    fname = doc.file_name or "file"
+    if not (fname.lower().endswith(".docx") or fname.lower().endswith(".txt")):
+        await message.answer("Поддерживаются только .docx и .txt файлы.")
+        return
+    file = await message.bot.get_file(doc.file_id)
+    path = file.file_path
+    await message.answer("📑 Читаю документ и делаю выжимку...")
+    # Скачиваем через bot.download_file
+    data = await message.bot.download_file(path)
+    data_bytes = data.read()
+    reply_doc = await analyze_document_by_data(data_bytes, fname)
+    await message.answer("📑 **Выжимка документа:**\n" + reply_doc, parse_mode="HTML")
+
+
+# ============================== ГОЛОСОВЫЕ ==============================
+@_router.message(F.voice | F.audio)
+async def on_voice(message: Message):
+    if not _is_allowed(message) or not _check_access(message):
+        return
+    uid = message.from_user.id
+    voice = message.voice or message.audio
+    file = await message.bot.get_file(voice.file_id)
+    data = await message.bot.download_file(file.file_path)
+    audio_bytes = data.read()
+    await message.answer("🎤 Распознаю голосовое...")
+    text = await _transcribe_audio(audio_bytes)
+    if not text:
+        await message.answer("🎤 Не смог разобрать голосовое. Попробуй ещё раз или напиши текстом.")
+        return
+    if voice_needs_document(text):
+        doc_bytes = await make_document_for_user(uid, text)
+        if doc_bytes:
+            await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
+                                          caption="📄 Вот ваш Word-документ по голосовой просьбе!")
+            return
+    reply = await ask_gigachat(uid, "Распознанный голос: " + text)
+    await message.answer("🎤 Распознал: «" + text + "»\n\n" + reply, parse_mode="HTML")
+
+
+async def _transcribe_audio(data: bytes) -> str:
+    try:
+        file_id = await gigachat_upload_file(data, "voice.ogg", "audio/ogg")
+        if not file_id:
+            return ""
+        try:
+            out = await gigachat_chat([
+                {"role": "system", "content": "Ты распознаёшь речь из голосового аудио."},
+                {"role": "user", "content": "Распознай текст из аудио.", "attachments": [file_id]},
+            ], timeout=60.0)
+            return (out or "").strip()
+        finally:
+            _spawn(gigachat_delete_file(file_id))
+    except Exception as exc:
+        logger.error("Транскрипция не удалась: %s", exc)
+        return ""
+
+
+# ============================== ОПЛАТА (inline) ==============================
+@_router.callback_query(F.data.startswith("buy:"))
+async def cb_buy(callback: CallbackQuery):
+    item = callback.data.split(":")[1]
+    if item not in ITEM_DAYS:
+        await callback.answer("Неизвестный тариф", show_alert=True)
+        return
+    uid = callback.from_user.id
+    days = ITEM_DAYS[item]
+    amount = {"7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}[item]
+    label = {"7d": "⚡ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)", "90d": "👑 Максимум (90 дней)"}[item]
+    url = await create_yookassa_payment(uid, item, amount, f"{BOT_NAME}: {label}")
+    if not url:
+        await callback.answer("⚠️ Оплата временно недоступна. Настройте ЮKassa.", show_alert=True)
+        return
+    await callback.message.answer(
+        f"💳 Оплата тарифа **{label}** — {amount} ₽.\n"
+        f"После оплаты подписка активируется автоматически.\n\n"
+        f"[Перейти к оплате]({url})")
+    await callback.answer()
+
+
+@_router.message(F.text)
+async def on_payment_success_hint(message: Message):
+    # Заглушка для текста (на случай POST-запросов - не обрабатываем)
+    pass
+
+
+# ============================== АДМИН-ПАНЕЛЬ (кнопки) ==============================
+def get_prices_manage_text() -> str:
+    return ("💰 **Управление ценами**\nТекущие цены:\n"
+            f"• ⚡ Мини (7 дней): {get_price_7d()} ₽\n"
+            f"• 🔥 Оптимальный (30 дней): {get_price_30d()} ₽\n"
+            f"• 👑 Максимум (90 дней): {get_price_90d()} ₽\n\n"
+            "Нажми кнопку, затем введи новую цену числом.")
+
+
+def _admin_stats_text() -> str:
+    total = count_total_users()
+    with db() as conn:
+        paid = conn.execute("SELECT COUNT(*) FROM payments WHERE status='succeeded'").fetchone()[0]
+        sales = conn.execute("SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='succeeded'").fetchone()[0]
+    return (f"🔐 **Админ-панель {BOT_NAME}**\n"
+            f"👥 Всего пользователей: **{total} чел.**\n"
+            f"💰 Продаж: **{paid}** на сумму **{sales} ₽**\n\n"
+            "Выбери действие на клавиатуре ниже.")
+
+
+ADMIN_TEXT_BUTTONS = ("🚪 Кто заходил", "💰 Продажи", "🎁 Выдать подписку", "🚫 Бан / Разбан",
+                      "🎟 Создать промокод", "🗑️ Удалить промокод", "💰 Управление ценами",
+                      "📢 Умная рассылка", "💾 Скачать бэкап БД", "🔧 Режим техработ",
+                      "🔙 Назад в админку", "✏️ Цена 7 дней", "✏️ Цена 30 дней", "✏️ Цена 90 дней")
+
+
+def handle_admin_text(message: Message) -> bool:
+    """Обрабатывает админ-кнопки. Возвращает True, если кнопка обработана."""
+    uid = message.from_user.id
+    text = (message.text or "").strip()
+    if not is_admin(uid):
+        return False
+    if text not in ADMIN_TEXT_BUTTONS:
+        return False
+
+    async def _do():
+        if text == "🚪 Кто заходил":
+            rows = []
+            with db() as conn:
+                for r in conn.execute("SELECT first_name, username, created_at FROM users "
+                                      "ORDER BY created_at DESC LIMIT 10").fetchall():
+                    rows.append(f"• {r['first_name'] or '?'} (@{r['username'] or '-'}) — {r['created_at'][:16]}")
+            await message.answer("🚪 **Кто заходил**\n" + ("\n".join(rows) if rows else "Пока никого."), parse_mode="HTML")
+        elif text == "💰 Продажи":
+            with db() as conn:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT p.item_type, p.amount, p.created_at, u.first_name, u.username "
+                    "FROM payments p LEFT JOIN users u ON u.user_id=p.user_id "
+                    "WHERE p.status='succeeded' ORDER BY p.created_at DESC LIMIT 10").fetchall()]
+            if not rows:
+                await message.answer("💰 Продаж пока нет.")
+            else:
+                lines = ["💰 **Продажи:**"]
+                for r in rows:
+                    who = f"{r['first_name'] or '?'} (@{r['username'] or '-'})"
+                    lines.append(f"• {who} · {r['item_type']} · {r['amount']} ₽ · {r['created_at'][:16]}")
+                await message.answer("\n".join(lines), parse_mode="HTML")
+        elif text == "🎁 Выдать подписку":
+            _set_ui_state(uid, {"wait": "grant_id"})
+            await message.answer("Введи ID пользователя, которому выдать подписку:")
+        elif text == "🚫 Бан / Разбан":
+            _set_ui_state(uid, {"wait": "ban_query"})
+            await message.answer("Введи @ник, имя или числовой ID пользователя:")
+        elif text == "🎟 Создать промокод":
+            _set_ui_state(uid, {"wait": "promo_create"})
+            await message.answer("Введи промокод и бонус дней: `СЛОВО, дней`")
+        elif text == "🗑️ Удалить промокод":
+            _set_ui_state(uid, {"wait": "promo_del"})
+            await message.answer("Введи название промокода для удаления.\n\n" + get_promocode_list())
+        elif text == "💰 Управление ценами":
+            await message.answer(get_prices_manage_text(), reply_markup=prices_keyboard())
+        elif text == "📢 Умная рассылка":
+            _set_ui_state(uid, {"wait": "broadcast_text"})
+            await message.answer("Введи текст для рассылки всем пользователям (или начни с /cancel):")
+        elif text == "💾 Скачать бэкап БД":
+            try:
+                data = open(DB_PATH, "rb").read()
+                await message.answer_document(BufferedInputFile(data, filename="tg_bot_backup.db"),
+                                              caption="💾 Бэкап базы данных")
+            except Exception as exc:
+                await message.answer(f"❌ Не удалось: {exc}")
+        elif text == "🔧 Режим техработ":
+            cur = get_bool_setting("flag_maintenance", False)
+            set_setting("flag_maintenance", "0" if cur else "1")
+            await message.answer("🔧 Техработы: " + ("ВКЛ" if not cur else "ВЫКЛ"), reply_markup=admin_keyboard())
+        elif text == "✏️ Цена 7 дней":
+            _set_ui_state(uid, {"wait": "price_7"})
+            await message.answer("Введи новую цену для 7 дней (₽):")
+        elif text == "✏️ Цена 30 дней":
+            _set_ui_state(uid, {"wait": "price_30"})
+            await message.answer("Введи новую цену для 30 дней (₽):")
+        elif text == "✏️ Цена 90 дней":
+            _set_ui_state(uid, {"wait": "price_90"})
+            await message.answer("Введи новую цену для 90 дней (₽):")
+        elif text == "🔙 Назад в админку":
+            await message.answer(_admin_stats_text(), reply_markup=admin_keyboard())
+        else:
+            return False
+        return True
+
+    _spawn(_do())
+    return True
+
+
+def maintenance_mode() -> bool:
+    return get_bool_setting("flag_maintenance", False)
+
+
+# ============================== WATCHER ==============================
+async def background_watcher():
+    while True:
+        try:
+            now = datetime.now(MIASS_TZ)
+            with db() as conn:
+                users = [dict(r) for r in conn.execute(
+                    "SELECT * FROM users WHERE is_banned=0").fetchall()]
+            for u in users:
+                uid = u["user_id"]
+                if is_admin(uid):
+                    continue
+                try:
+                    target_id = uid
+                    if u.get("plan") in ("premium", "basic", "express") and u.get("plan_until"):
+                        end = datetime.fromisoformat(u["plan_until"]).astimezone(MIASS_TZ)
+                        if end <= now and not u.get("trial_expired_notified"):
+                            with db() as conn2:
+                                conn2.execute("UPDATE users SET plan='free', trial_expired_notified=1 "
+                                              "WHERE user_id=?", (uid,))
+                            try:
+                                await bot.send_message(target_id, "⏳ **Ваш доступ закончился** — подписка завершилась. "
+                                                     "Продлите на витрине тарифов.")
+                            except Exception:
+                                pass
+                        elif ((end - now) <= timedelta(hours=24)) and not u.get("trial_warned_24h"):
+                            with db() as conn2:
+                                conn2.execute("UPDATE users SET trial_warned_24h=1 WHERE user_id=?", (uid,))
+                            try:
+                                await bot.send_message(target_id, f"⏰ До окончания доступа осталось **менее 24 часов**.\n"
+                                                     f"Действует до {end.strftime('%d.%m.%Y %H:%M')} (UTC+5).")
+                            except Exception:
+                                pass
+                    elif u.get("plan") == "trial" and u.get("trial_until"):
+                        end = datetime.fromisoformat(u["trial_until"]).astimezone(MIASS_TZ)
+                        if end <= now and not u.get("trial_expired_notified"):
+                            with db() as conn2:
+                                conn2.execute("UPDATE users SET plan='free', trial_expired_notified=1 "
+                                              "WHERE user_id=? AND plan='trial'", (uid,))
+                            try:
+                                await bot.send_message(target_id, "⏳ **Пробный период закончился**. "
+                                                     "Выберите тариф на витрине, чтобы продолжить.")
+                            except Exception:
+                                pass
+                        elif ((end - now) <= timedelta(hours=24)) and not u.get("trial_warned_24h"):
+                            with db() as conn2:
+                                conn2.execute("UPDATE users SET trial_warned_24h=1 WHERE user_id=?", (uid,))
+                            try:
+                                await bot.send_message(target_id, "⏰ Пробный период закончится менее чем через 24 часа.\n"
+                                                     f"Он действует до {end.strftime('%d.%m.%Y %H:%M')} (UTC+5).")
+                            except Exception:
+                                pass
+                except Exception as exc:
+                    logger.debug("watcher user %s: %s", uid, exc)
+        except Exception as exc:
+            logger.error("watcher: %s", exc)
+        await asyncio.sleep(300)
+
+
+async def _run_broadcast(text: str):
+    try:
+        with db() as conn:
+            uids = [r["user_id"] for r in conn.execute("SELECT user_id FROM users WHERE is_banned=0").fetchall()]
+        for uid_ in uids[:500]:
+            try:
+                await bot.send_message(uid_, "📢 " + text)
+            except Exception:
+                pass
+            await asyncio.sleep(0.05)
+    except Exception as exc:
+        logger.error("broadcast: %s", exc)
+
+
+# ============================== ЮKASSA WEBHOOK (aiohttp) ==============================
+async def _yookassa_webhook(request):
+    try:
+        body = await request.json()
+        event = body.get("event", "")
+        obj = body.get("object", {}) or {}
+        if event == "payment.succeeded":
+            meta = obj.get("metadata", {}) or {}
+            user_id = int(meta.get("user_id", "0") or 0)
+            item_type = meta.get("item_type", "")
+            amount = int(float(obj.get("amount", {}).get("value", "0") or "0"))
+            if item_type in ITEM_DAYS:
+                grant_subscription(user_id, ITEM_DAYS[item_type])
+            with db() as conn:
+                conn.execute("UPDATE payments SET status='succeeded' WHERE payment_id=?",
+                             (obj.get("id"),))
+            u = get_user_by_id(user_id)
+            if u:
+                _spawn(notify_admin_purchase(u))
+                try:
+                    await bot.send_message(user_id, "🎉 **Оплата прошла успешно!** Подписка активирована.",
+                                           reply_markup=main_keyboard(user_id))
+                except Exception:
+                    pass
+        return __import__("aiohttp.web", fromlist=["web"]).Response(text="OK")
+    except Exception as exc:
+        logger.error("ЮKassa webhook: %s", exc)
+        return __import__("aiohttp.web", fromlist=["web"]).Response(text="error", status=500)
+
+
+def _start_yookassa_server():
+    """Поднимает aiohttp-сервер для приёма вебхуков ЮKassa (в отдельной задаче)."""
+    try:
+        from aiohttp import web
+        app = web.Application()
+        app.router.add_post("/yookassa/tg", _yookassa_webhook)
+        web.run_app(app, host="0.0.0.0", port=int(os.getenv("TG_WEBHOOK_PORT", "8081")), print=None)
+    except Exception as exc:
+        logger.error("Не удалось запустить ЮKassa-сервер: %s", exc)
+
+
+# ============================== MAIN ==============================
+async def main():
+    init_db()
+    logger.info("БД инициализирована: %s", DB_PATH)
+
+    global bot
+    bot = Bot(token=TOKEN, session=_session) if _session else Bot(token=TOKEN)
+    dp = Dispatcher()
+    dp.include_router(_router)
+
+    # Запускаем ЮKassa-сервер и watcher в фоне.
+    _spawn(asyncio.to_thread(_start_yookassa_server))
+    _spawn(background_watcher())
+
+    logger.info("NeuroBot AI (TG) запущен! polling...")
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    if not TOKEN:
+        raise SystemExit("TELEGRAM_BOT_TOKEN / BOT_TOKEN / TOKEN не задан")
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("Stopped")
