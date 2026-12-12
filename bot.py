@@ -277,7 +277,9 @@ REF_BONUS_CAP = int(os.getenv("REF_BONUS_CAP", "10"))
 
 # --- Обратная связь ---
 # После скольких ответов бота просить оценку (0 — никогда не просить).
-FEEDBACK_EVERY = int(os.getenv("FEEDBACK_EVERY", "4"))
+# «Генеральная уборка»: авто-опрос отключён, чтобы не отвлекать пользователя
+# во время работы и переписки. Оценку можно оставить вручную через меню.
+FEEDBACK_EVERY = int(os.getenv("FEEDBACK_EVERY", "0"))
 # Минимальная длина текста, чтобы отзыв попал в публичный раздел.
 FEEDBACK_MIN_LENGTH = int(os.getenv("FEEDBACK_MIN_LENGTH", "20"))
 # Как часто владельцу разрешено рассылать просьбу об отзыве.
@@ -320,7 +322,7 @@ RANKS = (
 # бесплатных генераций. Новый друг сразу получает REF_GIFT_IMAGE_EXTRA бесплатных генераций
 # и +REF_GIFT_SUBSCRIPTION_DAYS дней пробного периода (0 — только генерации).
 REF_GIFT_IMAGE_EXTRA = int(os.getenv("REF_GIFT_IMAGE_EXTRA", "3"))
-REF_GIFT_SUBSCRIPTION_DAYS = int(os.getenv("REF_GIFT_SUBSCRIPTION_DAYS", "2"))
+REF_GIFT_SUBSCRIPTION_DAYS = int(os.getenv("REF_GIFT_SUBSCRIPTION_DAYS", "3"))
 
 # --- Карточка совместимости «Кто мы в игре» ---
 # Стиль картинки-карточки для совместной карточки друзей.
@@ -400,11 +402,11 @@ CHARACTERS = {
         "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — мудрый старший родственник. Дай житейские советы простыми словами, с заботой, но без приторности и без обращений типа «внученька», «детка»."
     },
     "psychologist": {
-        "name": "🕊 Психолог",
-        "btn": "🕊 Психолог",
+        "name": "🤖 Базовый помощник",
+        "btn": "🤖 Помощник",
         "is_pro": False,
-        "desc": "Поможет спокойно разобрать переживания, снять тревогу и найти опору.",
-        "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — психолог-консультант. Отвечай спокойно, по-взрослому и по делу, без приторной ласковости и без снисходительного тона. Помогай ясно разобрать ситуацию, назвать эмоции, предложить практические шаги и поддержку."
+        "desc": "Живой, умный помощник на все случаи: ответы, тексты, идеи и решения.",
+        "prompt": BASE_AFFECTIONATE_CORE + " Твоя роль — универсальный помощник. Отвечай ясно, по делу и дружелюбно. Помогай с вопросами, текстами, задачами и планированием спокойно, по-взрослому, без приторности и без снисходительного тона."
     },
     "coach": {
         "name": "🌿 Мягкий тренер привычек",
@@ -4232,45 +4234,22 @@ async def process_refund_for_user(user_id: int, payment: dict, reason: str) -> d
 
 # === ЧАСТЬ 4: ИНТЕРАКТИВНЫЕ КНОПКИ И ВИТРИНА БЕЗ КОМАНД ===
 def build_main_menu_attachment(user_id: int = 0):
-    # Компактно: 2 кнопки в ряд, до 7 рядов (чтоб MAX API не отбрасывал клавиатуру).
+    # «Генеральная уборка»: только главные функции. Строго по 2 кнопки в ряд,
+    # без пустых рядов — новый пользователь сразу видит суть.
     buttons = [
         [
-            CallbackButton(text="💼 Для работы", payload="select_mode:business"),
-            CallbackButton(text="📱 Для соцсетей", payload="select_mode:smm_creator")
+            CallbackButton(text="📄 Документ Word", payload="select_mode:business"),
+            CallbackButton(text="🎁 +3 дня бесплатно", payload="open_refer"),
         ],
         [
-            CallbackButton(text="🎮 Игры и квесты", payload="select_mode:games"),
-            CallbackButton(text="🎭 Все роли", payload="open_modes")
-        ],
-        [
-            CallbackButton(text="💎 Тарифы", payload="open_tariffs"),
-            CallbackButton(text="👤 Профиль", payload="open_profile")
-        ],
-        [
-            CallbackButton(text="🎨 Открытки и Баннеры", payload="design:open"),
-            CallbackButton(text="🎙 Озвучить текст", payload="tts:open"),
-        ],
-        [
-            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
-            CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
-        ],
-        [
-            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
-            CallbackButton(text="⏳ Остаток триала", payload="trial_status"),
-        ],
-        [
-            CallbackButton(text="🎁 Бонус и друзья", payload="open_refer"),
-            CallbackButton(text="🧾 Ещё", payload="open_more"),
+            CallbackButton(text="⏳ Мой доступ", payload="open_profile"),
+            CallbackButton(text="💎 Тарифы и подписка", payload="open_tariffs"),
         ],
     ]
     if is_admin(user_id):
+        # Отдельный ряд только для владельца (1 кнопка, без пустых мест).
         buttons.append([
             CallbackButton(text="⚙️ Админ-панель", payload="admin_panel"),
-            CallbackButton(text="📊 Статистика", payload="admin_stats"),
-        ])
-        buttons.append([
-            CallbackButton(text="👥 Кто заходил", payload="admin_visits"),
-            CallbackButton(text="💰 Продажи", payload="admin_sales"),
         ])
 
     return ButtonsPayload(buttons=buttons).pack()
@@ -4333,7 +4312,13 @@ def build_modes_attachment(user: dict):
     unlocked = json.loads(user.get("unlocked_modes") or "[]")
     admin_flag = is_admin(user["user_id"])
     buttons = []
+    # «Генеральная уборка»: в списке ролей показываем только базового помощника
+    # и 1–2 практичных режима. Остальные внутренние ключи CHARACTERS остаются
+    # рабочими для совместимости, но не «шумят» в интерфейсе.
+    recommended = ("psychologist", "business")
     for key, val in CHARACTERS.items():
+        if key not in recommended and not admin_flag:
+            continue
         label = val["btn"]
         if val["is_pro"]:
             has_access = admin_flag or user["plan"] in ("trial", "premium", "express") or key in unlocked
@@ -5807,6 +5792,9 @@ def build_refund_cancel_only_attachment():
 
 
 def build_profile_attachment():
+    # «Генеральная уборка»: без кнопки «Возврат средств» на первом экране —
+    # чтобы не провоцировать случайные возвраты. Правила возврата остаются
+    # в оферте/помощи, обработчик refund:menu сохранён (доступен по тексту).
     return ButtonsPayload(buttons=[
         [
             CallbackButton(text="🎁 Бонус", payload="daily_bonus"),
@@ -5818,11 +5806,7 @@ def build_profile_attachment():
         ],
         [
             CallbackButton(text="🎟 Ввести промокод", payload="promo:enter"),
-            CallbackButton(text="💳 Возврат средств", payload="refund:menu"),
-        ],
-        [
-            CallbackButton(text="✨ Фишки и роли", payload="open_features"),
-            CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
+            CallbackButton(text="✨ Фишки", payload="open_features"),
         ],
         [
             CallbackButton(text="👤 Сменить пол: Парень / Девушка", payload="gender:choose"),
