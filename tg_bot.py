@@ -1590,13 +1590,28 @@ async def _yookassa_webhook(request):
         return __import__("aiohttp.web", fromlist=["web"]).Response(text="error", status=500)
 
 
-def _start_yookassa_server():
-    """Поднимает aiohttp-сервер для приёма вебхуков ЮKassa (в отдельной задаче)."""
+async def _start_yookassa_server():
+    """Запускает aiohttp-сервер ЮKassa прямо в текущем event loop.
+
+    Используем AppRunner + TCPSite (без web.run_app / без установки обработчиков
+    сигналов), чтобы не падать с 'set_wakeup_fd only works in main thread' —
+    сервер живёт в фоновой асинхронной задаче, а не в отдельном потоке.
+    """
     try:
         from aiohttp import web
         app = web.Application()
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
-        web.run_app(app, host="0.0.0.0", port=int(os.getenv("TG_WEBHOOK_PORT", "8081")), print=None)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("TG_WEBHOOK_PORT", "8081")))
+        await site.start()
+        logger.info("ЮKassa-сервер запущен (aiohttp) на порту %s",
+                    os.getenv("TG_WEBHOOK_PORT", "8081"))
+        # Держим задачу живой, пока работает основной цикл.
+        while True:
+            await asyncio.sleep(3600)
+    except asyncio.CancelledError:
+        logger.info("ЮKassa-сервер остановлен")
     except Exception as exc:
         logger.error("Не удалось запустить ЮKassa-сервер: %s", exc)
 
@@ -1611,8 +1626,8 @@ async def main():
     dp = Dispatcher()
     dp.include_router(_router)
 
-    # Запускаем ЮKassa-сервер и watcher в фоне.
-    _spawn(asyncio.to_thread(_start_yookassa_server))
+    # Запускаем ЮKassa-сервер и watcher в фоне (в текущем event loop).
+    _spawn(_start_yookassa_server())
     _spawn(background_watcher())
 
     logger.info("NeuroBot AI (TG) запущен! polling...")
