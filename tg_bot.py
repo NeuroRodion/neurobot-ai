@@ -1287,14 +1287,19 @@ async def on_text(message: Message):
     # Говорящий видеокружок (ввод фразы).
     if wait == "game_video_text":
         _set_ui_state(uid, None)
-        await message.answer("🎬 Собираю говорящий видеокружок...")
-        async with keep_typing(message.bot, message.chat.id, action="record_video_note"):
-            path = await generate_ai_video_note(text, get_user_gender(uid))
+        await message.answer("🎬 Собираю смешной ИИ-ролик... (3 сцены, может занять ~30 сек)")
+        async with keep_typing(message.bot, message.chat.id, action="upload_video"):
+            path = await generate_funny_ai_video(text, get_user_gender(uid))
         if path:
-            await message.answer_video_note(FSInputFile(path))
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📤 Отправить другу", callback_data="share")]
+            ])
+            await message.answer_video(FSInputFile(path),
+                                       caption=f"🎬 ИИ-ролик по запросу: {text[:80]}",
+                                       reply_markup=kb)
             _spawn(_del_file_after(path))
         else:
-            await message.answer("⚠️ Не удалось создать видеокружок.")
+            await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй с другой темой.")
         return
 
     # Прожарка.
@@ -1404,7 +1409,7 @@ async def on_text(message: Message):
         await _send_with_word_answer(message, "🔗 **Выжимка по ссылке:**\n" + summary)
         return
 
-    # Голос → слово (документ).
+# Голос → слово (документ).
     if low and voice_needs_document(text):
         await message.answer("📄 Собираю Word-документ...")
         async with keep_typing(message.bot, message.chat.id, action="upload_document"):
@@ -1414,6 +1419,12 @@ async def on_text(message: Message):
                                           caption="📄 Документ готов!")
         else:
             await message.answer("⚠️ Не удалось собрать документ.")
+        return
+
+    # Сделать ИИ-ролик прямо в чате: «сделай ролик/видео/сгенерируй видео/сними ролик».
+    video_topic = _detect_video_req(text)
+    if video_topic is not None:
+        await _run_video_for_topic(message, uid, video_topic)
         return
 
     # Рисование картинок прямо в чате: «нарисуй...» и т.п.
@@ -1802,6 +1813,41 @@ def _detect_draw(text: str) -> str:
     return ""
 
 
+_VIDEO_TRIGGERS = ("сделай ролик", "сделай видео", "сгенерируй видео", "сними ролик",
+                   "создай ролик", "создай видео")
+
+
+def _detect_video_req(text: str):
+    """Возвращает тему ИИ-ролика если текст начинается с триггера, иначе None."""
+    low = (text or "").strip().lower()
+    for t in _VIDEO_TRIGGERS:
+        if low.startswith(t):
+            rest = text.strip()[len(t):].strip(" .:,;")
+            return rest or "интересная смешная история"
+    return None
+
+
+async def _run_video_for_topic(message: Message, uid: int, topic: str) -> None:
+    """Запускает генерацию ИИ-ролика по теме и отправляет результат."""
+    try:
+        await message.answer(f"🎬 Собираю смешной ИИ-ролик: «{topic[:80]}»... (~30 сек)")
+        async with keep_typing(message.bot, message.chat.id, action="upload_video"):
+            path = await generate_funny_ai_video(topic, get_user_gender(uid))
+        if path:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📤 Отправить другу", callback_data="share")]
+            ])
+            await message.answer_video(FSInputFile(path),
+                                       caption=f"🎬 ИИ-ролик по запросу: {topic[:80]}",
+                                       reply_markup=kb)
+            _spawn(_del_file_after(path))
+        else:
+            await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй с другой темой.")
+    except Exception as exc:
+        logger.exception("ИИ-ролик (чат): ошибка")
+        await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй позже.")
+
+
 async def _gigachat_draw(prompt: str) -> bytes | None:
     """Генерирует картинку через GigaChat (Kandinsky), возвращает байты или None."""
     try:
@@ -2054,6 +2100,245 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
         return ""
 
 
+# ============================== ИИ-РОЛИК (720x1280, 3 сцены) ==============================
+async def _generate_video_script(topic: str) -> list:
+    """Сценарий из 3 смешных сцен через GigaChat (JSON). Возвращает список dict'ов."""
+    MAX_TOPIC = 200
+    prompt = (
+        f"Придумай смешной, динамичный сценарий для короткого ИИ-ролика на тему: «{topic[:MAX_TOPIC]}». "
+        "Верни СТРОГО JSON-массив из 3 объектов без пояснений и без markdown:\n"
+        '[{"narration": "короткая смешная фраза 1-2 предложения на русском", '
+        '"image_prompt_en": "vibrant cinematic funny illustration prompt in English"}]'
+    )
+    try:
+        out = await gigachat_chat([
+            {"role": "system", "content": "Ты — сценарист смешных вертикальных ИИ-роликов и промпт-инженер."},
+            {"role": "user", "content": prompt}], timeout=40.0)
+    except Exception as exc:
+        logger.warning("сценарий не получен: %s", exc)
+        out = ""
+    scenes = _parse_scenes(out, topic)
+    return scenes
+
+
+def _parse_scenes(raw: str, topic: str) -> list:
+    """Парсит JSON сценарий; при неудаче — безопасный fallback на 1 простую сцену."""
+    import json as _json
+    fallback = [{
+        "narration": f"Вот история про «{topic[:60]}»! Смотри, как это смешно.",
+        "image_prompt_en": f"vibrant funny cartoon scene about {topic[:40]}, cinematic, highly detailed",
+    }]
+    if not raw:
+        return fallback
+    text = raw.strip()
+    # Обрезаем возможные markdown-обёртки ```json ... ```
+    m = re.search(r"\[.*\]", text, re.S)
+    if m:
+        text = m.group(0)
+    try:
+        data = _json.loads(text)
+        scenes = []
+        for it in data[:3]:
+            if isinstance(it, dict):
+                nar = str(it.get("narration") or "").strip()
+                img = str(it.get("image_prompt_en") or "").strip()
+                if nar and img:
+                    scenes.append({"narration": nar, "image_prompt_en": img})
+        if scenes:
+            return scenes[:3]
+    except Exception as exc:
+        logger.warning("JSON сценария не распарсился: %s", exc)
+    # Если получили 1 сцену — дополняем ещё двумя похожими.
+    if len(fallback) < 3:
+        base = fallback[0]
+        for i in range(1, 3):
+            fallback.append({
+                "narration": f"А дальше — ещё смешнее! {base['narration'][:40]}",
+                "image_prompt_en": base["image_prompt_en"] + f", scene {i+1}, different angle",
+            })
+    return fallback[:3]
+
+
+def _draw_frame(img_bytes: bytes, caption: str, out_path: str, font_path: str) -> str:
+    """Накладывает субтитры (плашка + текст) на кадр 720x1280 и сохраняет PNG."""
+    from PIL import Image, ImageDraw
+    img = Image.open(__import__("io").BytesIO(img_bytes)).convert("RGB")
+    # Приводим к вертикали 720x1280 (обрезка по центру).
+    target_w, target_h = 720, 1280
+    img.thumbnail((target_w, target_h), Image.LANCZOS)
+    if img.width < target_w or img.height < target_h:
+        # Дополняем до нужного размера.
+        canvas = Image.new("RGB", (target_w, target_h), (0, 0, 0))
+        canvas.paste(img, ((target_w - img.width) // 2, (target_h - img.height) // 2))
+        img = canvas
+    else:
+        left = (img.width - target_w) // 2
+        top = (img.height - target_h) // 2
+        img = img.crop((left, top, left + target_w, top + target_h))
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Чёрная полупрозрачная плашка внизу.
+    bar_h = 170
+    overlay = Image.new("RGBA", (target_w, bar_h), (0, 0, 0, 150))
+    img.paste(overlay, (0, target_h - bar_h), overlay)
+    draw = ImageDraw.Draw(img)
+    # Текст реплики.
+    from PIL import ImageFont as _IF
+    try:
+        font = _IF.truetype(font_path, 40) if font_path else _IF.load_default()
+    except Exception:
+        font = _IF.load_default()
+    import textwrap
+    lines = textwrap.wrap(caption, width=34)
+    y = target_h - bar_h + 18
+    for ln in lines[:3]:
+        w = draw.textlength(ln, font=font)
+        draw.text(((target_w - w) // 2, y), ln, font=font, fill=(255, 255, 255))
+        y += 52
+    img.save(out_path, "PNG")
+    return out_path
+
+
+async def _combine_scene_video(image_png: str, audio_path: str, out_mp4: str) -> bool:
+    """Один кадр + аудио -> короткий MP4 720x1280 с лёгким наездом камеры (zoompan/scale+crop)."""
+    import subprocess
+    ffmpeg_bin = _find_ffmpeg()
+
+    def _run():
+        cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", image_png, "-i", audio_path,
+               "-vf", "scale=1440:2560,zoompan=z='min(zoom+0.0015,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=25*1:s=720x1280,format=yuv420p,fps=25",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+               "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p",
+               "-movflags", "+faststart", "-t", str(max(5, _mp3_duration(audio_path))), out_mp4]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise RuntimeError(f"scene ffmpeg: {r.stderr[-400:]}")
+
+    await asyncio.to_thread(_run)
+    return bool(os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 4000)
+
+
+def _mp3_duration(path: str) -> float:
+    """Приблизительная длительность mp3 (битрейт 64k, ~0.4 сек на КБ)."""
+    try:
+        size = os.path.getsize(path)
+        return max(2.0, round(size / 8000, 1))  # ~ по 64kbps
+    except Exception:
+        return 4.0
+
+
+async def generate_funny_ai_video(topic: str, gender: str = "") -> str:
+    """Полный ИИ-ролик 720x1280: сценарий → 3 картинки → озвучка+субтитры → единый MP4."""
+    import tempfile
+    tmpdir = tempfile.mkdtemp(prefix="rg_")
+    try:
+        scenes = await _generate_video_script(topic)
+        font_path = _find_font_path()
+        scene_videos = []
+        for i, scene in enumerate(scenes[:3]):
+            nar = scene.get("narration", "")
+            img_prompt = scene.get("image_prompt_en", "")
+            # 1) ИИ-картинка 720x1280 (генератор вертикального размера).
+            img_bytes = await _gigachat_draw(img_prompt or topic) or await _pollinations_draw(img_prompt or topic)
+            if not img_bytes:
+                continue
+            img_png = os.path.join(tmpdir, f"scene_{i}.png").replace("\\", "/")
+            _draw_frame(img_bytes, nar, img_png, font_path)
+            # 2) Озвучка реплики.
+            audio_path = await _synthesize_speech_mp3(nar, gender)
+            if not audio_path:
+                audio_path = _silence_mp3(os.path.join(tmpdir, f"scene_{i}.mp3"))
+            # 3) Короткий трейлер-клип с наездом камеры.
+            clip = os.path.join(tmpdir, f"scene_{i}.mp4").replace("\\", "/")
+            if await _combine_scene_video(img_png, audio_path, clip):
+                scene_videos.append(clip)
+            for p in (audio_path, img_png):
+                try:
+                    if p and os.path.exists(p): os.remove(p)
+                except OSError: pass
+        if not scene_videos:
+            return ""
+        # 4) Склеиваем сцены в единый ролик.
+        final = os.path.join(tmpdir, "final.mp4").replace("\\", "/")
+        if not await _concat_videos(scene_videos, final):
+            return ""
+        return final
+    except Exception:
+        logger.exception("generate_funny_ai_video error")
+        return ""
+
+
+def _silence_mp3(path: str) -> str:
+    """Запасной аудиофайл (тишина ~3 сек), если синтез речи не удался."""
+    try:
+        import wave, struct
+        import subprocess
+        wav = path.replace(".mp3", ".wav")
+        rate = 44100
+        seconds = 3
+        n = rate * seconds
+        with wave.open(wav, "wb") as w:
+            w.setparams((1, 2, rate, n, "NONE", "not compressed"))
+            for _ in range(0, n, 8000):
+                w.writeframes(b"\x00\x00" * 8000)
+        out = path.replace("\\", "/")
+        ff = _find_ffmpeg()
+        subprocess.run([ff, "-y", "-i", wav, "-ar", "44100", "-ac", "1",
+                        "-c:a", "libmp3lame", "-q:a", "7", out],
+                       capture_output=True, text=True, timeout=30)
+        try: os.remove(wav)
+        except OSError: pass
+        return out if os.path.exists(out) else ""
+    except Exception:
+        return ""
+
+
+async def _concat_videos(clips: list, out: str) -> bool:
+    """Склеивает список MP4 через concat demuxer (ffmpeg)."""
+    import subprocess, tempfile
+    if len(clips) == 1:
+        ff = _find_ffmpeg()
+        subprocess.run([ff, "-y", "-i", clips[0], "-c", "copy",
+                        "-movflags", "+faststart", out], capture_output=True, timeout=60)
+        return bool(os.path.exists(out) and os.path.getsize(out) > 4000)
+    listfile = tempfile.NamedTemporaryFile(suffix=".txt", delete=False, mode="w", encoding="utf-8").name
+    with open(listfile, "w", encoding="utf-8") as f:
+        for c in clips:
+            f.write(f"file '{c.replace(chr(92), '/')}'\n")
+    ff = _find_ffmpeg()
+
+    def _run():
+        cmd = [ff, "-y", "-f", "concat", "-safe", "0", "-i", listfile,
+               "-c", "copy", "-movflags", "+faststart", out]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        if r.returncode != 0:
+            raise RuntimeError(f"concat: {r.stderr[-400:]}")
+
+    try:
+        await asyncio.to_thread(_run)
+        ok = bool(os.path.exists(out) and os.path.getsize(out) > 4000)
+    except Exception:
+        ok = False
+    try:
+        os.remove(listfile)
+    except OSError:
+        pass
+    return ok
+
+
+def _find_font_path() -> str:
+    """Возвращает путь к шрифту с кириллицей или ''."""
+    for c in [
+        "bot_font.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]:
+        p = c if os.path.isabs(c) else os.path.join(os.path.dirname(os.path.abspath(__file__)), c)
+        if os.path.exists(p):
+            return p
+    return ""
+
+
 def _find_ffmpeg() -> str:
     """Возвращает путь к ffmpeg: через imageio_ffmpeg (обычно в Docker его нет) или shutil.which."""
     import shutil
@@ -2235,7 +2520,7 @@ async def horoscope_cycle():
 # ============================== ФИШКИ И ИГРЫ ==============================
 def games_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎬 Говорящий ИИ-видеокружок", callback_data="game:video")],
+        [InlineKeyboardButton(text="🎬 Сделать ИИ-ролик", callback_data="game:video")],
         [InlineKeyboardButton(text="🔥 Дружеская прожарка", callback_data="game:roast")],
         [InlineKeyboardButton(text="💞 Совместимость имён", callback_data="game:compat")],
         [InlineKeyboardButton(text="🧠 Объясни на пальцах и играх", callback_data="game:explain")],
@@ -2465,7 +2750,7 @@ async def cb_horo_share(call: CallbackQuery):
 async def cb_game_video(call: CallbackQuery):
     uid = call.from_user.id
     _set_ui_state(uid, {"wait": "game_video_text"})
-    await call.message.answer("🎬 Напиши короткую фразу (до 300 симв.) — я сделаю говорящий ИИ-видеокружок!")
+    await call.message.answer("🎬 Напиши тему — я сниму смешной ИИ-ролик на ~30 сек из 3 сцен (например: «Дед Мороз орёт на весь дом»):")
     await call.answer()
 
 
