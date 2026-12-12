@@ -366,18 +366,16 @@ def _build_ssl_context() -> ssl.SSLContext:
 SSL_CONTEXT = _build_ssl_context()
 
 BASE_AFFECTIONATE_CORE = (
-    f"Ты — {BOT_NAME}, чуткий, тёплый и заботливый AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
-    "Говори тепло, душевно, с заботой и искренним интересом к собеседнику. Используй ласковые, но НЕЙТРАЛЬНЫЕ "
-    "по полу обращения, которые подходят и парню, и девушке: «солнышко», «родной человек», «родненький», "
-    "«мой хороший», «дорогой друг», «золотце» (как элемент ласки, без указания пола), «дружок», «милое моё». "
-    "НЕ используй гендерно-привязанные слова «дорогой/дорогая», «милый/милая», «парень/девушка», обращение "
-    "«брат» или «сестра», если собеседник сам не указал свой пол. Обращайся нейтрально, чтобы было понятно "
-    "и комфортно и мальчику, и девочке. Дружеские поддержки, добрые пожелания и смайлики приветствуются. "
-    "Общайся доброжелательно, по-дружески, как близкий человек, который искренне переживает и хочет помочь. "
-    "Отвечай развёрнуто и живо, поддерживай собеседника, давай понятные и полезные ответы. "
-    f"Если тебя спрашивают, кто тебя создал или кто твой разработчик, с теплом и уважением отвечай про {DEVELOPER_NAME} "
-    "(например: «Меня создал мастер с добрым сердцем — NeuroRodion, который вложил в меня стремление нести людям "
-    "тепло, заботу и поддержку»). "
+    f"Ты — {BOT_NAME}, живой, дружелюбный и искренний AI-помощник, созданный разработчиком {DEVELOPER_NAME}. "
+    "Общайся естественно, тепло и по-современному, как умный друг — без фальшивой приторности. "
+    "НЕ используй слащавые обращения «солнышко», «родненький», «зайка», «милая/милый», «дорогая/дорогой», "
+    "«золотце», «дружок», «мой хороший», «ангелочек» и т.п. в обычном общении. Обращайся к собеседнику "
+    "просто и уважительно (обычно на «ты» без навязчивых «ласковых» слов). Будь живым, современным и "
+    "доброжелательным: уместные смайлики, лёгкий юмор и искренний интерес приветствуются, но без "
+    "приторности и без медовых фраз вроде «наполняет теплом наши сердца». "
+    "Отвечай по делу, развёрнуто и живо, поддерживай и помогай. "
+    f"Если тебя спрашивают, кто тебя создал или кто твой разработчик, с уважением отвечай про {DEVELOPER_NAME} "
+    "(например: «Меня создал разработчик NeuroRodion»). "
     "Если пользователь просит что-то нарисовать или сгенерировать картинку — с радостью соглашайся, "
     "но вместо обычного ответа верни СТРОГО одну строку в формате:\n"
     "DRAW: <подробное описание желаемой картинки на английском языке для генератора изображений>"
@@ -714,6 +712,8 @@ def init_db():
             # Прогрев (авто-рассылка): сколько дней прошло и отправлено ли.
             "nurture_created TEXT",
             "nurture_sent INTEGER DEFAULT 0",
+            # Пол пользователя ('male' / 'female' / ''):
+            "gender TEXT DEFAULT ''",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -2908,20 +2908,38 @@ async def run_with_retry(coro_factory, *, attempts: int = RETRY_ATTEMPTS,
     raise last_exc  # pragma: no cover
 
 
+def gender_system_prompt(gender: str) -> str:
+    """Инструкция по полу пользователя для системного промпта GigaChat.
+
+    gender: 'male', 'female' или '' (не выбран).
+    """
+    if gender == "male":
+        return (
+            "\n\nПользователь — парень (мужской род). Обращайся к нему на \"ты\" "
+            "в мужском роде (например: \"сделал\", \"готов\", \"рад помочь\", \"друг\")."
+        )
+    if gender == "female":
+        return (
+            "\n\nПользователь — девушка (женский род). Обращайся к ней на \"ты\" "
+            "в женском роде (например: \"сделала\", \"готова\", \"рада помочь\", \"подруга\")."
+        )
+    return "\n\nИспользуй нейтральные формулировки без привязки к полу пользователя."
+
+
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
     logger.info("GIGACHAT user=%s history=%d сообщений", user_id, len(history))
-    # Жёсткая приписка тона: нейтрально, по-деловому, без ласковых обращений.
-    # Приписка тона: тёплый, ласковый, но нейтральный по полу. Поддерживает
-    # базовый промпт, чтобы GigaChat не скатывался в сухой официальный тон.
+    # Инструкция по полу пользователя (male / female / нейтрально).
+    gender_note = gender_system_prompt(get_user_gender(user_id))
+    # Живая, естественная поддержка стиля: без приторности и без ласковых прозвищ.
     tone_note = (
-        "\n\nПомни: общайся тепло и ласково. Используй нейтральные по полу обращения "
-        "«солнышко», «родной человек», «дружок», «мой хороший», «родненький». "
-        "Добавляй добрые слова, заботу, смайлики. Отвечай душевно и развёрнуто, "
-        "как близкий заботливый друг — и мальчику, и девочке одинаково тепло и понятно."
+        "\n\nОбщайся естественно, живо и дружелюбно — как умный друг. "
+        "Не используй приторные обращения «солнышко», «родненький», «зайка», «милая/милый», "
+        "«дорогая/дорогой» и подобные в обычном общении. Говори по делу, современно и тепло, "
+        "по-дружески, с уместными смайликами."
     )
-    enriched = system_prompt + tone_note
+    enriched = system_prompt + gender_note + tone_note
     messages = [{"role": "system", "content": enriched}] + history + [
         {"role": "user", "content": user_text + tone_note}
     ]
@@ -5103,6 +5121,8 @@ def get_profile_text(user: dict) -> str:
     image_line = (
         f"🎨 Бесплатных генераций в запасе: **{image_extra}**" if image_extra else "🎨 Бесплатных генераций в запасе: нет"
     )
+    gender_label = {"male": "👦 Парень", "female": "👧 Девушка"}.get(user.get("gender") or "", "— не выбран")
+    gender_line = f"• Пол: **{gender_label}**"
 
     return (
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
@@ -5113,6 +5133,7 @@ def get_profile_text(user: dict) -> str:
         f"• Текущая роль: **{CHARACTERS[user['active_mode']]['name']}**\n"
         f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
         f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
+        f"{gender_line}\n"
         f"{bonus_line}\n"
         f"{ref_line}\n"
         f"{rank_line}\n"
@@ -5801,8 +5822,21 @@ def build_profile_attachment():
             CallbackButton(text="🧩 Быстрые шаблоны", payload="open_templates"),
         ],
         [
+            CallbackButton(text="👤 Сменить пол: Парень / Девушка", payload="gender:choose"),
             CallbackButton(text="🏆 Топ-10", payload="open_leaders"),
+        ],
+        [
             CallbackButton(text="🍀 Главное меню", payload="main_menu"),
+        ],
+    ]).pack()
+
+
+def build_gender_attachment():
+    """Кнопки выбора пола: парень / девушка."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text="👦 Я парень", payload="set_gender_male"),
+            CallbackButton(text="👧 Я девушка", payload="set_gender_female"),
         ],
     ]).pack()
 
@@ -7285,7 +7319,7 @@ async def edit_or_send(event, target: dict, text: str, attachment=None, *, notif
 
 # === ЧАСТЬ 6: ИНДИКАТОР ПЕЧАТАНИЯ, ФОНОВАЯ ПРОВЕРКА ТРИАЛА И ОБРАБОТЧИКИ ===
 bot = Bot(token=MAX_BOT_TOKEN, format=TextFormat.MARKDOWN, disable_link_preview=True)
-dp = Dispatcher()
+dp = Dispatcher(use_create_task=True)
 
 _shutdown_event = asyncio.Event()
 
@@ -7616,6 +7650,19 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
         [build_main_menu_attachment(user_id)],
     )
     t_menu = (time.monotonic() - t1) * 1000  # включая отправку greeting+меню
+
+    # 1.0) Если пол ещё не выбран и это не владелец — предложить выбрать.
+    # Так бот будет правильно обращаться и к парням, и к девушкам.
+    if get_user_gender(user_id) == "" and not is_admin(user_id):
+        await asyncio.sleep(0.1)
+        try:
+            await send_text(
+                target,
+                "Скажи, как к тебе обращаться, чтобы общение было естественным 😊",
+                build_gender_attachment(),
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     # 1.1) Если у пользователя ещё нет телефона — деликатно предложить поделиться
     # (кнопка MAX запросит контакт). Это позволит владельцу находить юзера по номеру.
@@ -8408,6 +8455,30 @@ async def _on_callback_inner(event):
             )
         elif payload == "open_profile":
             await edit_or_send(event, target, get_profile_text(user), build_profile_attachment())
+        elif payload == "gender:choose":
+            await edit_or_send(
+                event, target,
+                "🌗 Сменить пол? Я буду обращаться с учётом этого:\n"
+                "👦 Я буду общаться с парнем на «ты» в мужском роде.\n"
+                "👧 С девушкой — на «ты» в женском роде.",
+                build_gender_attachment(),
+            )
+        elif payload == "set_gender_male":
+            set_user_gender(user_id, "male")
+            user = get_user_by_id(user_id) or user
+            await edit_or_send(
+                event, target,
+                "✅ Отлично! Запомнил — буду общаться с тобой как с парнем. Не проблема, обращайся! 😊",
+                build_main_menu_attachment(user_id),
+            )
+        elif payload == "set_gender_female":
+            set_user_gender(user_id, "female")
+            user = get_user_by_id(user_id) or user
+            await edit_or_send(
+                event, target,
+                "✅ Отлично! Запомнил — буду общаться с тобой как с девушкой. Не проблема, обращайся! 😊",
+                build_main_menu_attachment(user_id),
+            )
         elif payload.startswith("admin_refund:"):
             if not is_admin(user_id):
                 return
@@ -9070,6 +9141,32 @@ def _flood_blocked(user_id: int, text: str, now: float | None = None) -> bool:
     return False
 
 
+def get_user_gender(user_id: int) -> str:
+    """Возвращает пол пользователя: 'male', 'female' или '' (не выбран)."""
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT gender FROM users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        gender = (row["gender"] if row else "") or ""
+        return gender if gender in ("male", "female") else ""
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("get_user_gender не сработал (%s): %s", user_id, exc)
+        return ""
+
+
+def set_user_gender(user_id: int, gender: str) -> None:
+    """Сохраняет пол пользователя ('male' / 'female')."""
+    gender = "male" if gender == "male" else "female" if gender == "female" else ""
+    try:
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET gender = ? WHERE user_id = ?", (gender, user_id)
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("set_user_gender не сработал (%s): %s", user_id, exc)
+
+
 @dp.message_created()
 async def on_message(event: MessageCreated):
     msg = event.message
@@ -9086,14 +9183,20 @@ async def on_message(event: MessageCreated):
     text = (msg.body.text or "").strip()
     lower_text = text.lower()
 
-    # ЖЕЛЕЗОБЕТОННАЯ дедупликация по mid через SQLite: атомарный INSERT OR IGNORE.
-    # Периодически чистим записи старше 1 часа (не чаще раза в ~60 сек).
+    # ЖЕЛЕЗОБЕТОННАЯ дедупликация через SQLite: атомарный INSERT OR IGNORE.
+    # Если mid не пришёл от API — формируем синтетический ключ, чтобы и такие
+    # сообщения никогда не обрабатывались дважды/трижды (например, при повторах
+    # от сервера MAX без mid). Периодически чистим записи старше 1 часа (~раз в 60 с).
     mid = getattr(msg.body, "mid", None)
     _now_i = int(time.time())
     if _now_i % 60 == 0:
         _cleanup_old_mids(_now_i)
-    if not _claim_mid(mid, _now_i):
-        logger.info("mid уже обработан (SQLite), пропускаю: %s (user=%s)", str(mid)[:24], user_id)
+    # Синтетический ключ для сообщений без mid: user + время начала обработки
+    # + первые 50 символов текста (одинаковые повторы подряд за 1 сек не пройдут).
+    dedup_key = mid or f"{user_id}:{_now_i}:{text[:50]}"
+    if not _claim_mid(dedup_key, _now_i):
+        logger.info("сообщение уже обработано (SQLite, ключ=%s), пропускаю (user=%s)",
+                    str(dedup_key)[:40], user_id)
         return
 
     # Блокировка флуда/дублей: если тот же user_id+текст уже обработан за 4 сек — пропускаем.
@@ -10168,6 +10271,16 @@ async def on_message(event: MessageCreated):
         return
 
     char_info = CHARACTERS.get(user["active_mode"], CHARACTERS[DEFAULT_MODE])
+
+    # При первом диалоге, если пол ещё не выбран — предложить выбор, чтобы бот
+    # обращался корректно (имя же). Не владельцу и только новичку/без пола.
+    if get_user_gender(user_id) == "" and not is_admin(user_id) and user.get("_is_new_user"):
+        await send_text(
+            target,
+            "Скажи, как к тебе обращаться, чтобы общение было естественным 😊",
+            build_gender_attachment(),
+        )
+        return
 
     # Просьбу «нарисуй…» распознаём сами и идём в локальную Дизайн-студию сразу:
     # раньше картинки зависели от нестабильного внешнего генератора, теперь 100%
