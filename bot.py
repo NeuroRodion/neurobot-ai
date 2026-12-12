@@ -4776,16 +4776,6 @@ def build_feedback_attachment():
     ]).pack()
 
 
-def build_quick_actions_attachment():
-    """Быстрые кнопки под текстовым ответом.
-
-    «Генеральная уборка»: под обычными ответами клавиатура убрана — сообщение
-    приходит чистым текстом без простыни кнопок (Короче/Проще/Озвучить/Назад).
-    Возвращаем None, чтобы вызðвающий код не прикреплял кнопки.
-    """
-    return None
-
-
 # === БЫСТРЫЕ ШАБЛОНЫ ===
 TEMPLATES_TEXT = (
     f"🧩 **Быстрые шаблоны {BOT_NAME}** — готовые помощники без сложных промптов.\n\n"
@@ -7732,15 +7722,23 @@ async def _send_welcome_video_async(target: dict, user_id: int) -> None:
     """Отправляет приветственный видеоролик пользователю (фоновая задача).
 
     Вызывается через asyncio.create_task из send_start_greeting. Если токен
-    видео ещё не загружен в MAX — сначала вызывает ensure_welcome_video_token()
-    (фоновая загрузка), затем отправляет ролик по готовому токену. Повторная
-    передача файла не происходит: токен кэшируется в SQLite по хэшу файла,
-    поэтому для последующих пользователей ролик уходит за <1 секунды.
+    видео ещё не загружен в MAX — запускает фоновую загрузку и коротко ждёт
+    токен (до ~3 секунд), чтобы ролик отправился и в момент самого первого
+    /start. Повторная передача файла не происходит: токен кэшируется в SQLite
+    по хэшу файла, поэтому для последующих пользователей ролик уходит за <1 с.
+    Любая ошибка загрузки/отправки пишется в лог (не глушится молча).
     """
     try:
         token = _welcome_cached_token()
-        if not token:
-            token = await ensure_welcome_video_token()
+        if not token and welcome_video_path():
+            # Токена ещё нет: запускаем фоновую загрузку и ждём её результата
+            # короткое время, чтобы первый ролик тоже ушёл, а не терялся.
+            _spawn(_upload_welcome_video_background())
+            for _ in range(15):
+                token = _welcome_cached_token()
+                if token:
+                    break
+                await asyncio.sleep(0.2)
         await asyncio.sleep(0.1)
         attachments = build_welcome_video_attachment()
         if attachments:
@@ -7750,8 +7748,10 @@ async def _send_welcome_video_async(target: dict, user_id: int) -> None:
                 attachments,
                 notify=False,
             )
+        elif not token:
+            logger.info("Приветственное видео не отправлено (токен ещё не готов) user=%s", user_id)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Не удалось отправить приветственное видео: %s", exc)
+        logger.warning("Не удалось отправить приветственное видео (user=%s): %s", user_id, exc)
 
 
 def build_start_message(user: dict) -> str:
