@@ -2017,7 +2017,6 @@ def build_admin_panel_attachment(user_id: int = 0):
             CallbackButton(text="🎚 Фильтр слащавости", payload="admin_sac"),
         ],
         [
-            CallbackButton(text="🧪 Тест ответа бота", payload="admin_test"),
             CallbackButton(text="💬 Написать юзеру", payload="admin_msg"),
         ],
         [
@@ -9013,7 +9012,8 @@ async def on_message(event: MessageCreated):
     # запуск), не обрабатываем его второй раз.
     _dedup_key = f"{user_id}|{text}|{chat_id}"
     _dedup_now = time.time()
-    if getattr(_dedup_state, "last_key", None) == _dedup_key and (_dedup_now - _dedup_state.get("ts", 0)) < 3:
+    if _dedup_state.get("last_key") == _dedup_key and (_dedup_now - _dedup_state.get("ts", 0)) < 3:
+        logger.info("Дубликат сообщения подавлен (user=%s)", user_id)
         return
     _dedup_state = {"last_key": _dedup_key, "ts": _dedup_now}
 
@@ -9147,6 +9147,17 @@ async def on_message(event: MessageCreated):
             "quiz_topic", "photocard_photo", "videocard_desc", "reminder_text",
             TTS_WAIT_STATE,
         )
+        # Админ-состояния «ожидания ввода»: если приходит обычное сообщение (не-число),
+        # их тоже сбрасываем, чтобы бот не «залипал» на ошибке «Некорректный ID».
+        admin_input_states = (
+            "admin_ban_id", "admin_grant_id", "admin_msg_id", "admin_mode_id",
+            "admin_reset_id", "admin_history_id", "admin_sac_add", "admin_sac_rm",
+            "admin_test_text", "admin_cleanup_id", "admin_limit_id", "admin_birthday",
+            "admin_promo_delete_code", "admin_price_val",
+        )
+        if wait_state in admin_input_states and not text.strip().isdigit() and not text.strip().startswith("все"):
+            set_ui_state(user_id, None)
+            logger.info("Сброшен admin-ввод '%s' (не-число) user=%s", wait_state, user_id)
         if wait_state in creative_states and _match(low, meta_phrases, max_len=30):
             set_ui_state(user_id, None)
             # «меню»/«назад» → открыть меню, иначе ответить как ИИ-чат.
@@ -9198,9 +9209,20 @@ async def on_message(event: MessageCreated):
                     f"🚫 Заблокировать пользователя `{tg}`?",
                     build_ban_confirm_attachment(tg),
                 )
+            elif val.isdigit():
+                # ID админа — не баним, но состояние снимаем.
+                set_ui_state(user_id, None)
+                await send_text(target, "❌ Нельзя заблокировать администратора.", [build_admin_panel_attachment(user_id)])
             else:
-                await send_text(target, "❌ Некорректный ID (или нельзя банить админа).",
-                                [build_admin_panel_attachment(user_id)])
+                # Пришёл не ID (обычное сообщение) — это НЕ режим бана, снимаем
+                # состояние и отвечаем по-человечески (не ошибкой бана).
+                set_ui_state(user_id, None)
+                logger.info("Режим бана снят (введён не-ID) user=%s", user_id)
+                low = text.lower()
+                if low in ("привет", "здравствуйте", "здравствуй", "хай", "ку", "дарова"):
+                    await send_text(target, "Здравствуйте! Чем могу помочь?", [build_main_menu_attachment(user_id)])
+                else:
+                    await send_text(target, "Режим «Бан» отменён — был сброшен. Напишите, что нужно.", [build_main_menu_attachment(user_id)])
             return
         if wait_state == "admin_ban_confirm":
             ok = set_user_ban(ui_state["target_id"], True)
