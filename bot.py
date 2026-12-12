@@ -98,7 +98,7 @@ WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip() or None
 WEBHOOK_PATH = "/max/webhook"
 
-BOT_NAME = "AI Companion"
+BOT_NAME = "NeuroBot AI"
 DEVELOPER_NAME = "NeuroRodion"
 
 # Имя локального файла приветственного видео в корне проекта (если положить
@@ -5554,7 +5554,7 @@ async def background_reminder_watcher():
 _NURTURE_DAYS = float(os.getenv("NURTURE_DAYS", "2"))
 _NURTURE_TEXT = os.getenv(
     "NURTURE_TEXT",
-    "🌸 Ты недавно начал(а) общаться с AI Companion! Хочешь узнать, "
+    "🌸 Ты недавно начал(а) общаться с NeuroBot AI! Хочешь узнать, "
     "что я умею? Напиши «меню» — там открытки, озвучка, квизы и многое другое. "
     "А тариф поможет открыть все роли без ограничений! 💎",
 )
@@ -6047,6 +6047,25 @@ def set_welcome_video_token(token: str) -> None:
         )
 
 
+def get_welcome_video_url() -> str:
+    """URL загруженного приветственного видео из bot_settings ("" если нет)."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT value FROM bot_settings WHERE key = 'welcome_video_url'"
+        ).fetchone()
+    return str(row["value"]) if row and row["value"] else ""
+
+
+def set_welcome_video_url(url: str) -> None:
+    """Сохраняет URL приветственного видео (нужен для мгновенной отправки по токену)."""
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO bot_settings (key, value) VALUES ('welcome_video_url', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(url or ""),),
+        )
+
+
 def _welcome_video_file_hash() -> str:
     """MD5-хэш текущего файла welcome_video.mp4 (для привязки кеша к содержимому)."""
     p = welcome_video_path()
@@ -6083,6 +6102,7 @@ def set_welcome_video_hash(h: str) -> None:
 def clear_welcome_video_token() -> None:
     """Убирает приветственное видео (токен обнуляется) — и из памяти, и из БД."""
     set_welcome_video_token("")
+    set_welcome_video_url("")
     set_welcome_video_hash("")
 
 
@@ -6141,8 +6161,12 @@ async def _upload_welcome_video_background() -> None:
             InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")
         )
         t = upload.payload.token if upload and upload.payload else ""
+        # Сохраняем и URL (для мгновенной отправки по токену без повторной загрузки).
+        u = getattr(upload.payload, "url", "") if upload and upload.payload else ""
         if t:
             set_welcome_video_token(t)
+            if u:
+                set_welcome_video_url(u)
             set_welcome_video_hash(file_hash)
             logger.info("Приветственное видео загружено (фон), токен сохранён")
     except Exception as exc:  # noqa: BLE001
@@ -6166,17 +6190,28 @@ async def ensure_welcome_video_token() -> str:
 
 
 def build_welcome_video_attachment() -> list | None:
-    """Возвращает вложение приветственного видео (InputMediaBuffer) или None.
+    """Возвращает вложение приветственного видео для отправки по токену.
 
-    Если токен есть (в памяти/БД) и локальный файл валиден — строим вложение.
-    MAX перезагружает файл при каждой отправке.
+    Если токен уже загружен (memory/БД) — строим вложение без повторной передачи
+    файла в сеть: используем сохранённый token (и url, если есть). Так ролик
+    отправляется мгновенно (за <1 с) для каждого следующего пользователя.
     """
-    if not _welcome_cached_token():
+    token = _welcome_cached_token()
+    if not token:
         return None
-    data = _read_welcome_video()
-    if not data:
-        return None
-    return [InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")]
+    payload: dict = {"token": token}
+    url = get_welcome_video_url()
+    if url:
+        payload["url"] = url
+    try:
+        from maxapi.types.attachments.attachment import AttachmentUpload
+        return [AttachmentUpload(type="video", payload=payload)]
+    except Exception:  # noqa: BLE001
+        # Запасной путь: если не удаётся построить по токену — читаем локальный файл.
+        data = _read_welcome_video()
+        if not data:
+            return None
+        return [InputMediaBuffer(data, filename=WELCOME_VIDEO_FILENAME, type="video")]
 
 
 IMAGE_EXTENSIONS = {
@@ -7693,20 +7728,39 @@ async def on_bot_started(event: BotStarted):
             )
 
 
-def build_start_message(user: dict) -> str:
-    """Точное стартовое сообщение от имени AI Companion.
+async def _send_welcome_video_async(target: dict, user_id: int) -> None:
+    """Отправляет приветственный видеоролик пользователю (фоновая задача).
 
-    Содержит актуальный остаток 7-дневного пробного периода и тарифы от 99 ₽.
-    Поддерживает A/B-тест приветствия (вариант B включается в админ-панели).
+    Вызывается через asyncio.create_task из send_start_greeting. Если токен
+    видео ещё не загружен в MAX — сначала вызывает ensure_welcome_video_token()
+    (фоновая загрузка), затем отправляет ролик по готовому токену. Повторная
+    передача файла не происходит: токен кэшируется в SQLite по хэшу файла,
+    поэтому для последующих пользователей ролик уходит за <1 секунды.
     """
-    ab_variant = int(get_setting("ab_greeting", "0") or "0")
-    if ab_variant == 1:
-        greeting_open = (
-            f"Добро пожаловать, {((user.get('first_name') or 'друг')[:20])}! ✨\n"
-            "Я AI Companion — здесь, чтобы удивлять и помогать. Смотри, что я умею:"
-        )
-    else:
-        greeting_open = "Привет! Я AI Companion — твой личный ИИ-помощник в MAX ✨"
+    try:
+        token = _welcome_cached_token()
+        if not token:
+            token = await ensure_welcome_video_token()
+        await asyncio.sleep(0.1)
+        attachments = build_welcome_video_attachment()
+        if attachments:
+            await send_text(
+                target,
+                "🎬 Ваш персональный ролик о возможностях NeuroBot AI:",
+                attachments,
+                notify=False,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось отправить приветственное видео: %s", exc)
+
+
+def build_start_message(user: dict) -> str:
+    """Стартовое сообщение от имени NeuroBot AI.
+
+    Красиво представляет бота и его актуальные возможности: документы Word,
+    умный ИИ-чат 24/7, 7 дней бесплатно + 3 дня за каждого друга, тарифы.
+    Про остаток 7-дневного триала сообщаем в пару строк.
+    """
     trial_cd = trial_countdown(user)
     # Дата/время окончания триала — строго по Миассу (UTC+5).
     ends_iso = user.get("trial_ends_at") or user.get("trial_until")
@@ -7718,24 +7772,26 @@ def build_start_message(user: dict) -> str:
     if is_admin(user["user_id"]):
         trial_info = "не ограничен (владелец)"
     elif trial_cd.get("active"):
-        trial_info = f"Осталось {trial_cd['text']} (до {ends_str})"
+        trial_info = f"осталось {trial_cd['text']} (до {ends_str})"
     else:
         trial_info = "закончился"
-    tariff_line = f"от {get_price_basic()} ₽"
     return (
-        f"{greeting_open}\n"
+        "🤖 **NeuroBot AI** — твой умный ИИ-ассистент в мессенджере MAX!\n"
+        "Отвечаю на любые вопросы 24/7 и делаю полезные файлы за секунды.\n"
         "\n"
-        "● Создам стильные открытки, обложки для TikTok и рекламные баннеры на русском языке: "
-        "напиши «сделай открытку» / «сделай баннер» или нажми кнопку ниже\n"
-        "● Профессионально озвучу любой текст естественным русским голосом и расшифрую "
-        "голосовое в текст: нажми «🎙 Озвучить текст»\n"
-        "● Отвечу на любой вопрос — от прогноза погоды до исторических фактов\n"
-        "● Напишу поздравление, пост для соцсетей или помогу с учёбой: опиши ситуацию — "
-        "и я составлю текст в нужном формате\n"
+        "● 📄 Создам **готовые документы Word (.docx)** — реферат, договор, заявление, "
+        "резюме, план — за пару секунд! Нажми «Документ Word»\n"
+        "● 💬 Умный **ИИ-чат 24/7** — отвечу на любой вопрос и помогу с задачами\n"
+        "● 🎁 **7 дней бесплатно** со старта и ещё **+3 дня бесплатно** "
+        "за каждого приглашённого друга\n"
         "\n"
-        f"🎁 Первые 7 дней — полностью бесплатно (ваш остаток: {trial_info}), "
-        f"далее подписка {tariff_line}.\n"
-        "📌 Закрепите меня в списке чатов, чтобы я всегда был под рукой!"
+        f"⏳ Твой пробный период: **{trial_info}**.\n"
+        "После пробного доступен удобный тариф:\n"
+        "• ⚡ Базовый — **99 ₽/мес**\n"
+        "• 🔥 Экспресс — **249 ₽**\n"
+        "• 👑 Максимум — **599 ₽/мес**\n"
+        "\n"
+        "📌 Закрепи меня в списке чатов, чтобы я всегда был под рукой!"
     )
 
 
@@ -7743,16 +7799,15 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     """Единая функция отправки приветствия (/start и bot_started).
 
     Мгновенный старт (<0.2 с): токен видео берётся из кэша БЕЗ блокировки сети.
-    1) Первым делом (за ~0.1 с) уходит приветственный текст AI Companion ВМЕСТЕ
+    1) Первым делом (за ~0.1 с) уходит приветственный текст NeuroBot AI ВМЕСТЕ
        с прикреплённой клавиатурой главного меню [build_main_menu_attachment],
        чтобы все кнопки (включая «⚙️ Админ-панель» для админа) появлялись сразу.
-    2) Если токен стартового видео уже готов — ролик отправляется отдельным
-       сообщением сразу после; иначе он грузится в фоне при запуске бота.
+    2) Видеоролик отправляется параллельно в фоне (asyncio.create_task) — на одной
+       из первых секунд, не задерживая текст и кнопки.
     """
-    # Мгновенно берём токен из кэша (без ожидания сети).
     t0 = time.monotonic()
-    token = _welcome_cached_token()
-    video_attachments = build_welcome_video_attachment() if token else None
+    # Подготавливаем вложение главного меню (чтобы мгновенно уйти после проверки).
+    main_menu_att = build_main_menu_attachment(user_id)
     t_build = (time.monotonic() - t0) * 1000
 
     # 1) Приветствие ОБЯЗАТЕЛЬНО с клавиатурой главного меню.
@@ -7760,7 +7815,7 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     await send_text(
         target,
         build_start_message(user),
-        [build_main_menu_attachment(user_id)],
+        [main_menu_att],
     )
     t_menu = (time.monotonic() - t1) * 1000  # включая отправку greeting+меню
 
@@ -7792,11 +7847,12 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
         except Exception:  # noqa: BLE001
             pass
 
-    # 2) Видео-ролик отдельным сообщением, чтобы клавиатура меню 100% отобразилась.
+    # 2) Видео-ролик: отправляем ПАРАЛЛЕЛЬНО в фоне (asyncio.create_task), чтобы
+    # приветственный текст с кнопками ушёл мгновенно, а ролик подъехал на одной из
+    # первых секунд. Если токен ещё не загружен — функция сама обеспечит его
+    # фоновой загрузкой и отправит файл по токену (за <1 с в следующих запусках).
     t2 = time.monotonic()
-    if video_attachments:
-        await asyncio.sleep(0.1)
-        await send_text(target, "🎬 Ваш персональный ролик о возможностях AI Companion:", video_attachments)
+    _run_in_background(_send_welcome_video_async(target, user_id))
     t_video = (time.monotonic() - t2) * 1000
 
     logger.info(
