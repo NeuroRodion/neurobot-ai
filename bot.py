@@ -256,6 +256,9 @@ VOICE_USE_MAX_TRANSCRIPTION = os.getenv("VOICE_USE_MAX_TRANSCRIPTION", "1").stri
 # Резерв — Pollinations Audio API (https://text.pollinations.ai/...).
 VOICE_SYNTH_ENABLED = os.getenv("VOICE_SYNTH_ENABLED", "1").strip() == "1"
 VOICE_SYNTH_TIMEOUT = float(os.getenv("VOICE_SYNTH_TIMEOUT", "60"))
+# Жёсткий лимит на один синтез речи: чтобы при перегрузке сервера озвучки бот
+# ждал максимум 15 секунд, а не зависал на 2 минуты (VOICE_SYNTH_TIMEOUT выше).
+TTS_SYNTH_TIMEOUT = float(os.getenv("TTS_SYNTH_TIMEOUT", "15"))
 # Голос edge-tts (русский).
 EDGE_TTS_VOICE = os.getenv("EDGE_TTS_VOICE", "ru-RU-SvetlanaNeural")
 # Голос резервного Pollinations Audio.
@@ -6748,6 +6751,10 @@ async def send_tts_for_user(target: dict, text: str, voice: str, requester_id: i
 
     Если edge-tts недоступен (закрывает соединение / блокирует IP) — озвучка
     идёт через надёжный резерв GigaChat TTS / Pollinations в synthesize_speech.
+
+    Весь синтез жёстко ограничен таймаутом TTS_SYNTH_TIMEOUT (15 с): при любой
+    перегрузке сервера озвучки не ждём 2 минуты, а вежливо сообщаем и
+    разблокируем меню.
     """
     async def _synth():
         data = await _synthesize_edge_tts(text, voice=voice)
@@ -6756,7 +6763,15 @@ async def send_tts_for_user(target: dict, text: str, voice: str, requester_id: i
         # На случай сбоя выбранного голоса — идём в общую цепочку резервов.
         data2, _ = await synthesize_speech(text)
         return data2
-    data = await _synth()
+    try:
+        data = await asyncio.wait_for(_synth(), timeout=TTS_SYNTH_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("TTS: таймаут %ss (user=%s)", TTS_SYNTH_TIMEOUT, requester_id or "?")
+        await send_text(
+            target,
+            "⚠️ Сервер озвучки сейчас перегружен, попробуйте нажать «Озвучить» чуть позже",
+        )
+        return False
     if not data:
         await send_text(target, "🔊 Не получилось озвучить — сервис синтеза временно недоступен. Попробуй чуть позже! 🌸")
         return False
@@ -7217,9 +7232,35 @@ async def deliver_audio(target: dict, data: bytes, caption: str) -> bool:
         return False
 
 
+def _run_in_background(coro) -> asyncio.Task:
+    """Запускает корутину в фоне, не блокируя обработчик кнопки.
+
+    Каждый callback обрабатывается в отдельной задаче диспетчера; если мы
+    прямо здесь `await` дорогой синтез речи, этот обработчик «зависает»,
+    а в polling-режиме диспетчер может ждать следующее событие. Фоновая
+    задача отпускает обработчик мгновенно: меню и остальные кнопки работают.
+    """
+    task = asyncio.create_task(coro)
+    return task
+
+
 async def send_voice_of_reply(target: dict, text: str) -> bool:
-    """Озвучивает текст через GigaChat TTS и присылает голосовым сообщением."""
-    data, reason = await synthesize_speech(text)
+    """Озвучивает текст через GigaChat TTS и присылает голосовым сообщением.
+
+    Синтез жёстко ограничен таймаутом TTS_SYNTH_TIMEOUT (15 с): при перегрузке
+    сервера вежливо сообщаем и разблокируем меню, не ждя 2 минуты.
+    """
+    try:
+        data, reason = await asyncio.wait_for(
+            synthesize_speech(text), timeout=TTS_SYNTH_TIMEOUT
+        )
+    except asyncio.TimeoutError:
+        logger.warning("TTS(голос ответа): таймаут %ss", TTS_SYNTH_TIMEOUT)
+        await send_text(
+            target,
+            "⚠️ Сервер озвучки сейчас перегружен, попробуйте нажать «Озвучить» чуть позже",
+        )
+        return False
     if not data:
         logger.warning("Синтез речи не удался: %s", reason or "unknown")
         await send_text(
@@ -8618,7 +8659,9 @@ async def _on_callback_inner(event):
                 await edit_or_send(
                     event, target, "🔊 Озвучиваю последний ответ… одну секунду.", None,
                 )
-                await send_voice_of_reply(target, last)
+                # Неблокирующая генерация: обработчик кнопки сразу завершается,
+                # а синтез идёт в фоне (меню продолжает работать мгновенно).
+                _run_in_background(send_voice_of_reply(target, last))
         elif payload in ("quick:shorter", "quick:simpler"):
             last = get_last_reply(user_id)
             if not last:
