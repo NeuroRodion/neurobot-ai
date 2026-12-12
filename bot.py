@@ -98,7 +98,7 @@ WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip() or None
 WEBHOOK_PATH = "/max/webhook"
 
-BOT_NAME = "NeuroBot AI"
+BOT_NAME = "AI Companion"
 DEVELOPER_NAME = "NeuroRodion"
 
 # Имя локального файла приветственного видео в корне проекта (если положить
@@ -5662,7 +5662,7 @@ async def background_reminder_watcher():
 _NURTURE_DAYS = float(os.getenv("NURTURE_DAYS", "2"))
 _NURTURE_TEXT = os.getenv(
     "NURTURE_TEXT",
-    "🌸 Ты недавно начал(а) общаться с NeuroBot AI! Хочешь узнать, "
+    "🌸 Ты недавно начал(а) общаться с AI Companion! Хочешь узнать, "
     "что я умею? Напиши «меню» — там открытки, озвучка, квизы и многое другое. "
     "А тариф поможет открыть все роли без ограничений! 💎",
 )
@@ -7980,7 +7980,7 @@ async def _send_welcome_video_async(target: dict, user_id: int) -> None:
         if attachments:
             await send_text(
                 target,
-                "🎬 Ваш персональный ролик о возможностях NeuroBot AI:",
+                "🎬 Ваш персональный ролик о возможностях AI Companion:",
                 attachments,
                 notify=False,
             )
@@ -7991,7 +7991,7 @@ async def _send_welcome_video_async(target: dict, user_id: int) -> None:
 
 
 def build_start_message(user: dict) -> str:
-    """Стартовое сообщение от имени NeuroBot AI.
+    """Стартовое сообщение от имени AI Companion.
 
     Красиво представляет бота и его актуальные возможности: документы Word,
     умный ИИ-чат 24/7, 7 дней бесплатно + 3 дня за каждого друга, тарифы.
@@ -8021,7 +8021,7 @@ def build_start_message(user: dict) -> str:
         except Exception:  # noqa: BLE001
             admin_line = ""
     return (
-        "🤖 **NeuroBot AI** — твой умный ИИ-ассистент в мессенджере MAX!\n"
+        "🤖 **AI Companion** — твой умный ИИ-ассистент в мессенджере MAX!\n"
         "Отвечаю на любые вопросы 24/7 и делаю полезные файлы за секунды.\n"
         "\n"
         "● 📸 Пришли фото задачи, учебника или квитанции — решу и объясню\n"
@@ -8043,7 +8043,7 @@ async def send_start_greeting(target: dict, user: dict, user_id: int) -> None:
     """Единая функция отправки приветствия (/start и bot_started).
 
     Мгновенный старт (<0.2 с): токен видео берётся из кэша БЕЗ блокировки сети.
-    1) Первым делом (за ~0.1 с) уходит приветственный текст NeuroBot AI ВМЕСТЕ
+    1) Первым делом (за ~0.1 с) уходит приветственный текст AI Companion ВМЕСТЕ
        с прикреплённой клавиатурой главного меню [build_main_menu_attachment],
        чтобы все кнопки (включая «⚙️ Админ-панель» для админа) появлялись сразу.
     2) Видеоролик отправляется параллельно в фоне (asyncio.create_task) — на одной
