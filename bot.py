@@ -2820,6 +2820,7 @@ async def run_with_retry(coro_factory, *, attempts: int = RETRY_ATTEMPTS,
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
+    logger.info("GIGACHAT user=%s history=%d сообщений", user_id, len(history))
     # Жёсткая приписка тона: нейтрально, по-деловому, без ласковых обращений.
     # Добавляется к каждому запросу, чтобы GigaChat не скатывался в слащавость
     # даже под влиянием истории или роли.
@@ -2901,6 +2902,8 @@ async def neutral_reply(user_id: int, system_prompt: str, text: str, reply: str)
             return "Здравствуйте! Чем могу помочь?"
         return "Понял вас. Чем могу помочь?" if is_admin(user_id) else "Здравствуйте! Чем могу помочь?"
 
+    # Инструментальный лог: что реально собирается отправить (до фильтра).
+    logger.info("REPLY-PRE user=%s len=%d: %.120s", user_id, len(reply), reply.replace("\n", " "))
     if not _is_saccharine(reply):
         return reply
     logger.info("Ответ слащавый — перегенерирую (user=%s)", user_id)
