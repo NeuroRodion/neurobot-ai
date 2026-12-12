@@ -1900,13 +1900,8 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
             raise RuntimeError("edge_tts не вернул аудио")
 
         # Безопасный шрифт с кириллицей (в Linux отсутствуют arial.ttf).
-        font_path = _find_font()
-        if font_path:
-            f_logo = ImageFont.truetype(font_path, 26)
-            f_text = ImageFont.truetype(font_path, 22)
-        else:
-            f_logo = ImageFont.load_default()
-            f_text = ImageFont.load_default()
+        f_logo = _load_safe_font(26)
+        f_text = _load_safe_font(22)
 
         SZ = 384
         img = Image.new("RGB", (SZ, SZ), (14, 10, 40))
@@ -1968,19 +1963,33 @@ def _find_ffmpeg() -> str:
     return "ffmpeg"
 
 
-def _find_font() -> str:
-    """Возвращает путь к шрифту с кириллицей или '' (для ImageFont.load_default)."""
+def _load_safe_font(size: int):
+    """Возвращает безопасный шрифт Pillow с кириллицей.
+
+    Перебирает известные пути в try/except; если ни один не открылся —
+    гарантированно возвращает встроенный шрифт Pillow (load_default), который
+    никогда не падает с 'cannot open resource'.
+    """
     candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "arial.ttf",
     ]
+    from PIL import ImageFont
     for c in candidates:
-        if os.path.exists(c):
-            return c
-    return ""
+        try:
+            return ImageFont.truetype(c, size)
+        except Exception:
+            continue
+    # Встроенный шрифт Pillow — никогда не падает.
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 async def _ffmpeg_video(frame_path: str, audio_path: str, out: str) -> None:
