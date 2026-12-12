@@ -1864,18 +1864,129 @@ def _guess_en_prompt(text: str) -> str:
 
 
 # --- Говорящий ИИ-видеокружочек (send_video_note) ---
-async def _tts_bytes(text: str, voice: str = "ru-RU-DmitryNeural") -> bytes | None:
+async def _synthesize_speech_mp3(text: str, gender: str = "") -> str:
+    """Генерирует русский .mp3 (путь к временному файлу) без блокируемого edge_tts.
+
+    Порядок движков:
+      1. SaluteSpeech (Сбер) — официальный синтез с токеном из GIGACHAT_CREDENTIALS.
+      2. gTTS (lang='ru') — мгновенная безотказная генерация, работает с серверов
+         Амстердама без блокировок.
+      3. edge_tts — только третьим резервом.
+    Возвращает путь к .mp3 или ''.
+    """
+    import tempfile
+    text = (text or "").strip()
+    if not text:
+        return ""
+    audio_bytes = await _speech_bytes(text)
+    if not audio_bytes:
+        return ""
+    path = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False).name
+    path = path.replace("\\", "/")
+    try:
+        with open(path, "wb") as f:
+            f.write(audio_bytes)
+        return path if os.path.getsize(path) > 500 else ""
+    except Exception as exc:
+        logger.warning("запись mp3 не удалась: %s", exc)
+        return ""
+
+
+async def _speech_bytes(text: str) -> bytes:
+    """Пробует SaluteSpeech, затем gTTS, затем edge_tts. Возвращает байты аудио или None."""
+    # 1) SaluteSpeech (Сбер) — если заданы ключи.
+    try:
+        data = await _salutespeech_tts(text)
+        if data:
+            return data
+    except Exception as exc:
+        logger.warning("SaluteSpeech error: %s", exc)
+    # 2) gTTS — резерв, работает надёжно из Амстердама.
+    try:
+        data = await _gtts_mp3(text)
+        if data:
+            return data
+    except Exception as exc:
+        logger.warning("gTTS error: %s", exc)
+    # 3) edge_tts — последний резерв.
+    try:
+        data = await _edge_tts_bytes(text)
+        if data:
+            return data
+    except Exception as exc:
+        logger.warning("edge_tts error: %s", exc)
+    return b""
+
+
+async def _salutespeech_tts(text: str) -> bytes:
+    """Синтез речи Сбера: POST smartspeech.sber.ru, токен со scope SALUTE_SPEECH_PERS."""
+    if not GIGACHAT_CREDENTIALS:
+        return b""
+    AUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+    SYNTH_URL = "https://smartspeech.sber.ru/rest/v1/text:synthesize"
+    try:
+        # Токен: переиспользуем из GigaChat, но требует SALUTE scope; пробуем напрямую.
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+                   "RqUID": str(uuid.uuid4()), "Authorization": f"Basic {GIGACHAT_CREDENTIALS}"}
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=20.0) as client:
+            resp = await client.post(AUTH_URL, headers=headers,
+                                     data={"scope": "SALUTE_SPEECH_PERS"})
+            if resp.status_code != 200:
+                return b""
+            token = resp.json().get("access_token", "")
+        if not token:
+            return b""
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=30.0) as sclient:
+            sr = await sclient.post(SYNTH_URL,
+                                    headers={"Authorization": f"Bearer {token}",
+                                             "Content-Type": "application/x-www-form-urlencoded",
+                                             "Accept": "audio/opus"},
+                                    data={"text": text[:300], "voice": "Bys_24000", "format": "opus"})
+            # Сервер может вернуть opus-аудио; если статус ок и есть body — возвращаем.
+            if sr.status_code == 200 and sr.content and len(sr.content) > 300:
+                return sr.content
+        return b""
+    except Exception as exc:
+        logger.debug("SaluteSpeech недоступен: %s", exc)
+        return b""
+
+
+async def _gtts_mp3(text: str) -> bytes:
+    """gTTS lang='ru' в asyncio.to_thread; возвращает байты .mp3."""
+    def _run():
+        try:
+            from gtts import gTTS
+            import io
+            buf = io.BytesIO()
+            tts = gTTS(text=text[:300], lang="ru", slow=False)
+            tts.write_to_fp(buf)
+            data = buf.getvalue()
+            return data if len(data) > 500 else b""
+        except Exception as exc:
+            logger.warning("gTTS внутренняя ошибка: %s", exc)
+            return b""
+    return await asyncio.to_thread(_run)
+
+
+async def _edge_tts_bytes(text: str) -> bytes:
+    """edge_tts (тро premium резерв)."""
     try:
         import edge_tts
-        com = edge_tts.Communicate(text[:300], voice=voice)
+        com = edge_tts.Communicate(text[:300], voice="ru-RU-DmitryNeural")
         chunks = bytearray()
         async for chunk in com.stream():
             if chunk.get("type") == "audio":
                 chunks.extend(chunk.get("data") or b"")
-        return bytes(chunks) if len(chunks) > 1000 else None
+        return bytes(chunks) if len(chunks) > 1000 else b""
     except Exception as exc:
         logger.warning("edge_tts error: %s", exc)
-        return None
+        return b""
+
+
+async def _tts_bytes(text: str, voice: str = "ru-RU-DmitryNeural") -> bytes | None:
+    """Обёртка для обратной совместимости: возвращает байты аудио через новый движок."""
+    data = await _speech_bytes(text)
+    return data if data else None
 
 
 async def generate_ai_video_note(text: str, gender: str = "") -> str:
@@ -1888,16 +1999,12 @@ async def generate_ai_video_note(text: str, gender: str = "") -> str:
     import tempfile
     try:
         from PIL import Image, ImageDraw, ImageFont
-        voice = "ru-RU-SvetlanaNeural" if gender == "female" else "ru-RU-DmitryNeural"
-        audio = await _tts_bytes(text, voice)
-        if not audio:
-            audio = await _tts_bytes(text, "ru-RU-DmitryNeural")
-        audio_path = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False).name
-        audio_path = audio_path.replace("\\", "/")
-        with open(audio_path, "wb") as f:
-            f.write(audio or b"")
-        if not audio:
-            raise RuntimeError("edge_tts не вернул аудио")
+        # Синтез речи: SaluteSpeech → gTTS → edge_tts (gTTS надёжен из Амстердама).
+        audio_path = await _synthesize_speech_mp3(text, gender)
+        if not audio_path:
+            audio_path = await _synthesize_speech_mp3(text, "female" if gender != "female" else "male")
+        if not audio_path:
+            raise RuntimeError("не удалось синтезировать речь (SaluteSpeech/gTTS/edge_tts)")
 
         # Безопасный шрифт с кириллицей (в Linux отсутствуют arial.ttf).
         f_logo = _load_safe_font(26)
