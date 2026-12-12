@@ -8985,6 +8985,13 @@ async def recognize_voice(msg) -> tuple[str, str]:
     return "", note or "🎤 Не удалось распознать голосовое сообщение. Напиши, пожалуйста, текстом. 🌸"
 
 
+# Защита от дубликатов ответов: хранит ключ последнего обработанного сообщения
+# (user_id|text|chat_id) и время. Если то же сообщение придёт повторно за <3 сек,
+# on_message его проигнорирует (исключает двойной ответ от webhook+longpoll либо
+# случайно запущенного второго процесса).
+_dedup_state: dict = {}
+
+
 @dp.message_created()
 async def on_message(event: MessageCreated):
     msg = event.message
@@ -9000,6 +9007,15 @@ async def on_message(event: MessageCreated):
 
     text = (msg.body.text or "").strip()
     lower_text = text.lower()
+
+    # Защита от дубликатов: если то же самое сообщение (user+текст) пришло
+    # повторно в течение пары секунд (например, webhook+longpoll или двойной
+    # запуск), не обрабатываем его второй раз.
+    _dedup_key = f"{user_id}|{text}|{chat_id}"
+    _dedup_now = time.time()
+    if getattr(_dedup_state, "last_key", None) == _dedup_key and (_dedup_now - _dedup_state.get("ts", 0)) < 3:
+        return
+    _dedup_state = {"last_key": _dedup_key, "ts": _dedup_now}
 
     user = get_or_create_user(
         user_id,
