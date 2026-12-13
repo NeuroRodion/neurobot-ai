@@ -226,7 +226,7 @@
 <!-- ===== Вкладка 1: Создать ===== -->
 <div class="panel page" id="pg-create">
   <div class="heroStrip">
-    <div class="heroCard" onclick="openHero(0)"><img src="/static/preview_1.jpg" alt=""/><div class="cap">Селфи снизу в шоколадной шубе</div></div>
+    <div class="heroCard" onclick="openHero(0)"><img src="/static/preview_1.jpg" alt=""/><div class="cap">Зимнее селфи со снежинками</div></div>
     <div class="heroCard" onclick="openHero(1)"><img src="/static/preview_2.jpg" alt=""/><div class="cap">Половинки лиц</div></div>
     <div class="heroCard" onclick="openHero(2)"><img src="/static/preview_3.jpg" alt=""/><div class="cap">Селфи пары в снежном лесу</div></div>
   </div>
@@ -475,12 +475,12 @@ var buildPhotoFile = null;
 
 /* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
-  {img:'/static/preview_1.jpg', prompt:'realistic selfie of a woman in chocolate fur coat in winter snow, outdoor natural light, DSLR'},
+  {img:'/static/preview_1.jpg', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {img:'/static/preview_2.jpg', prompt:'realistic black and white split face studio portrait man and woman, dramatic light'},
   {img:'/static/preview_3.jpg', prompt:'realistic romantic couple selfie in snowy winter forest, warm coats, daylight'}
 ];
 var SUBJECTS = [
-  {n:'Женщина в кремовой шубе', cat:'Женские'},{n:'Мужчина в кашемировом пальто', cat:'Мужские'},
+  {n:'Зимнее селфи со снежинками', cat:'Зимние'},{n:'Женщина в кремовой шубе', cat:'Женские'},{n:'Мужчина в кашемировом пальто', cat:'Мужские'},
   {n:'Счастливая пара на закате', cat:'Пара'},{n:'Ребёнок с бенгальским огнём у ёлки', cat:'Детские'},
   {n:'Мужчина у спортивного купе', cat:'Авто'},{n:'Девушка с круассаном в Париже', cat:'Женские'},
   {n:'Чёрно-белый студийный портрет', cat:'Студийные'},{n:'Семья на пикнике в саду', cat:'Пара'},
@@ -505,7 +505,7 @@ var QUALITY = 'photorealistic, ultra-realistic skin texture, 8k, sharp focus, na
 
 var CATS = ['Все (12 000+)','Избранное','🎂 День рождения','🎬 Видео TikTok','✨ По всякому','Женские','Мужские','Детские','Пара','Общие','Путешествия','Домашние','Уличные','На природе','Портреты','Авто'];
 var CAT_MAP = {
-  'Женщина в кремовой шубе':'Женские','Мужчина в кашемировом пальто':'Мужские','Счастливая пара на закате':'Пара',
+  'Зимнее селфи со снежинками':'Зимние','Женщина в кремовой шубе':'Женские','Мужчина в кашемировом пальто':'Мужские','Счастливая пара на закате':'Пара',
   'Ребёнок с бенгальским огнём у ёлки':'Детские','Мужчина у спортивного купе':'Авто','Девушка с круассаном в Париже':'Женские',
   'Чёрно-белый студийный портрет':'Студийные','Семья на пикнике в саду':'Пара','Вечернее платье в ресторане':'Женские',
   'Путешественник над облаками':'Путешествия','Деловой портрет в лофте':'Портреты','Лавандовое поле на закате':'На природе',
@@ -516,7 +516,7 @@ var CAT_MAP = {
 };
 /* tag-подпись на карточке (короткая категория) */
 var SUBJ_TAG = {
-  'Женщина в кремовой шубе':'ДЛЯ ЖЕНЩИН','Мужчина в кашемировом пальто':'ДЛЯ МУЖЧИН','Счастливая пара на закате':'ПАРА',
+  'Зимнее селфи со снежинками':'ЗИМНЕЕ','Женщина в кремовой шубе':'ДЛЯ ЖЕНЩИН','Мужчина в кашемировом пальто':'ДЛЯ МУЖЧИН','Счастливая пара на закате':'ПАРА',
   'Ребёнок с бенгальским огнём у ёлки':'ДЕТСКОЕ','Мужчина у спортивного купе':'АВТО','Девушка с круассаном в Париже':'ДЛЯ ЖЕНЩИН',
   'Чёрно-белый студийный портрет':'СТУДИЯ','Семья на пикнике в саду':'ПАРА','Вечернее платье в ресторане':'ДЛЯ ЖЕНЩИН',
   'Путешественник над облаками':'ПУТЕШЕСТВИЕ','Деловой портрет в лофте':'ПОРТРЕТ','Лавандовое поле на закате':'ПРИРОДА',
@@ -534,10 +534,14 @@ function buildCatalog(){
   var i = 0;
   // Первые 24 карточки — 24 разные уникальные фотографии подряд.
   SUBJECTS.forEach(function(s, si){
-    // Базовый сюжет без опций — берёт фотографию (si+1) напрямую.
+    // Базовый сюжет без опций — берёт фотографию (si+1) напрямую (максимум 24 фото).
+    if(si>=24) return;
     var name0 = s.n;
+    var prompt0 = (name0.indexOf('Зимнее селфи')===0)
+      ? 'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'
+      : name0+', photorealistic, natural light, 85mm, '+QUALITY;
     CATALOG.push({img:'/static/preview_'+(si+1)+'.jpg', name:name0, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ',
-                  catF: CAT_MAP[s.n]||'Общие', pop:pops[si%pops.length], prompt:name0+', photorealistic, natural light, 85mm, '+QUALITY,
+                  catF: CAT_MAP[s.n]||'Общие', pop:pops[si%pops.length], prompt:prompt0,
                   fav:false, id:'s'+si, subj:s.n});
     i++;
   });

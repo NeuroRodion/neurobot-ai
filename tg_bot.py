@@ -2473,7 +2473,7 @@ async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_wor
         # 1) Перенос точного лица пользователя + редактирование.
         result = await _transfer_face_identity(photo_bytes, style)
         if result:
-            im = Image_wrap(result, size)
+            im = Image_wrap(_apply_natural_skin_finish(result), size)
             await b.send_photo(chat_id=user_id, photo=BufferedInputFile(im, filename="edited.jpg"),
                                caption="🎚 **Ваше фото отредактировано!**")
             _spawn(_log_gen(user_id, "edit", f"Редактор: {action_word}"))
@@ -2744,23 +2744,49 @@ def _guess_en_prompt(text: str) -> str:
 
 # ============================== ИДЕАЛЬНАЯ ГЕНЕРАЦИЯ ФОТО ==============================
 # PATCH: НЕ забиваем запрос десятками шаблонных слов — переводому точно то, что
-# просил пользователь (пол, возраст, суть), плюс одна компактная пометка качества.
+# просил пользователь (пол, возраст, суть), плюс живая фото-формула смартфона для портретов.
 _QUALITY_SUFFIX = "photorealistic, 8k, sharp focus"
+
+# Живая формула «снято на смартфон» с натуральной кожей — для портретов людей,
+# если пользователь не задал иной стиль (аниме/масло/3D и т.п.).
+_NATURAL_PHONE_SUFFIX = (
+    "shot on iPhone 15 Pro, candid natural photography, natural skin pores, "
+    "unretouched real human skin, subtle natural imperfections, "
+    "natural lighting, raw unedited photo, NO airbrush, NO plastic skin, NO CGI"
+)
+
+# Признаки «стиль уже задан» — тогда естественный смартфон-финиш не навязываем.
+_ART_STYLE_TOKENS = ("anime", "cartoon", "oil painting", "3d render", "digital art",
+                     "illustration", "pixel art", "cyberpunk", "cyber", "neon",
+                     "drawing", "watercolor", "sketch", "vaporwave", "retro game",
+                     "logo", "icon", "flat design", "isometric")
 
 
 def _enhance_prompt(prompt: str) -> str:
-    """Упрощённый усилитель промпта: сохраняет суть запроса, не раздувая текст.
+    """Усилитель промпта: сохраняет суть запроса и для портретов людей добавляет
+    формулу живого фото на смартфон с натуральной кожей (если стиль не задан явно).
 
-    Только добавляет короткую пометку качества, если её ещё нет, и оставляет
-    в неприкосновенности то, что попросил пользователь (пол, возраст, сюжет).
+    Пример: "девушка 25 лет у окна" → "... shot on iPhone 15 Pro, candid natural
+    photography, natural skin pores ..." — без шаблонного спама из десятков слов.
     """
     p = (prompt or "").strip()
+    is_portrait = any(k in p.lower() for k in
+                      ("портрет", "девушк", "женщин", "мужчин", "мужчин", "молодой человек",
+                       "парень", "человек", "лицо", "селфи", "selfie", "woman", "man",
+                       "girl", "boy", "portrait", "face", "her", "him"))
+    has_style = any(k in p.lower() for k in _ART_STYLE_TOKENS)
+
     if not p:
-        return "a person, " + _QUALITY_SUFFIX
-    # Не дублируем слова качества, если пользователь уже упомянул их.
-    if any(k in p.lower() for k in ("photorealistic", "8k", "ultra", "hd", "realistic", "high quality")):
-        return p
-    return p + ", " + _QUALITY_SUFFIX
+        return "a person, " + _QUALITY_SUFFIX + ", " + _NATURAL_PHONE_SUFFIX
+    if not is_portrait or has_style:
+        # Не портрет или явный стиль — только краткая пометка качества.
+        if any(k in p.lower() for k in ("photorealistic", "8k", "ultra", "hd", "realistic")):
+            return p
+        return p + ", " + _QUALITY_SUFFIX
+    # Портрет человека без заданного стиля — закрепляем живую iPhone-формулу.
+    if "iphone" not in p.lower() and "candid" not in p.lower():
+        return p + ", " + _NATURAL_PHONE_SUFFIX
+    return p
 
 
 async def _translate_prompt_en(text: str) -> str:
@@ -2972,6 +2998,33 @@ def _crop_watermark_bottom(data: bytes, crop_px: int = 80) -> bytes:
         return data
 
 
+def _apply_natural_skin_finish(image_bytes: bytes) -> bytes:
+    """Убирает нейросетевую «гладкость» кожи: микро-резкость + лёгкое зерно камеры.
+
+    - UnsharpMask(radius=1.1, percent=125, threshold=3) — проявка текстуры пор.
+    - Едва заметное естественное зерно: Image.effect_noise(±) поверх с прозрачностью 3%.
+    Применяется ко всем сгенерированным и отредактированным фото перед отправкой.
+    """
+    try:
+        from PIL import Image, ImageChops, ImageFilter
+        import io
+        import os as _os
+        im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        # 1) Микро-резкость: подчёркиваем мелкую текстуру кожи/поры.
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.1, percent=125, threshold=3))
+        # 2) Натуральное зерно камеры (~3%): случайный шум нейтрально-серого тона.
+        w, h = im.size
+        noise = Image.effect_noise((w, h), 18).convert("L")
+        noise_rgb = Image.merge("RGB", (noise, noise, noise))
+        im = Image.blend(im, noise_rgb, 0.03)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.debug("apply natural skin finish: %s", exc)
+        return image_bytes
+
+
 async def _build_tiktok_video(topic: str, gender: str = "") -> str:
     """Собирает вертикальное TikTok-видео 720x1280.
 
@@ -3077,7 +3130,7 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
             en = await _translate_prompt_en(enhanced)
             flux_img = await _hf_flux_text2image(en, width=768, height=1024)
             if flux_img:
-                return flux_img
+                return _apply_natural_skin_finish(flux_img)
         except Exception as exc:
             logger.debug("FLUX через HF не удался: %s", exc)
 
@@ -3100,7 +3153,7 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
                         r2 = await c2.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
                                           headers={"Authorization": f"Bearer {token}"})
                         if r2.status_code == 200 and r2.content and len(r2.content) > 5000:
-                            return r2.content
+                            return _apply_natural_skin_finish(r2.content)
                 else:
                     logger.warning("GigaChat generate fallback: вернул текст без картинки")
     except Exception as exc:
@@ -3115,7 +3168,7 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
         async with httpx.AsyncClient(timeout=60.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
             resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
             if resp.status_code == 200 and len(resp.content) > 5000:
-                return _crop_watermark_bottom(resp.content, 80)
+                return _apply_natural_skin_finish(_crop_watermark_bottom(resp.content, 80))
     except Exception as exc:
         logger.warning("Pollinations fallback error: %s", exc)
     return None
