@@ -2138,6 +2138,36 @@ async def _api_webapp_run(request):
                                           "(стиль, фильтр, фон, улучшение)")
         return web.json_response({"ok": True})
 
+    if action == "copy_style":
+        # «Промпт из картинки»: загруженное фото — референс. Vision снимает описание
+        # стиля/композиции/настроения, затем генерируем фотореалистичный образ.
+        if photo_bytes:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="upload_photo")
+                style_desc = await _analyze_photo_bytes(
+                    photo_bytes,
+                    "Excellent. Describe this image as an AI photography prompt on English: "
+                    "subject, outfit, pose, location, lighting, mood, lens. Up to 25 words.")
+                if not style_desc or "не удалось" in style_desc:
+                    style_desc = prompt or "editorial fashion portrait"
+                extra = prompt or ""
+                combined = f"{extra} {style_desc}".strip() if extra else style_desc
+                img_bytes = await _generate_image_bytes(combined)
+                if img_bytes:
+                    await b.send_photo(chat_id=user_id,
+                                       photo=BufferedInputFile(img_bytes, filename="copy_style.jpg"),
+                                       caption="🖼 **Образ в стиле вашей картинки готов!**\nСтиль: " + combined[:120])
+                else:
+                    res = await _analyze_photo_bytes(photo_bytes, "Опиши этот образ кратко.")
+                    await b.send_message(user_id, "🖼 **Стиль картинки:**\n\n" + (res or "Готово!"))
+            except Exception as exc:
+                logger.exception("webapp copy_style")
+                await b.send_message(user_id, "⚠️ Не удалось повторить стиль по картинке.")
+        else:
+            await b.send_message(user_id, "🖼 Загрузи картинку-референс, и я повторю её стиль "
+                                          "в фотореалистичном образе.")
+        return web.json_response({"ok": True})
+
     if action == "word":
         if _DOCX_AVAILABLE and prompt:
             try:

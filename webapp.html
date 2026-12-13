@@ -3,125 +3,151 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
-<meta name="theme-color" content="#f2f5fb"/>
+<meta name="theme-color" content="#F2F5F9"/>
 <title>NeuroBot AI</title>
-<!-- CATALOG_SIZE: 2000 STYLES -->
+<!-- CATALOG_SIZE: 11520 STYLES -->
 <style>
-  :root{--bg:#f2f5fb;--card:#ffffff;--acc:#2f6bff;--accd:#1e4fd6;--txt:#0f172a;--mut:#6b7a99;--bd:#e6ecf7;--ok:#22c55e;--r:18px;}
+  :root{--bg:#F2F5F9;--card:#FFFFFF;--acc:#2B6BF3;--accd:#1e4fd6;--txt:#0f172a;--mut:#6b7a99;--bd:#e9eef7;--shadow:0 2px 10px rgba(15,23,42,.04);}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Inter',sans-serif;}
-  body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:96px;overscroll-behavior-y:contain;}
-  .bar{position:sticky;top:0;z-index:8;background:rgba(242,245,251,.92);backdrop-filter:blur(12px);padding:14px 16px 8px;}
+  body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:110px;overscroll-behavior-y:contain;}
+  .bar{position:sticky;top:0;z-index:8;background:rgba(242,245,249,.92);backdrop-filter:blur(12px);padding:13px 16px 8px;}
   .top{display:flex;align-items:center;gap:11px;}
-  .logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#2f6bff,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:12px;box-shadow:0 6px 14px rgba(47,107,255,.3);}
-  .ttl{font-size:18px;font-weight:800;line-height:1.05;}
-  .sub{font-size:11.5px;color:var(--mut);}
-  .wallet{margin-left:auto;display:flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2f6bff,#4f7dff);border:none;color:#fff;font-size:13px;font-weight:700;padding:9px 14px;border-radius:22px;cursor:pointer;box-shadow:0 4px 14px rgba(47,107,255,.35);}
+  .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#2B6BF3,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:11px;box-shadow:0 6px 14px rgba(43,107,243,.3);}
+  .ttl{font-size:17px;font-weight:800;line-height:1.05;}
+  .tright{margin-left:auto;display:flex;align-items:center;gap:8px;}
+  .wallet{display:flex;align-items:center;gap:6px;background:var(--acc);border:none;color:#fff;font-size:13px;font-weight:700;padding:8px 14px;border-radius:999px;cursor:pointer;box-shadow:0 4px 14px rgba(43,107,243,.3);}
+  .plus{width:36px;height:36px;border-radius:50%;background:var(--card);border:1px solid var(--bd);color:var(--acc);font-size:20px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:var(--shadow);}
   .panel{padding:0 16px;}
-  .h2{font-size:19px;font-weight:800;margin:18px 2px 12px;letter-spacing:-.2px;}
-  .h2 small{color:var(--mut);font-size:12px;font-weight:500;margin-left:6px;}
-  .row{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);display:flex;align-items:center;gap:14px;padding:15px 16px;margin-bottom:11px;cursor:pointer;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+  .h2{font-size:18px;font-weight:800;margin:16px 2px 11px;letter-spacing:-.2px;}
+  .h2 small{color:var(--mut);font-size:12px;font-weight:500;margin-left:4px;}
+  .subtitle{font-size:13px;color:var(--mut);margin:-6px 2px 12px;line-height:1.4;}
+
+  /* Лента из 3 фото */
+  .heroStrip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
+  .heroCard{flex:none;width:130px;height:175px;border-radius:16px;overflow:hidden;position:relative;cursor:pointer;}
+  .heroCard img{width:100%;height:100%;object-fit:cover;display:block;}
+  .heroCard .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 9px 9px;background:linear-gradient(transparent,rgba(0,0,0,.75));color:#fff;font-size:11.5px;font-weight:800;line-height:1.25;}
+
+  /* Карточки-строки */
+  .row{background:var(--card);border-radius:16px;display:flex;align-items:center;gap:13px;padding:13px 15px;margin-bottom:10px;cursor:pointer;box-shadow:var(--shadow);}
   .row:active{transform:scale(.985);}
-  .ic{width:50px;height:50px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:23px;color:#fff;flex:none;}
-  .ic.c1{background:linear-gradient(135deg,#2f6bff,#5ba7ff);} .ic.c2{background:linear-gradient(135deg,#ff7a59,#ffb25c);}
-  .ic.c3{background:linear-gradient(135deg,#a65bff,#7bd0ff);} .ic.c4{background:linear-gradient(135deg,#25c9a3,#7be0c2);}
-  .ic.c5{background:linear-gradient(135deg,#ff5f8f,#ffb25c);} .ic.c6{background:linear-gradient(135deg,#f7971e,#ffd200);}
-  .ic.c7{background:linear-gradient(135deg,#2fc98a,#7be0c2);}
-  .mt{flex:1} .t{font-weight:700;font-size:15px;} .d{color:var(--mut);font-size:12.5px;line-height:1.35;margin-top:2px;}
+  .icbox{width:44px;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none;background:#EAF1FF;color:var(--acc);}
+  .mt{flex:1} .t{font-weight:700;font-size:14.5px;} .d{color:var(--mut);font-size:12.5px;line-height:1.3;margin-top:2px;}
   .arr{color:#bcc7db;font-size:20px;flex:none;}
-  .searchRow{display:flex;gap:10px;margin-bottom:12px;}
-  .searchWrap{flex:1;position:relative;}
-  .searchWrap input{width:100%;background:#fff;border:1px solid var(--bd);border-radius:13px;font-size:14px;padding:13px 14px 13px 40px;outline:none;}
+
+  /* Поиск и фильтры */
+  .searchWrap{position:relative;margin-bottom:12px;}
+  .searchWrap input{width:100%;background:#fff;border:1px solid var(--bd);border-radius:999px;font-size:14px;padding:12px 16px 12px 40px;outline:none;box-shadow:var(--shadow);}
   .searchWrap input:focus{border-color:var(--acc);}
-  .searchWrap .mag{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:#9aa8c0;font-size:16px;}
-  .dice{background:linear-gradient(135deg,#a65bff,#7bd0ff);border:none;border-radius:13px;color:#fff;font-size:13px;font-weight:800;padding:0 14px;cursor:pointer;white-space:nowrap;}
-  .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;-webkit-overflow-scrolling:touch;}
-  .chip{background:#fff;border:1px solid var(--bd);border-radius:22px;color:#5a6880;font-size:12.5px;padding:8px 14px;cursor:pointer;white-space:nowrap;flex:none;}
-  .chip.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;}
+  .searchWrap .mag{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#9aa8c0;font-size:15px;}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:14px;scrollbar-width:none;}
+  .chip{background:#fff;border:1px solid var(--bd);border-radius:999px;color:#5a6880;font-size:12.5px;padding:8px 15px;cursor:pointer;white-space:nowrap;flex:none;box-shadow:var(--shadow);}
+  .chip.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;box-shadow:0 4px 12px rgba(43,107,243,.3);}
+
+  /* Сетка трендов */
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
-  .tr{background:var(--card);border:1px solid var(--bd);border-radius:18px;overflow:hidden;cursor:pointer;box-shadow:0 1px 3px rgba(15,23,42,.05);}
-  .tr:active{transform:scale(.96);}
-  .tr img{width:100%;height:150px;object-fit:cover;display:block;}
-  .tr .wrap{position:relative;}
-  .lk{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.38);backdrop-filter:blur(4px);color:#fff;font-size:11px;font-weight:700;border-radius:20px;padding:3px 9px;}
-  .tr .nm{font-size:13px;font-weight:700;padding:10px 12px 3px;}
-  .tr .tg{color:var(--mut);font-size:11px;padding:0 12px 12px;}
-  .moreBtn{width:100%;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:15px;color:var(--acc);font-size:14px;font-weight:700;padding:14px;cursor:pointer;}
-  .steps{display:flex;flex-direction:column;gap:12px;}
-  .st{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:13px 15px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
-  .q{font-size:13px;font-weight:800;color:var(--acc);margin-bottom:9px;}
+  .tr{position:relative;border-radius:18px;overflow:hidden;cursor:pointer;aspect-ratio:4/5;background:#000;box-shadow:var(--shadow);}
+  .tr:active{transform:scale(.97);}
+  .tr img{width:100%;height:100%;object-fit:cover;display:block;}
+  .tr .grad{position:absolute;inset:0;background:linear-gradient(transparent 40%,rgba(0,0,0,.8));}
+  .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:2;}
+  .tr .cat{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);color:#fff;font-size:9.5px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:3px 9px;z-index:2;}
+  .tr .nm{position:absolute;left:11px;right:46px;bottom:24px;color:#fff;font-size:13px;font-weight:800;line-height:1.2;z-index:2;}
+  .tr .pop{position:absolute;left:11px;bottom:9px;color:#fff;font-size:11px;font-weight:700;opacity:.9;z-index:2;}
+  .moreBtn{width:100%;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:16px;color:var(--acc);font-size:14px;font-weight:700;padding:14px;cursor:pointer;box-shadow:var(--shadow);}
+
+  /* Конструктор — аккордеон */
+  .acc{background:#fff;border-radius:16px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:9px;}
+  .accHead{display:flex;align-items:center;gap:12px;padding:14px 15px;cursor:pointer;}
+  .accHead .a-ic{width:36px;height:36px;border-radius:11px;background:#EAF1FF;color:var(--acc);display:flex;align-items:center;justify-content:center;font-size:18px;flex:none;}
+  .accHead .a-t{flex:1;font-weight:700;font-size:14px;}
+  .accHead .a-arr{color:#bcc7db;font-size:18px;transition:transform .25s;flex:none;}
+  .acc.open .accHead .a-arr{transform:rotate(90deg);}
+  .accBody{max-height:0;overflow:hidden;transition:max-height .3s ease;padding:0 15px;}
+  .acc.open .accBody{max-height:220px;padding:0 15px 14px;}
   .tags{display:flex;flex-wrap:wrap;gap:8px;}
-  .tag{background:#eef2fa;border:1px solid transparent;border-radius:22px;font-size:13px;padding:8px 14px;cursor:pointer;color:#33415e;}
+  .tag{background:#f2f5f9;border:1px solid transparent;border-radius:999px;font-size:12.5px;padding:7px 13px;cursor:pointer;color:#33415e;}
   .tag.on{background:#e8efff;border-color:var(--acc);color:var(--acc);font-weight:700;}
-  .build{background:var(--card);border:1px dashed #c3d1ee;border-radius:14px;color:#33415e;font-size:13px;line-height:1.5;margin-top:13px;padding:13px;min-height:42px;}
-  .big{width:100%;margin-top:13px;background:linear-gradient(135deg,var(--acc),var(--accd));border:none;border-radius:15px;color:#fff;font-size:15.5px;font-weight:800;padding:16px;cursor:pointer;box-shadow:0 8px 18px rgba(47,107,255,.3);}
-  .big:active{transform:scale(.98);} .big:disabled{opacity:.55;}
-  .card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
-  .pl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px;}
-  .pv2{font-size:18px;font-weight:800;}
-  .timer{display:flex;align-items:baseline;gap:8px;margin-top:4px;color:var(--mut);font-size:12.5px;}
-  .planBadge{display:inline-block;background:#eef4ff;color:var(--acc);border-radius:20px;font-size:11px;font-weight:700;padding:4px 10px;margin-top:8px;}
-  .userrow{display:flex;align-items:center;gap:13px;margin-bottom:6px;}
-  .avatar{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#2f6bff,#7a5bff);color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;flex:none;overflow:hidden;}
+  .actorInput{width:100%;background:#f2f5f9;border:1px solid var(--bd);border-radius:13px;font-size:14px;padding:13px;outline:none;margin-bottom:12px;}
+  .actorInput:focus{border-color:var(--acc);background:#fff;}
+  .uploadZone{border:2px dashed #b9cbe8;border-radius:13px;background:#eef4ff;color:#5560a0;text-align:center;padding:14px 12px;cursor:pointer;position:relative;overflow:hidden;margin-bottom:12px;}
+  .uploadZone.hasImg{display:flex;align-items:center;gap:11px;text-align:left;padding:10px;}
+  .uploadZone img.thumb{width:56px;height:56px;border-radius:11px;object-fit:cover;flex:none;}
+  .uploadZone .thtxt .uzttl{font-size:13px;font-weight:700;color:var(--txt);}
+  .uploadZone .chg{color:var(--acc);font-weight:700;font-size:12px;}
+  .uzttl{font-size:14px;font-weight:700;}
+
+  /* Тёмная капсула конструктора */
+  .buildCap{position:fixed;bottom:74px;left:50%;transform:translateX(-50%);width:calc(100% - 32px);max-width:448px;background:#111827;border-radius:16px;padding:14px 16px;z-index:15;box-shadow:0 8px 26px rgba(0,0,0,.4);}
+  .buildCap .bc-lbl{font-size:10.5px;color:#9ca3af;font-weight:800;letter-spacing:.6px;margin-bottom:6px;}
+  .buildCap .bc-tags{color:#e5e7eb;font-size:12.5px;line-height:1.4;margin-bottom:10px;min-height:16px;}
+  .buildCap .bc-btn{width:100%;background:linear-gradient(135deg,var(--acc),var(--accd));border:none;border-radius:12px;color:#fff;font-size:14px;font-weight:800;padding:12px;cursor:pointer;}
+  .hidden{display:none!important;}
+
+  /* Баннер когда конструктор пуст */
+  .capSpacer{height:110px;}
+
+  /* Кнопка */
+  .big{width:100%;margin-top:12px;background:var(--acc);border:none;border-radius:15px;color:#fff;font-size:15px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 18px rgba(43,107,243,.3);}
+
+  /* Профиль */
+  .card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:var(--shadow);}
+  .userrow{display:flex;align-items:center;gap:13px;}
+  .avatar{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#2B6BF3,#7a5bff);color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;flex:none;overflow:hidden;}
   .avatar img{width:100%;height:100%;object-fit:cover;}
   .uname{font-size:11px;color:var(--mut);margin-top:2px;}
-  .ref{background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:13px;font-weight:700;padding:12px;margin-top:12px;word-break:break-all;cursor:pointer;}
-  .refRow{display:flex;gap:9px;margin-top:12px;}
-  .refRow .btn2{flex:1;background:var(--acc);color:#fff;border:none;border-radius:11px;padding:11px;font-size:12.5px;font-weight:700;cursor:pointer;}
-  .refRow .btn2.gray{background:#e8efff;color:var(--acc);}
-  .tarr{display:flex;flex-direction:column;gap:11px;}
-  .tc{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:14px 15px;display:flex;align-items:center;gap:12px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
-  .tc .days{font-size:15px;font-weight:800;flex:1;} .tc .pr{font-size:15px;color:var(--acc);font-weight:800;}
+  .pl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px;}
+  .pv2{font-size:17px;font-weight:800;}
+  .planBadge{display:inline-block;background:#eef4ff;color:var(--acc);border-radius:999px;font-size:11px;font-weight:700;padding:4px 10px;margin-top:8px;}
+  .ref{background:#eef4ff;border:1px solid #cdddfe;border-radius:12px;color:var(--acc);font-size:12.5px;font-weight:700;padding:11px;margin-top:11px;word-break:break-all;cursor:pointer;}
+  .tarr{display:flex;flex-direction:column;gap:10px;}
+  .tc{background:var(--card);border-radius:16px;padding:14px 15px;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);}
+  .tc .days{font-size:15px;font-weight:800;flex:1;} .tc .pr{font-size:14px;color:var(--acc);font-weight:800;}
   .tc .btn{background:var(--acc);color:#fff;border:none;border-radius:12px;padding:10px 13px;font-size:12.5px;font-weight:700;cursor:pointer;flex:none;}
   .payrow{display:none;align-items:center;gap:12px;margin-top:12px;}
   .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:12.5px;font-weight:700;padding:11px;cursor:pointer;word-break:break-all;text-decoration:none;text-align:center;}
-  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
+
+  /* Нижняя навигация */
+  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.97);backdrop-filter:blur(14px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
   .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:6px 0;}
   .tab span{display:block;font-size:20px;margin-bottom:2px;}
   .tab.on{color:var(--acc);}
-  .hidden{display:none!important;}
-  .inp{background:#fff;border:1px solid var(--bd);border-radius:14px;font-size:14px;padding:14px;outline:none;width:100%;}
-  .inp:focus{border-color:var(--acc);}
-  .backlink{color:var(--acc);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-bottom:12px;}
-  .modal{position:fixed;inset:0;z-index:20;background:rgba(15,23,42,.5);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;}
+
+  /* Модалка */
+  .modal{position:fixed;inset:0;z-index:25;background:rgba(15,23,42,.5);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;}
   .modal.open{display:flex;}
   .sheet{background:var(--bg);width:100%;max-width:480px;max-height:92vh;overflow-y:auto;border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));}
+  .backlink{color:var(--acc);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-bottom:12px;}
   .stylePreview{width:100%;height:210px;object-fit:cover;border-radius:16px;display:block;}
   .styleTitle{font-size:17px;font-weight:800;margin-top:10px;}
-  .styleDesc{color:var(--mut);font-size:12.5px;margin:3px 0;line-height:1.4;}
   .stylePrompt{background:#eef2fa;border-radius:10px;color:#33415e;font-size:12px;padding:9px 11px;margin:8px 0;line-height:1.4;}
-  .uploadZone{border:2px dashed #b9cbe8;border-radius:16px;background:#eef4ff;color:#5560a0;text-align:center;padding:20px 12px;cursor:pointer;position:relative;overflow:hidden;margin-top:12px;}
-  .uploadZone .uzttl{font-size:15px;font-weight:700;}
-  .uploadZone .uzsub{font-size:12px;margin-top:4px;opacity:.7;}
-  .uploadZone.hasImg{display:flex;align-items:center;gap:12px;text-align:left;padding:12px;}
-  .uploadZone img.thumb{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;}
-  .uploadZone .chg{color:var(--acc);font-weight:700;font-size:12px;}
+  .styleDesc{color:var(--mut);font-size:12.5px;margin:3px 0;line-height:1.4;}
+  .inp{background:#fff;border:1px solid var(--bd);border-radius:14px;font-size:14px;padding:13px;outline:none;width:100%;}
+  .inp:focus{border-color:var(--acc);}
   .field{margin-top:11px;}
   .field label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-bottom:5px;}
 
-  /* ===== Оверлей загрузки с прогресс-баром ===== */
-  .overlay{position:fixed;inset:0;z-index:60;background:rgba(242,245,251,.97);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:24px;}
+  /* Оверлей загрузки (прогресс) */
+  .overlay{position:fixed;inset:0;z-index:60;background:rgba(242,245,249,.97);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:24px;}
   .overlay.open{display:flex;}
   .loadBox{width:100%;max-width:400px;text-align:center;}
-  .loadTitle{font-size:17px;font-weight:800;color:var(--txt);margin-bottom:6px;}
-  .loadSub{font-size:13px;color:var(--mut);margin-bottom:28px;}
+  .loadTitle{font-size:17px;font-weight:800;margin-bottom:6px;}
+  .loadSub{font-size:13px;color:var(--mut);margin-bottom:26px;}
   .pct{font-size:42px;font-weight:800;color:var(--acc);letter-spacing:-1px;margin-bottom:14px;font-variant-numeric:tabular-nums;}
   .pbar{width:100%;height:12px;border-radius:999px;background:#e3eaf6;overflow:hidden;position:relative;margin-bottom:26px;}
-  .pbar .fill{position:absolute;top:0;left:0;height:100%;border-radius:999px;width:0%;transition:width .4s ease;background:linear-gradient(90deg,#2f6bff,#7a5bff,#2f9e6e);overflow:hidden;}
-  .pbar .fill::after{content:'';position:absolute;top:0;left:-60%;height:100%;width:40%;border-radius:999px;
-    background:linear-gradient(105deg,transparent,rgba(255,255,255,.7),transparent);
-    animation:shimmer 1.6s infinite;}
+  .pbar .fill{position:absolute;top:0;left:0;height:100%;border-radius:999px;width:0%;transition:width .4s ease;background:linear-gradient(90deg,#2B6BF3,#7a5bff,#2f9e6e);overflow:hidden;}
+  .pbar .fill::after{content:'';position:absolute;top:0;left:-60%;height:100%;width:40%;border-radius:999px;background:linear-gradient(105deg,transparent,rgba(255,255,255,.7),transparent);animation:shimmer 1.6s infinite;}
   @keyframes shimmer{0%{left:-60%}100%{left:130%}}
-  .steps{display:flex;flex-direction:column;gap:12px;text-align:left;}
+  .steps{display:flex;flex-direction:column;gap:10px;text-align:left;}
   .stp{display:flex;align-items:center;gap:12px;padding:9px 13px;border-radius:13px;background:#fff;border:1px solid var(--bd);color:var(--mut);}
   .stp .sp-ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;background:#eef2fa;flex:none;}
-  .stp .sp-t{font-size:13.5px;font-weight:700;color:var(--txt);}
+  .stp .sp-t{font-size:13px;font-weight:700;color:var(--txt);}
   .stp .sp-p{margin-left:auto;font-size:12px;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums;}
   .stp.done{background:#f0f7ff;border-color:#cdddfe;}
   .stp.done .sp-ic{background:var(--acc);color:#fff;}
-  .stp.active{background:#e8efff;border-color:var(--acc);box-shadow:0 4px 12px rgba(47,107,255,.15);}
+  .stp.active{background:#e8efff;border-color:var(--acc);box-shadow:0 4px 12px rgba(43,107,243,.15);}
   .stp.active .sp-ic{background:var(--acc);color:#fff;animation:pulse 1.4s infinite;}
   @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
-  /* ===== Оверлей результата ===== */
   .resultBox{width:100%;max-width:400px;text-align:center;}
   .resTitle{font-size:18px;font-weight:800;margin-bottom:4px;}
   .resSub{font-size:13px;color:var(--mut);margin-bottom:20px;}
@@ -133,86 +159,62 @@
 <div class="bar">
   <div class="top">
     <div class="logo">NB</div>
-    <div><div class="ttl">NeuroBot AI</div><div class="sub">генератор фото и аватарок</div></div>
-    <button class="wallet" onclick="tab('profil')">💎 <span id="days">7 дн.</span></button>
+    <div><div class="ttl">NeuroBot AI</div></div>
+    <div class="tright">
+      <button class="wallet" onclick="tab('profil')">💎 <span id="days">7 дн.</span></button>
+      <button class="plus" onclick="tab('profil')">+</button>
+    </div>
   </div>
 </div>
 
-<!-- Создать -->
+<!-- ===== Вкладка 1: Создать ===== -->
 <div class="panel page" id="pg-create">
-  <div class="h2">Что создаём?</div>
-  <div class="row" onclick="openMode('photo')"><div class="ic c1">📸</div><div class="mt"><div class="t">Фото по описанию</div><div class="d">студийные фотосессии, арты по тексту</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('ephoto')"><div class="ic c2">🖼</div><div class="mt"><div class="t">Стилизация вашего фото</div><div class="d">выбери стиль и примени к своему снимку</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('outfit')"><div class="ic c3">🎭</div><div class="mt"><div class="t">Смена образа и одежды</div><div class="d">примери новый образ / гардероб</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('avatar')"><div class="ic c4">🎨</div><div class="mt"><div class="t">Аватарка для соцсетей</div><div class="d">красивая аватарка в один тап</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="tab('build')"><div class="ic c5">🧩</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">собери кадр по тапам</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('word')"><div class="ic c6">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">реферат, договор или заявление</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('horo')"><div class="ic c7">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">прогноз, прожарка и совместимость</div></div><div class="arr">›</div></div>
+  <div class="heroStrip">
+    <div class="heroCard" onclick="openHero(0)"><img src="/static/preview_1.jpg" alt=""/><div class="cap">Селфи снизу в шоколадной шубе</div></div>
+    <div class="heroCard" onclick="openHero(1)"><img src="/static/preview_2.jpg" alt=""/><div class="cap">Половинки лиц</div></div>
+    <div class="heroCard" onclick="openHero(2)"><img src="/static/preview_3.jpg" alt=""/><div class="cap">Селфи пары в снежном лесу</div></div>
+  </div>
+  <div class="h2">✨ Что создаём</div>
+  <div class="row" onclick="openMode('photo')"><div class="icbox">📸</div><div class="mt"><div class="t">Фото</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('copy_style')"><div class="icbox">🖼</div><div class="mt"><div class="t">Промпт из картинки</div><div class="d">Повторить образ с любой картинки на своём фото</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">Соберите кадр по тапам</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('word')"><div class="icbox">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">Реферат, договор или план за 5 секунд</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('horo')"><div class="icbox">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">Прогноз по знаку зодиака и игры</div></div><div class="arr">›</div></div>
 </div>
 
-<!-- 1200+ стилей -->
+<!-- ===== Вкладка 2: Тренды ===== -->
 <div class="panel page hidden" id="pg-trends">
-  <div class="h2">Каталог 1 200+ идей <small>готовые образы</small></div>
-  <div class="searchRow">
-    <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 1 200+ образов..." oninput="onSearch(this.value)"/></div>
-    <button class="dice" onclick="randomStyle()">🎲 Образ</button>
-  </div>
+  <div class="h2">🔥 Тренды</div>
+  <div class="subtitle">Выберите стиль и загрузите своё фото — получите себя в этом образе</div>
+  <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 1200+ фотосессий..." oninput="onSearch(this.value)"/></div>
   <div class="chips" id="catChips"></div>
   <div class="grid" id="trendGrid"></div>
   <button class="moreBtn" id="moreBtn" onclick="loadMore()">Показать ещё 24 стиля</button>
 </div>
 
-<!-- Конструктор -->
+<!-- ===== Вкладка 3: Конструктор ===== -->
 <div class="panel page hidden" id="pg-build">
-  <div class="h2">Конструктор промптов <small>собери кадр по тапам</small></div>
-  <div class="steps">
-    <div class="st"><div class="q">1. Стиль</div><div class="tags">
-      <div class="tag" onclick="pick('style','Фотореализм',this)">Фотореализм</div>
-      <div class="tag" onclick="pick('style','Аниме',this)">Аниме</div>
-      <div class="tag" onclick="pick('style','Киберпанк',this)">Киберпанк</div>
-      <div class="tag" onclick="pick('style','3D Pixar',this)">3D Pixar</div>
-      <div class="tag" onclick="pick('style','Гламур Y2K',this)">Гламур Y2K</div>
-    </div></div>
-    <div class="st"><div class="q">2. Образ / Одежда</div><div class="tags">
-      <div class="tag" onclick="pick('outf','Вечернее платье',this)">Вечернее платье</div>
-      <div class="tag" onclick="pick('outf','Костюм',this)">Костюм</div>
-      <div class="tag" onclick="pick('outf','Шуба',this)">Шуба</div>
-      <div class="tag" onclick="pick('outf','Спортивный стиль',this)">Спорт</div>
-      <div class="tag" onclick="pick('outf','Джинсы и свитер',this)">Кэжуал</div>
-    </div></div>
-    <div class="st"><div class="q">3. Локация</div><div class="tags">
-      <div class="tag" onclick="pick('loc','Зимний лес',this)">Зимний лес</div>
-      <div class="tag" onclick="pick('loc','Ночной город',this)">Ночной город</div>
-      <div class="tag" onclick="pick('loc','Студия',this)">Студия</div>
-      <div class="tag" onclick="pick('loc','Космос',this)">Космос</div>
-      <div class="tag" onclick="pick('loc','Пляж',this)">Пляж</div>
-    </div></div>
-    <div class="st"><div class="q">4. Свет</div><div class="tags">
-      <div class="tag" onclick="pick('light','Неон',this)">Неон</div>
-      <div class="tag" onclick="pick('light','Закат',this)">Закат</div>
-      <div class="tag" onclick="pick('light','Мягкий студийный',this)">Студийный</div>
-      <div class="tag" onclick="pick('light','Золотой час',this)">Золотой час</div>
-    </div></div>
-    <div class="st"><div class="q">5. Настроение</div><div class="tags">
-      <div class="tag" onclick="pick('mood','Эпично',this)">Эпично</div>
-      <div class="tag" onclick="pick('mood','Нежно',this)">Нежно</div>
-      <div class="tag" onclick="pick('mood','Смешно',this)">Смешно</div>
-      <div class="tag" onclick="pick('mood','Таинственно',this)">Таинственно</div>
-    </div></div>
-    <div class="st"><div class="q">Ваше фото (необязательно)</div>
-      <div class="uploadZone" id="buildUpload" onclick="document.getElementById('buildFile').click()">
-        <div class="dropHint"><span class="uzttl">📷 Прикрепить своё фото</span><span class="uzsub">улучшим по выбранным стилям</span></div>
-      </div>
-      <input type="file" id="buildFile" accept="image/*" style="display:none" onchange="onBuildFile(this)"/>
-    </div>
+  <div class="h2">🎚 Конструктор</div>
+  <div class="subtitle">Соберите кадр по тапам — мы превратим его в профессиональный промпт</div>
+  <input class="actorInput" id="buildActor" placeholder="Кто/что в кадре (например: девушка 25 лет)..."/>
+  <div class="uploadZone" id="buildUpload" onclick="document.getElementById('buildFile').click()">
+    <div class="uzttl">📷 Прикрепить своё фото</div>
   </div>
-  <div class="build" id="build">🧩 Собери стиль, образ, локацию, свет и настроение</div>
-  <button class="big" onclick="sendBuild()">🚀 Сгенерировать</button>
+  <input type="file" id="buildFile" accept="image/*" style="display:none" onchange="onBuildFile(this)"/>
+  <div id="accWrap"></div>
+  <div class="capSpacer"></div>
 </div>
 
-<!-- Профиль -->
+<!-- тёмная капсула конструктора -->
+<div class="buildCap" id="buildCap" style="display:none">
+  <div class="bc-lbl" id="bcLbl">СОБРАНО • 0 КОМПОНЕНТ(ОВ)</div>
+  <div class="bc-tags" id="bcTags">Выберите параметры выше...</div>
+  <button class="bc-btn" onclick="sendBuild()">🚀 Сгенерировать</button>
+</div>
+
+<!-- ===== Вкладка 4: Профиль ===== -->
 <div class="panel page hidden" id="pg-profil">
-  <div class="h2">Профиль</div>
+  <div class="h2">👤 Профиль</div>
   <div class="card">
     <div class="userrow">
       <div class="avatar" id="avatar">NB</div>
@@ -220,21 +222,16 @@
     </div>
   </div>
   <div class="card">
-    <div class="pl">Статус подписки</div>
+    <div class="pl">Остаток подписки</div>
     <div class="pv2" id="planTxt">—</div>
-    <div class="timer" id="remTxt"></div>
     <div class="planBadge" id="planBadge"></div>
   </div>
   <div class="card">
     <div class="pl">🎁 +3 дня за каждого друга</div>
     <div class="pv2" id="refCount">Приглашено: 0</div>
-    <div class="ref" id="reflink" onclick="copyRef()">загрузка ссылки...</div>
-    <div class="refRow">
-      <button class="btn2" onclick="copyRef()">📋 Скопировать</button>
-      <button class="btn2 gray" onclick="shareRef()">📤 Отправить другу</button>
-    </div>
+    <div class="ref" id="reflink" onclick="copyRef()">загрузка...</div>
   </div>
-  <div class="h2" style="margin-top:6px;">Тарифы</div>
+  <div class="h2" style="margin-top:4px;">Тарифы</div>
   <div class="tarr">
     <div class="tc"><div class="days">⚡ 7 дней</div><div class="pr" id="p7">99 ₽</div><button class="btn" onclick="pay('7d')">💳 Оплатить</button></div>
     <div class="tc"><div class="days">🔥 30 дней</div><div class="pr" id="p30">249 ₽</div><button class="btn" onclick="pay('30d')">💳 Оплатить</button></div>
@@ -245,11 +242,12 @@
 
 <div class="nav">
   <div class="tab on" onclick="tab('create')"><span>✨</span>Создать</div>
-  <div class="tab" onclick="tab('trends')"><span>🔥</span>1200+ стилей</div>
-  <div class="tab" onclick="tab('build')"><span>🧩</span>Конструктор</div>
+  <div class="tab" onclick="tab('trends')"><span>🔥</span>Тренды</div>
+  <div class="tab" onclick="tab('build')"><span>🎚</span>Конструктор</div>
   <div class="tab" onclick="tab('profil')"><span>👤</span>Профиль</div>
 </div>
 
+<!-- Модалка запуска -->
 <div class="modal" id="modal">
   <div class="sheet">
     <span class="backlink" onclick="closeModal()">← Назад</span>
@@ -258,22 +256,22 @@
     <div class="stylePrompt" id="mPrompt"></div>
     <div class="styleDesc" id="mDesc"></div>
     <div class="uploadZone" id="uploadZone" onclick="document.getElementById('file_input').click()">
-      <div class="dropHint" id="dropHint"><span class="uzttl">📷 Нажмите, чтобы вставить ваше фото (необязательно)</span><span class="uzsub">JPG или PNG</span></div>
+      <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото (необязательно)</div>
     </div>
     <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile(this)"/>
-    <div class="field"><label>Доп. пожелания (необязательно)</label><input class="inp" id="lp" placeholder="Уточни детали..."/></div>
-    <button class="big" onclick="go()">🚀 Сгенерировать в боте</button>
+    <div class="field"><label>Уточнение</label><input class="inp" id="lp" placeholder="Уточните детали..."/></div>
+    <button class="big" onclick="go()">🚀 Сгенерировать</button>
   </div>
 </div>
 
-<!-- Оверлей загрузки с прогресс-баром -->
+<!-- Оверлей загрузки -->
 <div class="overlay" id="loadingOverlay">
   <div class="loadBox">
-    <div class="loadTitle" id="loadTitle">🎨 Создаём ваше изображение</div>
-    <div class="loadSub" id="loadSub" >Нейросеть NeuroBot в работе, пару секунд...</div>
+    <div class="loadTitle" id="loadTitle">🎨 Создаём ваше фото</div>
+    <div class="loadSub" id="loadSub">Нейросеть NeuroBot в работе...</div>
     <div class="pct" id="loadPct">0%</div>
     <div class="pbar"><div class="fill" id="loadFill"></div></div>
-    <div class="steps" id="loadSteps">
+    <div class="steps">
       <div class="stp" id="stp0"><div class="sp-ic">🔍</div><div class="sp-t">Анализ запроса и фото</div><div class="sp-p">0%</div></div>
       <div class="stp" id="stp1"><div class="sp-ic">🎨</div><div class="sp-t">Композиция и стиль</div><div class="sp-p">25%</div></div>
       <div class="stp" id="stp2"><div class="sp-ic">✨</div><div class="sp-t">Прорисовка деталей 8K</div><div class="sp-p">55%</div></div>
@@ -298,7 +296,7 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
-if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#f2f5fb'); tg.setBackgroundColor('#f2f5fb'); }
+if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#F2F5F9'); tg.setBackgroundColor('#F2F5F9'); }
 var init = (tg && tg.initDataUnsafe) || {};
 var T_USER = (init.user || {});
 var launchMode = 'ephoto';
@@ -306,102 +304,71 @@ var activeStyle = null;
 var userPhotoFile = null;
 var buildPhotoFile = null;
 
-/* ======== Каталог 1 200+ стилей ======== */
+/* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
+var HEROES = [
+  {img:'/static/preview_1.jpg', prompt:'realistic selfie of a woman in chocolate fur coat in winter snow, outdoor natural light, DSLR'},
+  {img:'/static/preview_2.jpg', prompt:'realistic black and white split face studio portrait man and woman, dramatic light'},
+  {img:'/static/preview_3.jpg', prompt:'realistic romantic couple selfie in snowy winter forest, warm coats, daylight'}
+];
 var SUBJECTS = [
-  {n:'Неоновый киберпанк-портрет', cat:'Образы и одежда'}, {n:'Аниме-аватарка', cat:'Аватарки'},
-  {n:'Студийный гламур Y2K', cat:'Фотосессии'}, {n:'Полулица: real + аниме', cat:'Аватарки'},
-  {n:'Селфи в зимнем лесу', cat:'Фотосессии'}, {n:'Шуба и студийный портрет', cat:'Образы и одежда'},
-  {n:'Принцесса в замке', cat:'Кино и игры'}, {n:'Космический герой', cat:'Кино и игры'},
-  {n:'Пиксель-арт герой', cat:'Арт и 3D'}, {n:'3D Pixar персонаж', cat:'Арт и 3D'},
-  {n:'Закат на пляже', cat:'Путешествия'}, {n:'Платье на красной дорожке', cat:'Образы и одежда'},
-  {n:'Винтажный ретро', cat:'Фотосессии'}, {n:'Рыцарь в доспехах', cat:'Кино и игры'},
-  {n:'Спортивный стиль', cat:'Образы и одежда'}, {n:'Новогодний образ', cat:'Праздники'},
-  {n:'Рождественская ёлка', cat:'Праздники'}, {n:'Кофейня и уют', cat:'Путешествия'},
-  {n:'Галактика и звёзды', cat:'Арт и 3D'}, {n:'Подводный мир', cat:'Арт и 3D'},
-  {n:'Весенняя фотосессия', cat:'Фотосессии'}, {n:'Летний пляжный образ', cat:'Путешествия'},
-  {n:'Классический деловой костюм', cat:'Образы и одежда'}, {n:'Фэнтези-эльфийка', cat:'Кино и игры'},
-  {n:'Самурай', cat:'Кино и игры'}, {n:'Машина и неон', cat:'Арт и 3D'},
-  {n:'Хэллоуин', cat:'Праздники'}, {n:'День рождения', cat:'Праздники'},
-  {n:'Свитер и чай у окна', cat:'Фотосессии'}, {n:'Хай-тек робот', cat:'Арт и 3D'},
-  {n:'Золотая осень', cat:'Путешествия'}, {n:'Горный поход', cat:'Путешествия'},
-  {n:'Туристический отпуск', cat:'Путешествия'}, {n:'Невесты и свадьба', cat:'Праздники'},
-  {n:'Гламурная блондинка', cat:'Аватарки'}, {n:'Брутальный мужской портрет', cat:'Фотосессии'},
-  {n:'неоновая аватарка', cat:'Аватарки'}, {n:'Ретро 80-х', cat:'Арт и 3D'},
-  {n:'Кибер-самурай', cat:'Кино и игры'}, {n:'Многонациональная мозаика', cat:'Аватарки'}
+  {n:'Селфи в шоколадной шубе', cat:'Пара'},{n:'Полулица (до/после)', cat:'Портреты'},
+  {n:'Селфи пары в снежном лесу', cat:'Пара'},{n:'Студийный портрет пары в чёрном', cat:'Пара'},
+  {n:'День рождения со свечами', cat:'Домашние'},{n:'Ребёнок украшает ёлку', cat:'Детские'},
+  {n:'У чёрной машины', cat:'Авто'},{n:'Тренч и кофе в городе', cat:'Уличные'},
+  {n:'Закат у моря', cat:'На природе'},{n:'Чай у окна в дождь', cat:'Домашние'},
+  {n:'Вид на горы летом', cat:'Путешествия'},{n:'Крупный план красоты', cat:'Портреты'}
 ];
-var STYLES = [
-  {n:'photorealistic', cat:'Фотореализм'}, {n:'anime style', cat:'Аниме'}, {n:'cyberpunk', cat:'Киберпанк'},
-  {n:'3D render Pixar', cat:'3D'}, {n:'glamour Y2K', cat:'Гламур'}, {n:'oil painting', cat:'Арт'},
-  {n:'watercolor', cat:'Арт'}, {n:'vaporwave', cat:'Ретро'}, {n:'film noir', cat:'Ретро'},
-  {n:'studio fashion photography', cat:'Фотосессии'}, {n:'cinematic lighting', cat:'Кино'},
-  {n:'fantasy art', cat:'Фэнтези'}, {n:'sci-fi', cat:'Фантастика'}, {n:'minimalist', cat:'Дизайн'},
-  {n:'claymation', cat:'3D'}, {n:'pixel art', cat:'Пиксель'}, {n:'vintage kodak', cat:'Ретро'},
-  {n:'golden hour glow', cat:'Свет'}, {n:'neon city', cat:'Киберпанк'}, {n:'pastel dream', cat:'Нежность'}
+var VARIANTS = [
+  'в осеннем городе','в зимнем парке','на закате у озера','в студии с боке','на крыше','у окна с неоном',
+  'на фоне архитектуры','на пляже','в кафе','на крыльце','среди деревьев','у стены с текстурами',
+  'в машине','у фонаря','в соборе','на мосту','в парке аттракционов','у зеркала','в холле отеля','на фреске'
 ];
-var LIGHTS = ['golden hour','studio softlight','neon glow','dramatic rim light','candlelight','overcast','sunset backlight','midnight blue'];
-var EPOCHS = ['2020s','1950s','1980s','future 2100','medieval','roaring 20s','ancient rome','cyber 2200'];
-var QUALITY = 'photorealistic, 8k, ultra-detailed, sharp focus, no artifacts, no watermark';
-var CATS = ['Все (1200+)','Фотосессии','Аватарки','Образы и одежда','Путешествия','Кино и игры','Арт и 3D','Праздники'];
-var CAT_RE = { 'Фотосессии':'Фотосессии','Аватарки':'Аватарки','Образы и одежда':'Образы и одежда','Путешествия':'Путешествия','Кино и игры':'Кино и игры','Арт и 3D':'Арт и 3D','Праздники':'Праздники' };
-/* 40 субъектов × 30 вариаций = 1200 стилей */
+var CAMERAS = ['shot on Canon EOS R5, 85mm f1.8','shot on Sony A7III, 35mm','shot on Fujifilm X100V','shot on Leica M11, 50mm','DSLR, 85mm portrait lens','medium format, 90mm'];
+var LIGHTING = ['soft natural light','golden hour','studio softbox','neon accent','window light','rim light','overcast diffused light','warm ambient'];
+var STYLES = ['photorealistic','editorial fashion','street photography','documentary','glamour','candid','vintage film','minimalist'];
+var QUALITY = 'photorealistic, ultra-realistic skin texture, 8k, sharp focus, natural colors, no filters, no watermark, no anime, no cartoon';
+
+var CATS = ['Все','Избранное','Женские','Мужские','Детские','Пара','Общие','Путешествия','Студийные','Домашние','Уличные','На природе','Портреты','Авто'];
+var CAT_MAP = {
+  'Селфи в шоколадной шубе':'Женские','Полулица (до/после)':'Портреты','Селфи пары в снежном лесу':'Пара',
+  'Студийный портрет пары в чёрном':'Пара','День рождения со свечами':'Домашние','Ребёнок украшает ёлку':'Детские',
+  'У чёрной машины':'Авто','Тренч и кофе в городе':'Уличные','Закат у моря':'На природе',
+  'Чай у окна в дождь':'Домашние','Вид на горы летом':'Путешествия','Крупный план красоты':'Женские'
+};
+/* tag-подпись на карточке (короткая категория) */
+var SUBJ_TAG = {
+  'Селфи в шоколадной шубе':'ДЛЯ ЖЕНЩИН','Полулица (до/после)':'ПОРТРЕТ','Селфи пары в снежном лесу':'ПАРА',
+  'Студийный портрет пары в чёрном':'ПАРА','День рождения со свечами':'ДОМАШНЕЕ','Ребёнок украшает ёлку':'ДЕТСКОЕ',
+  'У чёрной машины':'АВТО','Тренч и кофе в городе':'УЛИЧНЫЙ','Закат у моря':'ПРИРОДА',
+  'Чай у окна в дождь':'ДОМАШНЕЕ','Вид на горы летом':'ПУТЕШЕСТВИЕ','Крупный план красоты':'ДЛЯ ЖЕНЩИН'
+};
+
 var CATALOG = [];
 function buildCatalog(){
   if(CATALOG.length) return;
-  var used = {};
-  var combinations = [];
+  var i=0;
   SUBJECTS.forEach(function(s){
-    LIGHTS.forEach(function(li,lix){
-      STYLES.forEach(function(st,six){
-        var key = s.n + '||' + st.n + '||' + lix;
-        combinations.push({s:s, st:st, li:li, lix:lix, six:six, key:key});
+    VARIANTS.forEach(function(v){
+      CAMERAS.forEach(function(cam,ci){
+        LIGHTING.forEach(function(li,li2){
+          var n = s.n + ', ' + v;
+          var prompt = n + ', ' + s.n + ' style, ' + li + ', ' + cam + ', ' + QUALITY;
+          var img = '/static/preview_' + ((i % 12) + 1) + '.jpg';
+          var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
+          CATALOG.push({img:img, name:n, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ', catF: CAT_MAP[s.n]||'Общие', pop:pops[i%pops.length],
+                        prompt:prompt, fav:false, id:'s'+i, subj:s.n});
+          i++;
+        });
       });
     });
   });
-  // берём репрезентативную выборку сортируя так чтобы 1200+ уникальных
-  // Чтобы гарантировать >1200, комбинируем дополнительно с эпохами и лёгкой вариацией.
-  var extra = [];
-  SUBJECTS.forEach(function(s){
-    EPOCHS.forEach(function(ep,eix){
-      LIGHTS.forEach(function(li,lix){
-        extra.push({s:s, li:li, ep:ep, eix:eix, lix:lix, key: s.n+'|'+ep});
-      });
-    });
-  });
-  var all = combinations.concat(extra);
-  // дедупликация по ключу (без повторов категории-сюжета-стиля)
-  var map = {};
-  all.forEach(function(it){
-    var k = it.s.n + '|' + (it.st?it.st.n:'') + '|' + (it.ep||'') + '|' + it.li;
-    if(!map[k]) map[k] = it;
-  });
-  var arr = Object.keys(map).map(function(k){ return map[k]; });
-  // гарантированно порождаем 1200+ с вариацией качества
-  var out = [];
-  var total = Math.min(Math.max(1240, arr.length), 2000);
-  for(var i=0; i < total; i++){
-    var base = arr[i % arr.length];
-    var styleName = base.st ? base.st.n : 'art';
-    var subj = base.s.n;
-    var light = base.li;
-    var epoch = base.ep || EPOCHS[i % EPOCHS.length];
-    var img = '/static/preview_' + ((i % 12) + 1) + '.jpg';
-    var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
-    var pop = pops[i % pops.length];
-    var cat = base.s.cat;
-    var prompt = subj + ', ' + styleName + ', ' + light + ', ' + epoch + ', ' + QUALITY;
-    var name = subj + ' — ' + capitalize(styleName);
-    if(i < 40) name = subj; // первые — чистые сюжеты
-    out.push({img:img, name:name, cat:cat, pop:pop, prompt:prompt, style:launchStyleFor(i)});
-  }
-  CATALOG = out;
 }
-function launchStyleFor(i){ return (i%2===0) ? 'ephoto' : 'photo'; }
-function capitalize(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
+function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
-var curCat='Все (1200+)', curQ='', shown=0, PAGE=24, filtered=[];
-
+var curCat='Все', curQ='', shown=0, PAGE=24, filtered=[];
 function renderCats(){
-  var c=document.getElementById('catChips');
+  var c=document.getElementById('catChips'); c.innerHTML='';
   CATS.forEach(function(cat){
     var d=document.createElement('div'); d.className='chip'+(cat===curCat?' on':'');
     d.textContent=cat; d.onclick=function(){ curCat=cat; shown=0; document.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on');}); d.classList.add('on'); renderGrid(); };
@@ -409,63 +376,146 @@ function renderCats(){
   });
 }
 function applyFilter(){
+  var favs=getFavs();
   filtered = CATALOG.filter(function(t){
-    if(curCat!=='Все (1200+)' && t.cat!==curCat) return false;
-    if(curQ && (t.name.toLowerCase().indexOf(curQ)<0) && (t.prompt.toLowerCase().indexOf(curQ)<0)) return false;
+    if(curCat==='Избранное'){ if(favs.indexOf(t.id)<0) return false; }
+    else if(curCat!=='Все' && t.catF!==curCat) return false;
+    if(curQ && (t.name.toLowerCase().indexOf(curQ)<0 && t.prompt.toLowerCase().indexOf(curQ)<0)) return false;
     return true;
   });
 }
 function renderGrid(){
   applyFilter();
   var g=document.getElementById('trendGrid'); g.innerHTML='';
+  var favs=getFavs();
   var slice=filtered.slice(0, shown);
   slice.forEach(function(t){
     var c=document.createElement('div'); c.className='tr';
     c.onclick=function(){ openModal(t); };
-    c.innerHTML='<div class="wrap"><img src="'+t.img+'" alt="'+t.name+'" loading="lazy"/><span class="lk">⚡ '+t.pop+'</span></div><div class="nm">'+t.name+'</div><div class="tg">'+t.cat+'</div>';
+    var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
+    c.innerHTML='<img src="'+t.img+'" alt="'+t.name+'" loading="lazy"/><div class="grad"></div>'+
+      '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
+      '<div class="cat">'+t.cat+'</div><div class="nm">'+t.name+'</div><div class="pop">✨ '+t.pop+'</div>';
     g.appendChild(c);
   });
   document.getElementById('moreBtn').style.display = (slice.length < filtered.length) ? '' : 'none';
   document.getElementById('moreBtn').textContent = 'Показать ещё 24 стиля ('+filtered.length+' найдено)';
 }
+function toggleFav(num, el){
+  var id='s'+num;
+  var favs=getFavs();
+  var i=favs.indexOf(id);
+  if(i>=0){ favs.splice(i,1); el.textContent='♡'; }
+  else { favs.push(id); el.textContent='❤️'; }
+  saveFavs(favs);
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+  if(curCat==='Избранное') renderGrid();
+}
 function loadMore(){ shown += PAGE; renderGrid(); }
 function onSearch(v){ curQ=v.toLowerCase(); shown=0; renderGrid(); }
-function randomStyle(){
-  if(!CATALOG.length) buildCatalog();
-  var t = CATALOG[Math.floor(Math.random()*CATALOG.length)];
-  openModal(t);
+function randomStyle(){ if(!CATALOG.length)buildCatalog(); openModal(CATALOG[Math.floor(Math.random()*CATALOG.length)]); }
+
+/* ======== Конструктор (аккордеон 11 категорий) ======== */
+var ACC_CATS = [
+  {ic:'🧍', t:'Поза и действие', opts:['полный рост','сидя','стоя у стены','шагает','смотрит в камеру','оборачивается','улыбается','робко','танцует']},
+  {ic:'👗', t:'Одежда', opts:['платье','брючный костюм','свитер и джинсы','шуба','тренч','вечернее платье','рубашка','спортивный стиль','коктейльное платье']},
+  {ic:'📍', t:'Локация', opts:['студия','городская улица','парк','у моря','в горах','кафе','у дома','на крыше','в лесу','неоновая улица']},
+  {ic:'🕒', t:'Время суток', opts:['утро','день','золотой час','закат','вечер','ночь']},
+  {ic:'💡', t:'Освещение', opts:['мягкий естественный','студийный софтбокс','неон','контровой свет','свет из окна','тёплый ламповый']},
+  {ic:'📷', t:'Камера и объектив', opts:['Canon R5 85mm','Sony A7III 35mm','Fujifilm X100V','Leica M11 50mm','средний формат 90mm','DSLR 50mm']},
+  {ic:'🎞', t:'Плёнка / обработка', opts:['кодак золотой','чёрно-белое','портретная плёнка','вайб 90-х','светлый','тёплый плёночный']},
+  {ic:'⚙️', t:'Настройки камеры', opts:['f/1.8','f/2.8','f/4','боке','глубина резкости','длинная выдержка','ISO 100']},
+  {ic:'🎥', t:'Ракурс', opts:['с уровня глаз','снизу','сверху','в три четверти','профиль','крупный план','общий план']},
+  {ic:'🎨', t:'Стиль фото', opts:['фотореализм','лайфстайл','редакционная мода','стрит','гламур','candid','минимализм','винтаж']},
+  {ic:'🌈', t:'Цвета и настроение', opts:['тёплые тона','холодные тона','пастель','насыщенно','мягкое','уютно','драматично','светло']}
+];
+var accSel = {};
+var accOpenIdx = -1;
+function renderAcc(){
+  var w=document.getElementById('accWrap'); w.innerHTML='';
+  ACC_CATS.forEach(function(cat, idx){
+    var d=document.createElement('div'); d.className='acc'+(accOpenIdx===idx?' open':'');
+    var optsHtml = cat.opts.map(function(o){
+      var on = accSel[cat.t] && accSel[cat.t].indexOf(o)>=0 ? 'on' : '';
+      return '<div class="tag '+on+'" onclick="pickAcc('+JSON.stringify(cat.t)+', '+JSON.stringify(o)+', this)">'+o+'</div>';
+    }).join('');
+    d.innerHTML='<div class="accHead" onclick="toggleAcc('+idx+')"><div class="a-ic">'+cat.ic+'</div><div class="a-t">'+cat.t+'</div><div class="a-arr">›</div></div>'+
+      '<div class="accBody"><div class="tags">'+optsHtml+'</div></div>';
+    w.appendChild(d);
+  });
+}
+function toggleAcc(i){ accOpenIdx = (accOpenIdx===i)?-1:i; renderAcc(); }
+function pickAcc(key, val, el){
+  if(!accSel[key]) accSel[key]=[];
+  var a=accSel[key];
+  var idx=a.indexOf(val);
+  if(idx>=0) a.splice(idx,1); else a.push(val);
+  renderAcc();
+  updateCap();
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+}
+function countSel(){
+  var n=0; Object.keys(accSel).forEach(function(k){ if(accSel[k].length) n+=accSel[k].length; }); return n;
+}
+function updateCap(){
+  var cap=document.getElementById('buildCap');
+  var n=countSel();
+  cap.style.display = n>0 ? '' : 'none';
+  document.getElementById('bcLbl').textContent='СОБРАНО • '+n+' КОМПОНЕНТ(ОВ)';
+  var parts=[];
+  Object.keys(accSel).forEach(function(k){ accSel[k].forEach(function(v){ parts.push(v); }); });
+  var actor=document.getElementById('buildActor').value.trim();
+  var all = actor ? [actor].concat(parts) : parts;
+  document.getElementById('bcTags').textContent = all.length ? all.join(', ') : 'Выберите параметры выше...';
+}
+function sendBuild(){
+  var parts=[];
+  Object.keys(accSel).forEach(function(k){ accSel[k].forEach(function(v){ parts.push(v); }); });
+  var actor=document.getElementById('buildActor').value.trim();
+  var txt=[actor].concat(parts).filter(Boolean).join(', ');
+  if(!txt){ alert('Выберите параметры или напишите, кто в кадре'); return; }
+  var prompt = 'realistic ' + txt + ', ' + QUALITY;
+  if(buildPhotoFile){ userPhotoFile=buildPhotoFile; post({action:'ephoto', prompt:prompt}, true); }
+  else post({action:'photo', prompt:prompt}, false);
+}
+function onBuildFile(input){
+  var f=input.files[0]; if(!f)return;
+  buildPhotoFile=f;
+  var z=document.getElementById('buildUpload');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg'); z.innerHTML='';
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
+  };
+  rd.readAsDataURL(f);
 }
 
-/* ======== Модалка ======== */
-function openModal(t){
-  activeStyle=t;
-  launchMode = t.style || 'ephoto';
-  document.getElementById('mPreview').src=t.img;
-  document.getElementById('mPreview').style.display='block';
-  document.getElementById('mTitle').textContent=t.name;
-  document.getElementById('mPrompt').textContent='Промпт: '+t.prompt;
-  document.getElementById('mDesc').textContent='Примени стиль к своему фото или сгенерируй по описанию.';
-  document.getElementById('uploadZone').style.display='';
-  document.getElementById('lp').value='';
-  resetUpload();
-  document.getElementById('modal').classList.add('open');
-}
+/* ======== Модалка / запуск ======== */
+function openHero(i){ var h=HEROES[i]; launchMode='photo'; activeStyle=h; openModalSheet(h.prompt, h.img, 'Повторить этот стиль', 'Сгенерируй фото в этом стиле — можно добавить своё фото.'); }
 function openMode(mode){
   if(mode==='horo'){ post({action:'horo'},false); return; }
   if(mode==='build'){ tab('build'); return; }
-  launchMode = (mode==='word') ? 'word' : ((mode==='photo') ? 'photo' : 'ephoto');
-  var map={photo:['Фото по описанию','Сгенерирую арт по твоему описанию','Преврати описание в изображение.'],
-           ephoto:['Стилизация вашего фото','Загрузи снимок и выбери стиль','примени стиль к фото'],
-           outfit:['Смена образа и одежды','Примерь новый гардероб','создай образ в новой одежде'],
-           avatar:['Аватарка для соцсетей','Сделай красивую аватарку','создай аватарку для профиля'],
-           word:['Документ Word (.docx)','Соберу документ за 5 сек','опиши документ']};
-  var m=map[mode]||map.photo;
-  document.getElementById('mPreview').style.display='none';
-  document.getElementById('mTitle').textContent=m[0];
-  document.getElementById('mDesc').textContent=m[1];
-  document.getElementById('mPrompt').textContent=m[2];
-  document.getElementById('uploadZone').style.display = (mode==='word'||mode==='photo') ? 'none' : '';
-  document.getElementById('lp').placeholder = (mode==='word') ? 'Реферат, договор, заявление...' : 'Уточни детали...';
+  if(mode==='word'){ openModalSheet(null,null,'Документ Word (.docx)','Реферат, договор или план за 5 секунд', 'word'); return; }
+  if(mode==='copy_style'){ openModalSheet(null,null,'Промпт из картинки','Загрузи чужую картинку-референс и своё фото — повторим образ', 'copy_style'); return; }
+  // photo
+  openModalSheet(null,null,'Фото','По своему снимку или по описанию', 'photo');
+}
+function openModal(t){
+  launchMode = 'ephoto';
+  activeStyle = t;
+  openModalSheet(t.prompt, t.img, t.name, 'Загрузите своё фото — получите себя в этом образе.');
+}
+function openModalSheet(prompt, preview, title, desc, mode){
+  launchMode = mode || (prompt ? 'ephoto' : 'photo');
+  var mp=document.getElementById('mPreview');
+  if(preview){ mp.src=preview; mp.style.display='block'; } else mp.style.display='none';
+  document.getElementById('mTitle').textContent=title;
+  document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : '';
+  document.getElementById('mDesc').textContent=desc||'';
+  var uz=document.getElementById('uploadZone');
+  uz.style.display = (launchMode==='word') ? 'none' : '';
   document.getElementById('lp').value='';
   resetUpload();
   document.getElementById('modal').classList.add('open');
@@ -474,10 +524,8 @@ function closeModal(){ document.getElementById('modal').classList.remove('open')
 function resetUpload(){
   userPhotoFile=null;
   var z=document.getElementById('uploadZone');
-  var dh=document.getElementById('dropHint'); dh.classList.remove('hidden'); dh.style.display='';
   z.classList.remove('hasImg');
-  var t=z.querySelector('.thumb'); if(t)t.remove();
-  var tx=z.querySelector('.thtxt'); if(tx)tx.remove();
+  z.innerHTML='<div class="uzttl">📷 Нажмите, чтобы вставить ваше фото (необязательно)</div>';
 }
 function onFile(input){
   var f=input.files[0]; if(!f)return;
@@ -485,162 +533,91 @@ function onFile(input){
   var z=document.getElementById('uploadZone');
   var rd=new FileReader();
   rd.onload=function(e){
-    z.classList.add('hasImg'); dh_z();
-    if(!z.querySelector('.thumb')){ var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result; z.appendChild(th); }
-    if(!z.querySelector('.thtxt')){ var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>'; z.appendChild(tx); }
-  };
-  function dh_z(){ document.getElementById('dropHint').style.display='none'; }
-  rd.readAsDataURL(f);
-}
-function onBuildFile(input){
-  var f=input.files[0]; if(!f)return;
-  buildPhotoFile=f;
-  var z=document.getElementById('buildUpload');
-  var rd=new FileReader();
-  rd.onload=function(e){
-    z.classList.add('hasImg'); z.style.display='flex';
-    var dh=z.querySelector('.dropHint'); if(dh)dh.style.display='none';
-    if(!z.querySelector('.thumb')){ var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result; z.appendChild(th); }
-    if(!z.querySelector('.thtxt')){ var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>'; z.appendChild(tx); }
+    z.classList.add('hasImg'); z.innerHTML='';
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
   };
   rd.readAsDataURL(f);
 }
-
-var __loadTimer = null;
-var __loadPct = 0;
-
-function showLoading(title, sub){
-  __loadPct = 0;
-  var L = document.getElementById('loadingOverlay');
-  var R = document.getElementById('resultOverlay');
-  R.classList.remove('open');
-  if(title) document.getElementById('loadTitle').textContent = title;
-  if(sub) document.getElementById('loadSub').textContent = sub;
-  [0,1,2,3].forEach(function(i){
-    var s = document.getElementById('stp'+i);
-    s.className = 'stp';
-    s.querySelector('.sp-p').textContent = [0,25,55,85][i] + '%';
-  });
-  document.getElementById('loadPct').textContent = '0%';
-  document.getElementById('loadFill').style.width = '0%';
-  L.classList.add('open');
-  if(tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
-}
-
-function updateProgress(p){
-  __loadPct = Math.min(p, 99);
-  document.getElementById('loadFill').style.width = __loadPct + '%';
-  document.getElementById('loadPct').textContent = __loadPct + '%';
-  // подсветка этапов по порогам
-  var st = [0,25,55,85];
-  var en = [24,54,84,98];
-  for(var i=0;i<4;i++){
-    var s = document.getElementById('stp'+i);
-    var sp = s.querySelector('.sp-p');
-    if(__loadPct > en[i]){
-      s.className = 'stp done';
-      sp.textContent = '✓';
-    } else if(__loadPct >= st[i]){
-      s.className = 'stp active';
-      sp.textContent = __loadPct + '%';
-    } else {
-      s.className = 'stp';
-      sp.textContent = st[i] + '%';
-    }
+function go(){
+  var p=document.getElementById('lp').value.trim();
+  var styleBase = activeStyle ? (activeStyle.prompt||'') : '';
+  if(launchMode==='word'){ if(!p){alert('Опишите документ');return;} post({action:'word',prompt:p},false); return; }
+  if(launchMode==='copy_style'){
+    if(!userPhotoFile){ alert('Загрузите картинку-референс'); return; }
+    var full = (p?p+' | ':'') + (styleBase||'');
+    post({action:'copy_style', prompt:full}, true);
+    return;
   }
+  if(launchMode==='photo'){
+    if(userPhotoFile){ var fp = (p?p+' | ':'') + (styleBase||'') || 'обработай это фото реалистично'; post({action:'ephoto', prompt:fp}, true); }
+    else { var ph2 = p + (styleBase?(' | '+styleBase):''); if(!ph2.trim()){alert('Опишите изображение');return;} post({action:'photo', prompt:ph2}, false); }
+    return;
+  }
+  // ephoto (стиль из тренда)
+  if(!userPhotoFile){ alert('Вставьте своё фото, чтобы применить стиль'); return; }
+  var full2 = (p?p+' | ':'') + styleBase;
+  post({action:'ephoto', prompt:full2}, true);
 }
 
+/* ======== Прогресс / отправка ======== */
+var __loadTimer=null, __loadPct=0;
+function showLoading(title, sub){
+  __loadPct=0;
+  document.getElementById('resultOverlay').classList.remove('open');
+  if(title) document.getElementById('loadTitle').textContent=title;
+  if(sub) document.getElementById('loadSub').textContent=sub;
+  [0,1,2,3].forEach(function(i){ var s=document.getElementById('stp'+i); s.className='stp'; s.querySelector('.sp-p').textContent=[0,25,55,85][i]+'%'; });
+  document.getElementById('loadPct').textContent='0%';
+  document.getElementById('loadFill').style.width='0%';
+  document.getElementById('loadingOverlay').classList.add('open');
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+}
+function updateProgress(p){
+  __loadPct=Math.min(p,99);
+  document.getElementById('loadFill').style.width=__loadPct+'%';
+  document.getElementById('loadPct').textContent=__loadPct+'%';
+  var st=[0,25,55,85], en=[24,54,84,98];
+  for(var i=0;i<4;i++){ var s=document.getElementById('stp'+i); var sp=s.querySelector('.sp-p');
+    if(__loadPct>en[i]){ s.className='stp done'; sp.textContent='✓'; }
+    else if(__loadPct>=st[i]){ s.className='stp active'; sp.textContent=__loadPct+'%'; }
+    else { s.className='stp'; sp.textContent=st[i]+'%'; } }
+}
 function startProgress(){
   clearInterval(__loadTimer);
-  var start = 0;
-  __loadTimer = setInterval(function(){
-    // кривая замедления: быстро в начале, медленнее к 95%
-    start += (95 - __loadPct) * 0.04 + 0.6;
-    if(start >= 95) start = 95;
-    updateProgress(start);
-    if(start >= 95) clearInterval(__loadTimer);
-  }, 160);
+  __loadTimer=setInterval(function(){ __loadPct += (95-__loadPct)*0.04+0.6; if(__loadPct>=95)__loadPct=95; updateProgress(__loadPct); if(__loadPct>=95)clearInterval(__loadTimer); },160);
 }
-
 function finishLoading(success){
-  clearInterval(__loadTimer);
-  updateProgress(100);
-  var L = document.getElementById('loadingOverlay');
-  var R = document.getElementById('resultOverlay');
+  clearInterval(__loadTimer); updateProgress(100);
   setTimeout(function(){
-    L.classList.remove('open');
+    document.getElementById('loadingOverlay').classList.remove('open');
     if(success){
-      // превью результата: стиль/модалка как референс
-      var img = document.getElementById('resImg');
-      var src = null;
-      var mv = document.getElementById('mPreview');
-      if(mv && mv.src && mv.style.display !== 'none'){ src = mv.src; }
-      else if(activeStyle && activeStyle.img){ src = activeStyle.img; }
-      if(src) img.src = src;
-      R.classList.add('open');
-      if(tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    } else {
-      if(tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
-      alert('Не удалось сгенерировать изображение. Попробуй ещё раз.');
-    }
-  }, 500);
+      var img=document.getElementById('resImg'); var mv=document.getElementById('mPreview');
+      var src = (mv && mv.src && mv.style.display!=='none') ? mv.src : (activeStyle && activeStyle.img ? activeStyle.img : '');
+      if(src) img.src=src;
+      document.getElementById('resultOverlay').classList.add('open');
+      if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } else { if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error'); alert('Не удалось сгенерировать. Попробуйте ещё раз.'); }
+  },500);
 }
-
 function post(payload, withFile){
   var fd=new FormData();
   fd.append('user_id', String(T_USER.id||0));
   for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
   var f = withFile ? (userPhotoFile || buildPhotoFile) : null;
   if(f) fd.append('photo', f);
-  // закрываем модалку выбора, показываем загрузку
   document.getElementById('modal').classList.remove('open');
-  showLoading('🎨 Создаём ваше изображение', 'Нейросеть NeuroBot в работе, пару секунд...');
+  showLoading('🎨 Создаём ваше фото','Нейросеть NeuroBot в работе...');
   startProgress();
   fetch('/api/webapp_run',{method:'POST',body:fd})
-    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ return {ok:r.ok, j:j}; }); })
-    .then(function(res){
-      finishLoading(!!res.ok);
-    })
+    .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
+    .then(function(res){ finishLoading(!!res.ok); })
     .catch(function(){ finishLoading(false); });
 }
-function again(){
-  document.getElementById('resultOverlay').classList.remove('open');
-  // вернуться к каталогу
-  tab('trends');
-}
-function openInChat(){
-  document.getElementById('resultOverlay').classList.remove('open');
-  closeMe();
-}
-function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 250); }
-
-function go(){
-  var p=document.getElementById('lp').value.trim();
-  var styleBase = activeStyle ? activeStyle.prompt : '';
-  var f = userPhotoFile;
-  if(launchMode==='word'){ if(!p){alert('Опиши документ');return;} post({action:'word',prompt:p},false); return; }
-  if(launchMode==='photo'){ var ph = p + (styleBase?(' | '+styleBase):''); if(!ph.trim()){alert('Опиши картинку');return;} post({action:'photo',prompt:ph},false); return; }
-  // ephoto / outfit / avatar
-  if(!f){ alert('Вставь своё фото (или выбери «Фото по описанию» в Создать)'); return; }
-  var full = (p?p+' | ':'') + (styleBase||'');
-  post({action:'ephoto', prompt:full}, true);
-}
-
-/* ======== Конструктор ======== */
-function pick(key,val,el){
-  var p=el.parentNode;
-  [].forEach.call(p.children,function(n){ n.classList.remove('on'); });
-  el.classList.add('on');
-  var parts=[];
-  document.querySelectorAll('#pg-build .st .tag.on').forEach(function(t){ parts.push(t.textContent); });
-  document.getElementById('build').textContent='🧩 '+parts.join(', ').replace(/,/g,', ')+', highly detailed, photorealistic';
-}
-function sendBuild(){
-  var txt=document.getElementById('build').textContent.replace(/^🧩 /,'');
-  if(txt.indexOf('Собери')===0){ alert('Выбери параметры'); return; }
-  if(buildPhotoFile){ userPhotoFile=buildPhotoFile; post({action:'ephoto',prompt:txt},true); }
-  else post({action:'photo',prompt:txt},false);
-}
+function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
+function openInChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
+function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} },250); }
 
 /* ======== Вкладки ======== */
 function tab(name){
@@ -649,64 +626,46 @@ function tab(name){
   [].forEach.call(document.querySelectorAll('.page'),function(p){p.classList.add('hidden');});
   document.getElementById(map[name]).classList.remove('hidden');
   [].forEach.call(document.querySelectorAll('.tab'),function(t){t.classList.remove('on');});
-  document.querySelectorAll('.nav .tab').forEach(function(t){
-    if(t.textContent.indexOf(name)!==-1) t.classList.add('on');
-  });
+  document.querySelectorAll('.nav .tab').forEach(function(t){ if(t.textContent.indexOf(name)!==-1) t.classList.add('on'); });
+  if(name==='build'){ renderAcc(); document.getElementById('buildActor').oninput=updateCap; }
   if(name==='profil'||name==='create') loadProfile();
 }
 
 /* ======== Профиль ======== */
 function loadProfile(){
-  var pl=document.getElementById('planTxt');
-  // аватар
   var av=document.getElementById('avatar');
   if(T_USER && T_USER.photo_url){ av.innerHTML='<img src="'+T_USER.photo_url+'"/>'; }
-  else { var letter=(T_USER.first_name||'N').charAt(0).toUpperCase(); av.textContent=letter; }
+  else { av.textContent=(T_USER.first_name||'N').charAt(0).toUpperCase(); }
   document.getElementById('pf1').textContent=(T_USER.first_name||'Пользователь')+' '+(T_USER.last_name||'');
   document.getElementById('pfUname').textContent=T_USER.username?('@'+T_USER.username):'';
   document.getElementById('pfId').textContent='ID: '+(T_USER.id||'—');
   try{
     fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
-      if(j.first_name && !T_USER.first_name){ document.getElementById('pf1').textContent=j.first_name; }
-      if(j.username && document.getElementById('pfUname').textContent===''){ document.getElementById('pfUname').textContent='@'+j.username; }
-      pl.textContent=j.plan_label||'—';
-      document.getElementById('remTxt').textContent='Осталось: '+(j.remaining_text||'—');
-      document.getElementById('planBadge').textContent=(j.plan==='trial'?'Бесплатный тест-драйв 24ч':(j.plan_label||''));
+      if(j.first_name && !T_USER.first_name) document.getElementById('pf1').textContent=j.first_name;
+      if(j.username && document.getElementById('pfUname').textContent==='') document.getElementById('pfUname').textContent='@'+j.username;
+      document.getElementById('planTxt').textContent=j.plan_label||'—';
+      document.getElementById('planBadge').textContent=j.remaining_text?('Осталось: '+j.remaining_text):'';
       document.getElementById('refCount').textContent='Приглашено друзей: '+(j.referrals_count||0);
       document.getElementById('reflink').textContent=j.ref_link||'';
       window.__refLink=j.ref_link||'';
-      document.getElementById('p7').textContent=j.p7+' ₽';
-      document.getElementById('p30').textContent=j.p30+' ₽';
-      document.getElementById('p90').textContent=j.p90+' ₽';
-      if(j.remaining_text){ var dd=j.remaining_text.replace(' дн.', '').replace(' ч.',''); var d=parseInt(j.remaining_text.split(' ')[0])||0; document.getElementById('days').textContent=d+' дн.'; }
-      applyDays(j);
+      document.getElementById('p7').textContent=j.p7+' ₽'; document.getElementById('p30').textContent=j.p30+' ₽'; document.getElementById('p90').textContent=j.p90+' ₽';
+      var t=j.remaining_text||'';
+      var m=t.match(/(\d+)\s*дн/); if(m){ document.getElementById('days').textContent=m[1]+' дн.';
+      } else { m=t.match(/(\d+)\s*ч/); if(m) document.getElementById('days').textContent=m[1]+' ч.'; }
     }).catch(function(){});
   }catch(e){}
 }
-function applyDays(j){
-  var t=j.remaining_text||'';
-  var m=t.match(/(\d+)\s*дн/); if(m){ document.getElementById('days').textContent=m[1]+' дн.'; return; }
-  m=t.match(/(\d+)\s*ч/); if(m){ document.getElementById('days').textContent=m[1]+' ч.'; return; }
-}
 function copyRef(){
   var link=window.__refLink||document.getElementById('reflink').textContent;
-  if(tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(link).then(function(){alert('Ссылка скопирована!');}); }
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){alert('Ссылка скопирована!');});
   else alert('Ссылка: '+link);
 }
-function shareRef(){
-  var link=window.__refLink||document.getElementById('reflink').textContent;
-  if(tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-  if(tg && tg.openTelegramLink){ try{ tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('Присоединяйся к NeuroBot AI — генератор фото! +3 дня за переход')); }catch(e){ alert(link); } }
-  else alert('Перешли другу: '+link);
-}
 function pay(item){
-  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item)
-    .then(function(r){return r.json();}).then(function(j){
-      if(j.confirmation_url){
-        var lk=document.getElementById('paylink'); lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽) — ЮKassa'; document.getElementById('payrow').style.display='flex';
-      } else { alert('Оплата недоступна. Напиши в чат бота.'); }
-    }).catch(function(){ alert('Ошибка оплаты. Напиши в чат бота.'); });
+  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item).then(function(r){return r.json();}).then(function(j){
+    if(j.confirmation_url){ var lk=document.getElementById('paylink'); lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽) — ЮKassa'; document.getElementById('payrow').style.display='flex'; }
+    else alert('Оплата недоступна. Напиши в чат бота.');
+  }).catch(function(){ alert('Ошибка оплаты. Напиши в чат бота.'); });
 }
 
 buildCatalog();
