@@ -302,7 +302,7 @@
   .catCard{flex:none;width:132px;height:176px;border-radius:18px;overflow:hidden;cursor:pointer;position:relative;border:1px solid var(--bd);}
   .catCard:active{transform:scale(.96);transition:transform .15s var(--spring);}
   .catCard img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
-  .catCard .cc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(4,7,15,.88) 0%,transparent 55%);}
+  .catCard .cc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(4,7,15,.88) 0%,transparent 55%);pointer-events:none;}
   .catCard .cc-txt{position:absolute;left:9px;right:9px;bottom:9px;color:#fff;font-size:12px;font-weight:800;line-height:1.18;pointer-events:none;}
   .catCard .cc-ic{position:absolute;top:8px;left:9px;font-size:20px;pointer-events:none;filter:drop-shadow(0 2px 4px rgba(0,0,0,.4));}
 
@@ -328,8 +328,8 @@
     <div class="logo">NB</div>
     <div><div class="ttl">NeuroBot <span style="color:#38BDF8;">AI</span></div></div>
     <div class="tright">
-      <button class="buyPill" onclick="openTariffs()">⚡ Купить пакет</button>
-      <button class="balStars" onclick="openTariffs()"><span id="stars">0 ✦</span></button>
+<button class="buyPill" onclick="vibrateApp('light');openTariffs()">⚡ Купить пакет</button>
+    <button class="balStars" onclick="vibrateApp('light');openTariffs()"><span id="stars">0 ✦</span></button>
     </div>
   </div>
 </div>
@@ -351,7 +351,7 @@
   <div class="inputBar">
     <button class="addBtn" onclick="document.getElementById('home_photo').click()">+</button>
     <input id="homeInput" placeholder="Опишите, что создать..."/>
-    <button class="setBtn" onclick="homeGo()">↑</button>
+    <button class="setBtn" onclick="vibrateApp('light');homeGo()">↑</button>
     <input type="file" id="home_photo" accept="image/*" style="display:none" onchange="homeAddPhoto(this)"/>
   </div>
 
@@ -574,10 +574,10 @@
 </div>
 
 <div class="nav">
-  <div class="tab on" id="tab-cat" onclick="tab('catalog')"><span>🗂</span>Каталог</div>
-  <div class="tab" id="tab-hist" onclick="tab('history')"><span>🕒</span>История</div>
-  <button class="plusBtn" onclick="openQuick()">+</button>
-  <div class="tab" id="tab-prof" onclick="tab('profil')"><span>👤</span>Профиль</div>
+  <div class="tab on" id="tab-cat" onclick="vibrateApp('light');tab('catalog')"><span>🗂</span>Каталог</div>
+  <div class="tab" id="tab-hist" onclick="vibrateApp('light');tab('history')"><span>🕒</span>История</div>
+  <button class="plusBtn" onclick="vibrateApp('light');openQuick()">+</button>
+  <div class="tab" id="tab-prof" onclick="vibrateApp('light');tab('profil')"><span>👤</span>Профиль</div>
 </div>
 
 <!-- Модалка запуска -->
@@ -666,9 +666,12 @@
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
 if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#050811'); tg.setBackgroundColor('#050811'); }
-function haptic(kind){
-  try{ if(window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred(kind||'light'); } }catch(e){}
+function vibrateApp(type){
+  type = type || 'medium';
+  try { if(window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred(type); } }catch(e){}
+  try { if (navigator.vibrate) navigator.vibrate(type === 'heavy' ? 60 : 35); }catch(e){}
 }
+function haptic(kind){ vibrateApp(kind||'light'); }
 var init = (tg && tg.initDataUnsafe) || {};
 var T_USER = (init.user || {});
 var launchMode = 'ephoto';
@@ -881,7 +884,7 @@ function renderGrid(){
   var slice=filtered.slice(0, shown);
   slice.forEach(function(t){
     var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
-    c.onclick=function(){ openModal(t); };
+    c.onclick=function(){ vibrateApp('light'); openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
     c.innerHTML='<img class="tc-cover" src="'+t.cover+'" alt="'+t.name+'" loading="lazy"/>'+
       '<div class="tc-grad"></div>'+
@@ -1193,13 +1196,13 @@ function renderCatRows(){
     var items=CATALOG.filter(function(t){ return t.catF===row.cat; });
     if(!items.length) return;
     var cards=items.map(function(t,i){
-      return '<div class="catCard" onclick="openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
+      return '<div class="catCard" onclick="vibrateApp(\'light\');openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
         '<img src="'+t.cover+'" alt="" loading="lazy"/>'+
         '<div class="cc-grad"></div><div class="cc-ic">'+(t.icon||'✨')+'</div>'+
         '<div class="cc-txt">'+t.name+'</div></div>';
     }).join('');
     html+='<div class="catRow"><div class="catHead"><div class="catTitle">'+row.title+'</div>'+
-      '<div class="seeAll" onclick="filterByCat(\''+row.cat.replace(/'/g,"\\'")+'\')">Смотреть все ›</div></div>'+
+      '<div class="seeAll" onclick="vibrateApp(\'light\');filterByCat(\''+row.cat.replace(/'/g,"\\'")+'\')">Смотреть все ›</div></div>'+
       '<div class="catStrip">'+cards+'</div></div>';
   });
   wrap.innerHTML=html;
@@ -1569,8 +1572,9 @@ function setupSlider(){
   window.addEventListener('pointermove',function(e){ if(dragging) move(e.clientX); });
   window.addEventListener('pointerup',function(){ dragging=false; });
 }
-// Мягкий виброотклик при запуске.
-try{ if(window.Telegram && window.Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred('medium'); } }catch(e){}
+// Гарантированная вибрация при открытии (и повторно через 400мс).
+try{ vibrateApp('medium'); }catch(e){}
+setTimeout(function(){ try{ vibrateApp('medium'); }catch(e){} }, 400);
 // Сплэш с переливающейся синей 3D-сферой — плавно исчезает через 800мс, не завися от сети.
 setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 800);
 setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 1060);
