@@ -2391,7 +2391,10 @@ async def _yookassa_webhook(request):
 
 
 async def _start_yookassa_server():
-    """Запускает aiohttp-сервер ЮKassa прямо в текущем event loop.
+    """Запускает aiohttp-сервер (WebApp + ЮKassa) прямо в текущем event loop.
+
+    Слушает 0.0.0.0 на порту из переменной PORT (по умолчанию 3000) — как
+    настроен домен Bothost/Traefik. GET / ведёт на /webapp (Mini App).
 
     Используем AppRunner + TCPSite (без web.run_app / без установки обработчиков
     сигналов), чтобы не падать с 'set_wakeup_fd only works in main thread' —
@@ -2399,7 +2402,9 @@ async def _start_yookassa_server():
     """
     try:
         from aiohttp import web
+        port = int(os.getenv("PORT") or os.getenv("TG_WEBHOOK_PORT") or "3000")
         app = web.Application()
+        app.router.add_get("/", _webapp_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
@@ -2407,17 +2412,16 @@ async def _start_yookassa_server():
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)
         runner = web.AppRunner(app)
         await runner.setup()
-        site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("TG_WEBHOOK_PORT", "8081")))
+        site = web.TCPSite(runner, "0.0.0.0", port)
         await site.start()
-        logger.info("ЮKassa-сервер запущен (aiohttp) на порту %s",
-                    os.getenv("TG_WEBHOOK_PORT", "8081"))
+        logger.info("WebApp / ЮKassa сервер запущен на 0.0.0.0:%s", port)
         # Держим задачу живой, пока работает основной цикл.
         while True:
             await asyncio.sleep(3600)
     except asyncio.CancelledError:
-        logger.info("ЮKassa-сервер остановлен")
+        logger.info("WebApp / ЮKassa сервер остановлен")
     except Exception as exc:
-        logger.error("Не удалось запустить ЮKassa-сервер: %s", exc)
+        logger.error("Не удалось запустить WebApp / ЮKassa сервер: %s", exc)
 
 
 
