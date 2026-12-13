@@ -320,6 +320,21 @@
   .tariffCard .t-price{font-size:15px;font-weight:800;color:#EAF2FF;}
   .tariffCard .t-old{font-size:11px;color:#5c6c90;text-decoration:line-through;margin-left:4px;}
   .pg-card{pointer-events:none;}
+  /* ===== Мгновенная отзывчивость касаний ===== */
+  button, .tab, .modeBtn, .catCard, .tr, .tariffCard, .chip, .row, .seeAll{
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer;
+    min-height: 44px; position: relative; z-index: 5;
+  }
+  button:active, .tab:active, .modeBtn:active, .chip:active, .seeAll:active{ transform:scale(.97); }
+  /* Ни один внутренний элемент не блокирует касание (кроме кнопки избранного) */
+  button svg, .tab span, .modeBtn span, .modeBtn .m-ic,
+  .catCard .cc-ic, .catCard .cc-txt, .catCard .cc-grad,
+  .tr .nm, .tr .sub, .tr .tc-ic, .tr .cat, .tr .tc-grad,
+  .tariffCard .t-name, .tariffCard .t-stars, .tariffCard .t-price,
+  .chip span, .row .icbox, .row .mt{
+    pointer-events:none;
+  }
+  .nav{ z-index:999; }
 </style>
 </head>
 <body>
@@ -1233,8 +1248,9 @@ function renderHistoryView(){
 var payMode='rub', selTariff=0;
 var TARIFFS=[
   {rub:199,stars:10,name:'Старт',old:null},
-  {rub:399,stars:30,name:'Хит',old:599,hot:true},
-  {rub:890,stars:100,name:'Максимум',old:1980}
+  {rub:449,stars:30,name:'Хит',old:null,hot:true},
+  {rub:890,stars:75,name:'Премиум',old:null},
+  {rub:1790,stars:200,name:'Максимум',old:null}
 ];
 function setPayMode(m){
   payMode=m;
@@ -1257,8 +1273,9 @@ function renderTariffScroll(){
 }
 function paySelected(){
   var t=TARIFFS[selTariff]||TARIFFS[0];
-  // Пакеты генераций: руб -> оплата ЮKassa (item '7d' даёт реальный платёж).
-  if(payMode==='rub'){ pay('7d'); }
+  var items=['pack_10','pack_30','pack_75','pack_200'];
+  // Пакеты генераций: руб -> оплата ЮKassa по выбранному пакету.
+  if(payMode==='rub'){ pay(items[selTariff]||'pack_10'); }
   else { alert('Оплата за Stars скоро в приложении. Пока оплатите в рублях.'); }
 }
 

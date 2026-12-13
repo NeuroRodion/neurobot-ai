@@ -978,7 +978,8 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
         return ""
 
 
-ITEM_DAYS = {"3d": 3, "7d": 7, "30d": 30, "90d": 90}
+ITEM_DAYS = {"3d": 3, "7d": 7, "30d": 30, "90d": 90,
+             "pack_10": 10, "pack_30": 30, "pack_75": 75, "pack_200": 200}
 
 
 # ============================== УВЕДОМЛЕНИЯ АДМИНУ ==============================
@@ -1354,13 +1355,13 @@ async def on_text(message: Message):
     first_name = message.from_user.first_name or ""
     user = get_or_create_user(uid, username, first_name)
 
-    # Первое сообщение без /start: регистрируем и показываем чистую кнопку приложения.
+    # Первое сообщение без /start: регистрируем, шлём приветствие с кнопкой Mini App
+    # и СРАЗУ продолжаем обрабатывать сообщение (отвечаем на вопрос).
     if user.get("_is_new_user", False):
         try:
             await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(uid), parse_mode="HTML")
         except Exception:
             pass
-        return
 
     # Админ-кнопки обрабатываем раньше всего.
     if is_admin(uid):
@@ -2097,6 +2098,8 @@ async def _webapp_handler(request):
         # Прокидываем uid в JS, чтобы профиль грузился сразу.
         html = html.replace("var T_USER = (init.user || {});",
                             "var T_USER = (init.user || {}); if(!T_USER.id && " + str(uid) + ") T_USER.id=" + str(uid) + ";")
+    # Метка сборки для анти-кэша.
+    html = html.replace("</body>", f"<!-- build: {int(time.time())} --></body>")
     return web.Response(text=html, content_type="text/html",
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
                                  "Pragma": "no-cache"})
@@ -2124,12 +2127,12 @@ async def _api_webapp_pay(request):
 
 
 def _tier_price(item: str) -> int:
-    return {"3d": get_price_3d(), "7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}.get(item, 0)
+    return {"pack_10": 199, "pack_30": 449, "pack_75": 890, "pack_200": 1790}.get(item, 0)
 
 
 def _tier_label(item: str) -> str:
-    return {"3d": "⚡ Экспресс (3 дня)", "7d": "⚡ Базовый (7 дней)",
-            "30d": "🔥 Максимум (30 дней)", "90d": "👑 PRO (90 дней)"}.get(item, item)
+    return {"pack_10": "✨ Старт (10 ✦)", "pack_30": "🔥 Хит (30 ✦)",
+            "pack_75": "🚀 Премиум (75 ✦)", "pack_200": "👑 Максимум (200 ✦)"}.get(item, item)
 
 
 async def _api_webapp_profile(request):
@@ -2215,10 +2218,14 @@ async def _api_webapp_profile(request):
         "p30": get_price_30d(),
         "p90": get_price_90d(),
         "packages": [
-            {"stars": 10, "price": 199, "name": "Старт"},
-            {"stars": 30, "price": 399, "name": "Хит"},
-            {"stars": 100, "price": 890, "name": "Максимум"},
+            {"item": "pack_10", "stars": 10, "price": 199, "name": "Старт"},
+            {"item": "pack_30", "stars": 30, "price": 449, "name": "Хит"},
+            {"item": "pack_75", "stars": 75, "price": 890, "name": "Премиум"},
+            {"item": "pack_200", "stars": 200, "price": 1790, "name": "Максимум"},
         ],
+        "tier_prices": {
+            "pack_10": 199, "pack_30": 449, "pack_75": 890, "pack_200": 1790,
+        },
         "tariffs": [
             {"item": "3d", "days": 3, "price": get_price_3d(), "name": "Экспресс 3 дня"},
             {"item": "7d", "days": 7, "price": get_price_7d(), "name": "Базовый 7 дней"},
