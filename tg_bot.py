@@ -905,6 +905,16 @@ from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, Keyboard
 _router = Router()
 
 
+def app_launch_keyboard() -> ReplyKeyboardMarkup:
+    """Одна главная кнопка запуска Mini App (если задан PUBLIC_URL)."""
+    if not PUBLIC_URL:
+        return ReplyKeyboardRemove()
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="🚀 Открыть приложение NeuroBot",
+                        web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"))]
+    ], resize_keyboard=True)
+
+
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     rows = []
     # Первая яркая кнопка — открыть WebApp приложение (если задан PUBLIC_URL).
@@ -972,18 +982,15 @@ def build_start_message(user) -> str:
     cd = format_access_countdown(user["user_id"])
     total_users = count_total_users()
     admin_line = f"\n👥 Всего пользователей: **{total_users} чел.**\n" if is_admin(user["user_id"]) else ""
-    trial_info = cd["text"] if cd["kind"] in ("trial", "plan") else "не ограничен/admin"
     return (
-        "🤖 **NeuroBot AI** — твой умный ИИ-ассистент в Telegram!\n"
-        "Отвечаю на любые вопросы 24/7 и делаю полезные файлы за секунды.\n\n"
-        "● 📸 Пришли фото задачи, учебника или квитанции — решу и объясню\n"
-        "● 📄 Напиши тему или надиктуй голосом — соберу готовый Word (.docx)\n"
-        "● 📑 Кинь файл (.docx/.txt) или ссылку на статью — сделаю выжимку\n"
-        "● 💬 Спроси любой вопрос по учёбе, работе или дому 24/7\n\n"
+        "🤖 **NeuroBot AI** — фото-генератор реальных фотосессий!\n\n"
+        "Все возможности — внутри приложения:\n"
+        "● 📸 1 200+ стилей и образов для фото\n"
+        "● 🎚 Профессиональный редактор кадров\n"
+        "● 👤 Твой профиль, тарифы и доступ\n\n"
         f"⏳ Доступ: {access_text_for(user['user_id'])}\n"
-        f"Тарифы: ⚡ 7 дней — {get_price_7d()} ₽ · 🔥 30 дней — {get_price_30d()} ₽ · "
-        f"👑 90 дней — {get_price_90d()} ₽\n"
-        f"🎁 Вам открыт бесплатный тест-драйв на 24 часа! +3 дня за каждого приглашённого друга\n{admin_line}"
+        f"🎁 Вам открыт бесплатный тест-драйв на 24 часа! +3 дня за каждого приглашённого друга\n"
+        "Нажми кнопку ниже, чтобы открыть приложение 🚀\n{admin_line}"
     )
 
 
@@ -1041,17 +1048,14 @@ async def cmd_start(message: Message):
         if register_referral(user_id, ref_id):
             await message.answer("🎁 Твой подарок за переход по ссылке друга: **+3 дня к пробному периоду**!")
 
-    await message.answer(build_start_message(user), reply_markup=main_keyboard(user_id), parse_mode="HTML")
-    # «Вау-кнопки» при старте (inline) — сразу после приветствия.
-    try:
-        await message.answer("✨ **Быстрый старт:**", reply_markup=start_wow_keyboard())
-    except Exception as exc:
-        logger.debug("start wow buttons: %s", exc)
+    # Чистое приветствие + одна главная кнопка запуска приложения.
+    await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(), parse_mode="HTML")
 
-    # Выбор пола, если не выбран.
-    if get_user_gender(user_id) == "" and not is_admin(user_id):
-        await message.answer("Скажи, как к тебе обращаться, чтобы общение было естественным 😊",
-                             reply_markup=gender_keyboard())
+    # Убираем любую старую панель кнопок, если она ещё отображается у юзера.
+    try:
+        await message.answer("⬇️ Нажмите кнопку ниже, чтобы открыть приложение.", reply_markup=ReplyKeyboardRemove())
+    except Exception as exc:
+        logger.debug("cleanup start kb: %s", exc)
 
 
 def _is_allowed(message: Message) -> bool:
@@ -1068,7 +1072,7 @@ def _is_allowed(message: Message) -> bool:
 async def set_gender(message: Message):
     uid = message.from_user.id
     set_user_gender(uid, "male" if "Парень" in message.text else "female")
-    await message.answer("✅ Отлично! Запомнил — буду общаться с учётом этого 😊", reply_markup=main_keyboard(uid))
+    await message.answer("✅ Отлично! Запомнил — буду общаться с учётом этого 😊", reply_markup=ReplyKeyboardRemove())
 
 
 # Главное меню: Документ Word
@@ -1183,7 +1187,7 @@ async def ask_review(message: Message):
 
 @_router.message(F.text == "⬅️ Назад в меню")
 async def back_button(message: Message):
-    await message.answer("Меню:", reply_markup=main_keyboard(message.from_user.id))
+    await message.answer("Меню:", reply_markup=ReplyKeyboardRemove())
 
 
 def _check_access(message: Message) -> bool:
@@ -1236,12 +1240,13 @@ async def on_text(message: Message):
     # Первое сообщение без /start: регистрируем и сразу показываем нижнее меню.
     if user.get("_is_new_user", False):
         try:
-            await message.answer(build_start_message(user), reply_markup=main_keyboard(uid), parse_mode="HTML")
-            await message.answer("✨ **Быстрый старт:**", reply_markup=start_wow_keyboard())
+            await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(), parse_mode="HTML")
         except Exception:
             pass
-        if get_user_gender(uid) == "" and not is_admin(uid):
-            await message.answer("Скажи, как к тебе обращаться 😊", reply_markup=gender_keyboard())
+        try:
+            await message.answer("⬇️ Нажмите кнопку ниже, чтобы открыть приложение.", reply_markup=ReplyKeyboardRemove())
+        except Exception:
+            pass
         return
 
     # Админ-кнопки обрабатываем раньше всего.
@@ -1367,7 +1372,7 @@ async def on_text(message: Message):
                 conn.execute("UPDATE users SET review_bonus = 1 WHERE user_id = ?", (uid,))
             grant_subscription(uid, 1)
             bonus_txt = "\n\n🎁 **+1 день** добавлен за первый отзыв!"
-        await message.answer("✅ Спасибо! Ваш отзыв опубликован" + bonus_txt, reply_markup=main_keyboard(uid))
+        await message.answer("✅ Спасибо! Ваш отзыв опубликован" + bonus_txt, reply_markup=ReplyKeyboardRemove())
         return
 
     # Прожарка.
@@ -1446,7 +1451,7 @@ async def on_text(message: Message):
     # Ожидание ввода промокода.
     if wait == "promo_code":
         _set_ui_state(uid, None)
-        await message.answer(apply_promocode(uid, text), reply_markup=main_keyboard(uid))
+        await message.answer(apply_promocode(uid, text), reply_markup=ReplyKeyboardRemove())
         return
     if wait == "promo_del":
         _set_ui_state(uid, None)
@@ -1464,7 +1469,7 @@ async def on_text(message: Message):
 
     # Команды.
     if low in ("меню", "главное меню", "назад", "/menu"):
-        await message.answer("Меню:", reply_markup=main_keyboard(uid))
+        await message.answer("Меню:", reply_markup=ReplyKeyboardRemove())
         return
 
     # Ссылка → выжимка.
@@ -1591,7 +1596,7 @@ async def on_web_app_data(message: Message):
             return
 
         await message.answer("😊 Не понимаю команду из приложения. Напиши запрос текстом или через меню.",
-                             reply_markup=main_keyboard(uid))
+                             reply_markup=ReplyKeyboardRemove())
     except Exception as exc:
         logger.exception("web_app_data обработчик: ошибка")
         await message.answer("⚠️ Что-то пошло не так. Попробуй ещё раз.")
@@ -2290,7 +2295,7 @@ async def _yookassa_webhook(request):
                 _spawn(notify_admin_purchase(u))
                 try:
                     await bot.send_message(user_id, "🎉 **Оплата прошла успешно!** Подписка активирована.",
-                                           reply_markup=main_keyboard(user_id))
+                                           reply_markup=ReplyKeyboardRemove())
                 except Exception:
                     pass
         return __import__("aiohttp.web", fromlist=["web"]).Response(text="OK")
@@ -2825,7 +2830,7 @@ async def cmd_word(message: Message):
     get_or_create_user(uid, message.from_user.username or "", message.from_user.first_name or "")
     _set_ui_state(uid, {"wait": "doc_topic"})
     await message.answer("📄 **Документ Word**\nОпиши, какой документ нужен — я соберу готовый .docx.",
-                         reply_markup=main_keyboard(uid), parse_mode="HTML")
+                         reply_markup=ReplyKeyboardRemove(), parse_mode="HTML")
 
 
 @_router.message(Command("horoscope"))
@@ -2855,12 +2860,12 @@ async def cmd_access(message: Message):
         return
     uid = message.from_user.id
     await message.answer("👤 **Ваш доступ**\n" + access_text_for(uid), parse_mode="HTML",
-                         reply_markup=main_keyboard(uid))
+                         reply_markup=ReplyKeyboardRemove())
 
 
 @_router.callback_query(F.data == "main_menu")
 async def cb_main_menu(call: CallbackQuery):
-    await call.message.answer("Главное меню:", reply_markup=main_keyboard(call.from_user.id))
+    await call.message.answer("Главное меню:", reply_markup=ReplyKeyboardRemove())
     await call.answer()
 
 

@@ -177,7 +177,7 @@
   <div class="h2">✨ Что создаём</div>
   <div class="row" onclick="openMode('photo')"><div class="icbox">📸</div><div class="mt"><div class="t">Фото</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openMode('copy_style')"><div class="icbox">🖼</div><div class="mt"><div class="t">Промпт из картинки</div><div class="d">Повторить образ с любой картинки на своём фото</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">Соберите кадр по тапам</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Редактор кадра</div><div class="d">Настройте фото как профессионал</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openMode('word')"><div class="icbox">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">Реферат, договор или план за 5 секунд</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openMode('horo')"><div class="icbox">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">Прогноз по знаку зодиака и игры</div></div><div class="arr">›</div></div>
 </div>
@@ -192,24 +192,24 @@
   <button class="moreBtn" id="moreBtn" onclick="loadMore()">Показать ещё 24 стиля</button>
 </div>
 
-<!-- ===== Вкладка 3: Конструктор ===== -->
+<!-- ===== Вкладка 3: Редактор ===== -->
 <div class="panel page hidden" id="pg-build">
-  <div class="h2">🎚 Конструктор</div>
-  <div class="subtitle">Соберите кадр по тапам — мы превратим его в профессиональный промпт</div>
-  <input class="actorInput" id="buildActor" placeholder="Кто/что в кадре (например: девушка 25 лет)..."/>
+  <div class="h2">🎚 Редактор</div>
+  <div class="subtitle">Настройте съёмку — превратим в профессиональный промпт и фото в 8K</div>
   <div class="uploadZone" id="buildUpload" onclick="document.getElementById('buildFile').click()">
-    <div class="uzttl">📷 Прикрепить своё фото</div>
+    <div class="uzttl">📷 Прикрепить своё фото (необязательно)</div>
   </div>
   <input type="file" id="buildFile" accept="image/*" style="display:none" onchange="onBuildFile(this)"/>
+  <input class="actorInput" id="buildActor" placeholder="Кого/что снимаем (например: девушка 25 лет)..."/>
   <div id="accWrap"></div>
   <div class="capSpacer"></div>
 </div>
 
-<!-- тёмная капсула конструктора -->
+<!-- тёмная капсула редактора -->
 <div class="buildCap" id="buildCap" style="display:none">
-  <div class="bc-lbl" id="bcLbl">СОБРАНО • 0 КОМПОНЕНТ(ОВ)</div>
+  <div class="bc-lbl" id="bcLbl">СОБРАНО • 0 ПАРАМЕТРОВ</div>
   <div class="bc-tags" id="bcTags">Выберите параметры выше...</div>
-  <button class="bc-btn" onclick="sendBuild()">🚀 Сгенерировать</button>
+  <button class="bc-btn" onclick="sendBuild()">🚀 Сгенерировать в 8K</button>
 </div>
 
 <!-- ===== Вкладка 4: Профиль ===== -->
@@ -243,7 +243,7 @@
 <div class="nav">
   <div class="tab on" onclick="tab('create')"><span>✨</span>Создать</div>
   <div class="tab" onclick="tab('trends')"><span>🔥</span>Тренды</div>
-  <div class="tab" onclick="tab('build')"><span>🎚</span>Конструктор</div>
+  <div class="tab" onclick="tab('build')"><span>🎚</span>Редактор</div>
   <div class="tab" onclick="tab('profil')"><span>👤</span>Профиль</div>
 </div>
 
@@ -311,12 +311,18 @@ var HEROES = [
   {img:'/static/preview_3.jpg', prompt:'realistic romantic couple selfie in snowy winter forest, warm coats, daylight'}
 ];
 var SUBJECTS = [
-  {n:'Селфи в шоколадной шубе', cat:'Пара'},{n:'Полулица (до/после)', cat:'Портреты'},
-  {n:'Селфи пары в снежном лесу', cat:'Пара'},{n:'Студийный портрет пары в чёрном', cat:'Пара'},
-  {n:'День рождения со свечами', cat:'Домашние'},{n:'Ребёнок украшает ёлку', cat:'Детские'},
-  {n:'У чёрной машины', cat:'Авто'},{n:'Тренч и кофе в городе', cat:'Уличные'},
-  {n:'Закат у моря', cat:'На природе'},{n:'Чай у окна в дождь', cat:'Домашние'},
-  {n:'Вид на горы летом', cat:'Путешествия'},{n:'Крупный план красоты', cat:'Портреты'}
+  {n:'Женщина в кремовой шубе', cat:'Женские'},{n:'Мужчина в кашемировом пальто', cat:'Мужские'},
+  {n:'Счастливая пара на закате', cat:'Пара'},{n:'Ребёнок с бенгальским огнём у ёлки', cat:'Детские'},
+  {n:'Мужчина у спортивного купе', cat:'Авто'},{n:'Девушка с круассаном в Париже', cat:'Женские'},
+  {n:'Чёрно-белый студийный портрет', cat:'Студийные'},{n:'Семья на пикнике в саду', cat:'Пара'},
+  {n:'Вечернее платье в ресторане', cat:'Женские'},{n:'Путешественник над облаками', cat:'Путешествия'},
+  {n:'Деловой портрет в лофте', cat:'Портреты'},{n:'Лавандовое поле на закате', cat:'На природе'},
+  {n:'Девушка с книгой у окна', cat:'Домашние'},{n:'Ретро-пара на плёнке 90-х', cat:'Пара'},
+  {n:'Девушка за рулём кабриолета', cat:'Общие'},{n:'Мальчик со скейтбордом', cat:'Детские'},
+  {n:'Бьюти-портрет с веснушками', cat:'Портреты'},{n:'Мужчина на яхте', cat:'Общие'},
+  {n:'Пара у камина в шале', cat:'Пара'},{n:'Девушка в тренче под зонтом', cat:'Уличные'},
+  {n:'Пробежка на набережной', cat:'Спорт'},{n:'Друзья за ужином под гирляндами', cat:'Общие'},
+  {n:'Портрет в библиотеке', cat:'Портреты'},{n:'Каток с гирляндами', cat:'Зимние'}
 ];
 var VARIANTS = [
   'в осеннем городе','в зимнем парке','на закате у озера','в студии с боке','на крыше','у окна с неоном',
@@ -328,36 +334,58 @@ var LIGHTING = ['soft natural light','golden hour','studio softbox','neon accent
 var STYLES = ['photorealistic','editorial fashion','street photography','documentary','glamour','candid','vintage film','minimalist'];
 var QUALITY = 'photorealistic, ultra-realistic skin texture, 8k, sharp focus, natural colors, no filters, no watermark, no anime, no cartoon';
 
-var CATS = ['Все','Избранное','Женские','Мужские','Детские','Пара','Общие','Путешествия','Студийные','Домашние','Уличные','На природе','Портреты','Авто'];
+var CATS = ['Все','Избранное','Женские','Мужские','Детские','Пара','Общие','Путешествия','Студийные','Домашние','Уличные','На природе','Портреты','Авто','Спорт','Зимние'];
 var CAT_MAP = {
-  'Селфи в шоколадной шубе':'Женские','Полулица (до/после)':'Портреты','Селфи пары в снежном лесу':'Пара',
-  'Студийный портрет пары в чёрном':'Пара','День рождения со свечами':'Домашние','Ребёнок украшает ёлку':'Детские',
-  'У чёрной машины':'Авто','Тренч и кофе в городе':'Уличные','Закат у моря':'На природе',
-  'Чай у окна в дождь':'Домашние','Вид на горы летом':'Путешествия','Крупный план красоты':'Женские'
+  'Женщина в кремовой шубе':'Женские','Мужчина в кашемировом пальто':'Мужские','Счастливая пара на закате':'Пара',
+  'Ребёнок с бенгальским огнём у ёлки':'Детские','Мужчина у спортивного купе':'Авто','Девушка с круассаном в Париже':'Женские',
+  'Чёрно-белый студийный портрет':'Студийные','Семья на пикнике в саду':'Пара','Вечернее платье в ресторане':'Женские',
+  'Путешественник над облаками':'Путешествия','Деловой портрет в лофте':'Портреты','Лавандовое поле на закате':'На природе',
+  'Девушка с книгой у окна':'Домашние','Ретро-пара на плёнке 90-х':'Пара','Девушка за рулём кабриолета':'Общие',
+  'Мальчик со скейтбордом':'Детские','Бьюти-портрет с веснушками':'Портреты','Мужчина на яхте':'Общие',
+  'Пара у камина в шале':'Пара','Девушка в тренче под зонтом':'Уличные','Пробежка на набережной':'Спорт',
+  'Друзья за ужином под гирляндами':'Общие','Портрет в библиотеке':'Портреты','Каток с гирляндами':'Зимние'
 };
 /* tag-подпись на карточке (короткая категория) */
 var SUBJ_TAG = {
-  'Селфи в шоколадной шубе':'ДЛЯ ЖЕНЩИН','Полулица (до/после)':'ПОРТРЕТ','Селфи пары в снежном лесу':'ПАРА',
-  'Студийный портрет пары в чёрном':'ПАРА','День рождения со свечами':'ДОМАШНЕЕ','Ребёнок украшает ёлку':'ДЕТСКОЕ',
-  'У чёрной машины':'АВТО','Тренч и кофе в городе':'УЛИЧНЫЙ','Закат у моря':'ПРИРОДА',
-  'Чай у окна в дождь':'ДОМАШНЕЕ','Вид на горы летом':'ПУТЕШЕСТВИЕ','Крупный план красоты':'ДЛЯ ЖЕНЩИН'
+  'Женщина в кремовой шубе':'ДЛЯ ЖЕНЩИН','Мужчина в кашемировом пальто':'ДЛЯ МУЖЧИН','Счастливая пара на закате':'ПАРА',
+  'Ребёнок с бенгальским огнём у ёлки':'ДЕТСКОЕ','Мужчина у спортивного купе':'АВТО','Девушка с круассаном в Париже':'ДЛЯ ЖЕНЩИН',
+  'Чёрно-белый студийный портрет':'СТУДИЯ','Семья на пикнике в саду':'ПАРА','Вечернее платье в ресторане':'ДЛЯ ЖЕНЩИН',
+  'Путешественник над облаками':'ПУТЕШЕСТВИЕ','Деловой портрет в лофте':'ПОРТРЕТ','Лавандовое поле на закате':'ПРИРОДА',
+  'Девушка с книгой у окна':'ДОМАШНЕЕ','Ретро-пара на плёнке 90-х':'ПАРА','Девушка за рулём кабриолета':'ОБЩЕЕ',
+  'Мальчик со скейтбордом':'ДЕТСКОЕ','Бьюти-портрет с веснушками':'ПОРТРЕТ','Мужчина на яхте':'ОБЩЕЕ',
+  'Пара у камина в шале':'ПАРА','Девушка в тренче под зонтом':'УЛИЧНЫЙ','Пробежка на набережной':'СПОРТ',
+  'Друзья за ужином под гирляндами':'ОБЩЕЕ','Портрет в библиотеке':'ПОРТРЕТ','Каток с гирляндами':'ЗИМНЕЕ'
 };
 
 var CATALOG = [];
 function buildCatalog(){
   if(CATALOG.length) return;
-  var i=0;
-  SUBJECTS.forEach(function(s){
+  var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
+  var usedNames = {};
+  var i = 0;
+  // Первые 24 карточки — 24 разные уникальные фотографии подряд.
+  SUBJECTS.forEach(function(s, si){
+    // Базовый сюжет без опций — берёт фотографию (si+1) напрямую.
+    var name0 = s.n;
+    CATALOG.push({img:'/static/preview_'+(si+1)+'.jpg', name:name0, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ',
+                  catF: CAT_MAP[s.n]||'Общие', pop:pops[si%pops.length], prompt:name0+', photorealistic, natural light, 85mm, '+QUALITY,
+                  fav:false, id:'s'+si, subj:s.n});
+    i++;
+  });
+  // Остальные — уникальные комбинации с вариантами/камерами/светом.
+  var order = 24;
+  SUBJECTS.forEach(function(s, si){
     VARIANTS.forEach(function(v){
       CAMERAS.forEach(function(cam,ci){
         LIGHTING.forEach(function(li,li2){
-          var n = s.n + ', ' + v;
-          var prompt = n + ', ' + s.n + ' style, ' + li + ', ' + cam + ', ' + QUALITY;
-          var img = '/static/preview_' + ((i % 12) + 1) + '.jpg';
-          var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
-          CATALOG.push({img:img, name:n, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ', catF: CAT_MAP[s.n]||'Общие', pop:pops[i%pops.length],
-                        prompt:prompt, fav:false, id:'s'+i, subj:s.n});
-          i++;
+          // Каждое название уникально за счёт порядкового номера.
+          var n = s.n + ' / ' + v + ' №' + (si+1) + '-' + (order % 1000);
+          var isFirst = (order < 24 + SUBJECTS.length * 1); // не используется
+          var prompt = n + ', ' + li + ', ' + cam + ', ' + QUALITY;
+          var img = '/static/preview_' + ((order % 24) + 1) + '.jpg';
+          CATALOG.push({img:img, name:n, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ', catF: CAT_MAP[s.n]||'Общие',
+                        pop:pops[order%pops.length], prompt:prompt, fav:false, id:'s'+order, subj:s.n});
+          order++;
         });
       });
     });
@@ -366,12 +394,12 @@ function buildCatalog(){
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
-var curCat='Все', curQ='', shown=0, PAGE=24, filtered=[];
+var curCat='Все', curQ='', shown=24, PAGE=24, filtered=[];
 function renderCats(){
   var c=document.getElementById('catChips'); c.innerHTML='';
   CATS.forEach(function(cat){
     var d=document.createElement('div'); d.className='chip'+(cat===curCat?' on':'');
-    d.textContent=cat; d.onclick=function(){ curCat=cat; shown=0; document.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on');}); d.classList.add('on'); renderGrid(); };
+    d.textContent=cat; d.onclick=function(){ curCat=cat; shown=PAGE; document.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on');}); d.classList.add('on'); renderGrid(); };
     c.appendChild(d);
   });
 }
@@ -412,22 +440,18 @@ function toggleFav(num, el){
   if(curCat==='Избранное') renderGrid();
 }
 function loadMore(){ shown += PAGE; renderGrid(); }
-function onSearch(v){ curQ=v.toLowerCase(); shown=0; renderGrid(); }
+function onSearch(v){ curQ=v.toLowerCase(); shown=PAGE; renderGrid(); }
 function randomStyle(){ if(!CATALOG.length)buildCatalog(); openModal(CATALOG[Math.floor(Math.random()*CATALOG.length)]); }
 
-/* ======== Конструктор (аккордеон 11 категорий) ======== */
+/* ======== Редактор (профессиональные аккордеоны) ======== */
 var ACC_CATS = [
-  {ic:'🧍', t:'Поза и действие', opts:['полный рост','сидя','стоя у стены','шагает','смотрит в камеру','оборачивается','улыбается','робко','танцует']},
-  {ic:'👗', t:'Одежда', opts:['платье','брючный костюм','свитер и джинсы','шуба','тренч','вечернее платье','рубашка','спортивный стиль','коктейльное платье']},
-  {ic:'📍', t:'Локация', opts:['студия','городская улица','парк','у моря','в горах','кафе','у дома','на крыше','в лесу','неоновая улица']},
-  {ic:'🕒', t:'Время суток', opts:['утро','день','золотой час','закат','вечер','ночь']},
-  {ic:'💡', t:'Освещение', opts:['мягкий естественный','студийный софтбокс','неон','контровой свет','свет из окна','тёплый ламповый']},
-  {ic:'📷', t:'Камера и объектив', opts:['Canon R5 85mm','Sony A7III 35mm','Fujifilm X100V','Leica M11 50mm','средний формат 90mm','DSLR 50mm']},
-  {ic:'🎞', t:'Плёнка / обработка', opts:['кодак золотой','чёрно-белое','портретная плёнка','вайб 90-х','светлый','тёплый плёночный']},
-  {ic:'⚙️', t:'Настройки камеры', opts:['f/1.8','f/2.8','f/4','боке','глубина резкости','длинная выдержка','ISO 100']},
-  {ic:'🎥', t:'Ракурс', opts:['с уровня глаз','снизу','сверху','в три четверти','профиль','крупный план','общий план']},
-  {ic:'🎨', t:'Стиль фото', opts:['фотореализм','лайфстайл','редакционная мода','стрит','гламур','candid','минимализм','винтаж']},
-  {ic:'🌈', t:'Цвета и настроение', opts:['тёплые тона','холодные тона','пастель','насыщенно','мягкое','уютно','драматично','светло']}
+  {ic:'📐', t:'Формат кадра', single:true, opts:['3:4 Портрет','9:16 Сторис','1:1 Квадрат','16:9 Кино']},
+  {ic:'📷', t:'Объектив и диафрагма', single:true, opts:['85mm f/1.4 размытие фона','50mm f/1.8 классика','35mm широкий угол','135mm крупный план']},
+  {ic:'🎞', t:'Цветокоррекция и плёнка', single:true, opts:['Натуральный цвет Canon','Тёплая плёнка Kodak Portra','Чёрно-белая Leica','Глянцевый журнал Vogue']},
+  {ic:'💡', t:'Схема освещения', single:true, opts:['Мягкий свет из окна','Золотой закат','Студийный софтбокс','Вечерние огни города']},
+  {ic:'🧍', t:'Поза и эмоция', opts:['полный рост','сидя','улыбка','взгляд в камеру','оборачивается','профиль','задумчивый','идёт навстречу']},
+  {ic:'👗', t:'Стиль одежды', opts:['вечернее платье','деловой костюм','свитер и джинсы','шуба','тренч','кэжуал','спортивный стиль','коктейльное платье']},
+  {ic:'📍', t:'Локация', opts:['студия','городская улица','парк','у моря','в горах','кафе','у окна','на крыше','в лесу','мегаполис ночью']}
 ];
 var accSel = {};
 var accOpenIdx = -1;
@@ -446,10 +470,17 @@ function renderAcc(){
 }
 function toggleAcc(i){ accOpenIdx = (accOpenIdx===i)?-1:i; renderAcc(); }
 function pickAcc(key, val, el){
+  var cat = ACC_CATS.find(function(c){ return c.t===key; });
   if(!accSel[key]) accSel[key]=[];
   var a=accSel[key];
-  var idx=a.indexOf(val);
-  if(idx>=0) a.splice(idx,1); else a.push(val);
+  if(cat && cat.single){
+    // выбор ровно одного параметра в категории
+    if(a.length===1 && a[0]===val){ a.splice(0,1); }
+    else { a.length=0; a.push(val); }
+  } else {
+    var idx=a.indexOf(val);
+    if(idx>=0) a.splice(idx,1); else a.push(val);
+  }
   renderAcc();
   updateCap();
   if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
@@ -461,7 +492,7 @@ function updateCap(){
   var cap=document.getElementById('buildCap');
   var n=countSel();
   cap.style.display = n>0 ? '' : 'none';
-  document.getElementById('bcLbl').textContent='СОБРАНО • '+n+' КОМПОНЕНТ(ОВ)';
+  document.getElementById('bcLbl').textContent='СОБРАНО • '+n+' ПАРАМЕТРОВ';
   var parts=[];
   Object.keys(accSel).forEach(function(k){ accSel[k].forEach(function(v){ parts.push(v); }); });
   var actor=document.getElementById('buildActor').value.trim();
@@ -626,7 +657,10 @@ function tab(name){
   [].forEach.call(document.querySelectorAll('.page'),function(p){p.classList.add('hidden');});
   document.getElementById(map[name]).classList.remove('hidden');
   [].forEach.call(document.querySelectorAll('.tab'),function(t){t.classList.remove('on');});
-  document.querySelectorAll('.nav .tab').forEach(function(t){ if(t.textContent.indexOf(name)!==-1) t.classList.add('on'); });
+  document.querySelectorAll('.nav .tab').forEach(function(t){
+    var lbl = t.textContent;
+    if(lbl.indexOf(name)!==-1 || (name==='build' && lbl.indexOf('Редактор')>-1)) t.classList.add('on');
+  });
   if(name==='build'){ renderAcc(); document.getElementById('buildActor').oninput=updateCap; }
   if(name==='profil'||name==='create') loadProfile();
 }
