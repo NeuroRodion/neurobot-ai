@@ -9,6 +9,7 @@
 <style>
   :root{--bg:#050811;--bgdark:#050811;--card:#0C1220;--acc:#1D4ED8;--accd:#0EA5E9;--acc2:#38BDF8;--txt:#EAF2FF;--mut:#7D8DB0;--bd:rgba(56,189,248,.14);--shadow:0 8px 24px rgba(14,165,233,.18);--navgrad:linear-gradient(135deg,#1D4ED8,#0EA5E9);--spring:cubic-bezier(0.22,1,0.36,1);}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Inter,Roboto,sans-serif;}
+  html,body{min-height:100vh;background:#050811;}
   body{background:radial-gradient(1200px 800px at 50% -10%,rgba(14,165,233,.12),transparent 60%),var(--bg);background-color:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:120px;overscroll-behavior-y:contain;}
   .bar{position:sticky;top:0;z-index:8;background:rgba(5,8,17,.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--bd);}
   .top{display:flex;align-items:center;gap:10px;width:100%;}
@@ -352,7 +353,7 @@
     <div class="ttl">NeuroBot <span style="color:#38BDF8;">AI</span></div>
     <div class="tright">
       <button class="buyPill" onclick="vibrateApp('light');openTariffs()">⚡ Купить</button>
-      <button class="balStars" onclick="vibrateApp('light');openTariffs()"><span id="stars">0 ✦</span></button>
+      <button class="balStars" onclick="vibrateApp('light');openTariffs()"><span id="stars">1 ✦</span></button>
       <button class="expandBtn" onclick="expandApp()">⛶</button>
     </div>
   </div>
@@ -698,6 +699,12 @@ function vibrateApp(type){
 function haptic(kind){ vibrateApp(kind||'light'); }
 var init = (tg && tg.initDataUnsafe) || {};
 var T_USER = (init.user || {});
+/* Поддержка user_id из query-параметра ?uid=... если Telegram не дал user */
+try{
+  var __qParams = new URLSearchParams(window.location.search);
+  var __uid = __qParams.get('uid');
+  if(__uid && !T_USER.id){ T_USER.id = __uid; }
+}catch(e){}
 var launchMode = 'ephoto';
 var activeStyle = null;
 var userPhotoFile = null;
@@ -872,6 +879,7 @@ function catTag(cat){
   var m={'🔥 Популярные':'ХИТ','🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО','🎨 Арт и 3D':'АРТ'};
   return m[cat]||'СТИЛЬ';
 }
+var CATALOG = [];
 function buildCatalog(){
   if(CATALOG.length) return;
   CATALOG = STYLES50.map(function(s, i){
@@ -1303,8 +1311,9 @@ function loadProfile(){
       if(j.email) document.getElementById('emailVal').textContent=j.email;
       document.getElementById('balSub').textContent=j.plan_label||'Баланс генераций';
       var gens = (j.gens_left!==undefined && j.gens_left!==null) ? j.gens_left : 1;
-      document.getElementById('balDays').textContent='💎 '+gens+' ✦';
-      var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=gens+' ✦';
+      if(j.is_admin){ gens = Infinity; }
+      document.getElementById('balDays').textContent='💎 '+(gens===Infinity?'∞':gens)+' ✦';
+      var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=(gens===Infinity?'∞':gens)+' ✦';
       document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
       document.getElementById('adminCoverBtn').style.display=(j.is_admin?'':'none');
       renderHistory(j.history);
@@ -1638,13 +1647,34 @@ setTimeout(function(){ try{ vibrateApp('medium'); }catch(e){} }, 400);
 // Сплэш с переливающейся синей 3D-сферой — плавно исчезает через 800мс, не завися от сети.
 setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 800);
 setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 1060);
-try {
-  setupStars();
-  buildCatalog();
-  renderCatRows();
-  loadProfile();
-  twStart();
-} catch(e){ console.error('NB init', e); }
+// ===== Надёжный рендер лент категорий сразу при загрузке =====
+// НЕ зависит от Telegram.WebApp: контент появится даже если tg не ответил.
+function ensureRender(){
+  if(!CATALOG.length) buildCatalog();
+  var stEl=document.getElementById('stars');
+  if(stEl && !/[\d]/.test(stEl.textContent.split(' ')[0]) || /^0 /.test(stEl.textContent)) stEl.textContent='1 ✦';
+  var el=document.getElementById('catRows');
+  if(el && !el.childNodes.length) renderCatRows();
+}
+function startApp(){
+  try{
+    setupStars();
+    ensureRender();
+    loadProfile();
+    twStart();
+  }catch(e){ console.error('NB init', e); try{ ensureRender(); }catch(e2){} }
+}
+function startOnReady(){
+  if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded', startApp); }
+  else { startApp(); }
+}
+startOnReady();
+// «∞ ✦» для владельца/админа бота — рендерим сразу и подстраховываемся, пока не пришёл профиль.
+try{
+  var __OWNER_ID = '46757326';
+  var __myId = String((T_USER&&T_USER.id)||new URLSearchParams(window.location.search).get('uid')||'');
+  if(__myId && __myId.replace(/\D/g,'')===__OWNER_ID){ var oe=document.getElementById('stars'); if(oe) oe.textContent='∞ ✦'; }
+}catch(e){}
 </script>
 </body>
 </html>
