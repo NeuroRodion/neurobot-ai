@@ -2931,53 +2931,135 @@ async def _fal_face_transfer(user_photo: bytes, style_prompt: str) -> bytes | No
         return None
 
 
-async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes | None:
-    """Перенос чёткого лица пользователя на стилизованное фото.
+async def _hf_space_stage(author: str, name: str) -> str | None:
+    """Возвращает стадию Hugging Face Space ('RUNNING_BUILDING'/'RUNNING'/'PAUSED'/'SLEEPING'/...) или None.
 
-    Приоритет: FAL.ai (если задан FAL_KEY) → HF Space через gradio_client →
-    при сбое/недоступности — генерируем фото в стиле и повышаем резкость лица.
+    Таймаут 10с. Если Space спит или недоступен — вернём стадию/None, чтобы
+    мгновенно перейти к следующему Space, не тратя время на пробуждение.
+    """
+    import json as _json
+    try:
+        url = f"https://huggingface.co/api/spaces/{author}/{name}"
+        headers = {}
+        if HF_TOKEN:
+            headers["Authorization"] = f"Bearer {HF_TOKEN}"
+        async with httpx.AsyncClient(timeout=10.0, verify=SSL_CONTEXT, headers=headers) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                data = _json.loads(resp.text)
+                runtime = data.get("runtime", {}) or {}
+                stage = runtime.get("stage") or runtime.get("status")
+                return stage
+    except Exception as exc:
+        logger.debug("hf space stage err %s/%s: %s", author, name, exc)
+    return None
+
+
+def _space_is_ready(stage: str | None) -> bool:
+    """Space готов, если стадия не спящая/паузная."""
+    if not stage:
+        return False
+    s = str(stage).upper()
+    return s in ("RUNNING_BUILDING", "RUNNING", "PAUSING") or "RUN" in s
+
+
+async def _gradio_swap(space: str, source_face: bytes, target_img: bytes, timeout: float = 10.0) -> bytes | None:
+    """Вызывает gradio Space переноса лица, пробуя разные сигнатуры.
+
+    source_face — лицо пользователя, target_img — сгенерированный образ.
+    Возвращает байты готового фото или None (Space спит/сбой/не тот API).
+    """
+    try:
+        from gradio_client import Client  # type: ignore
+        import io as _io
+
+        def _read_result(res) -> bytes | None:
+            if isinstance(res, str) and os.path.isfile(res):
+                with open(res, "rb") as f:
+                    return f.read()
+            return None
+
+        async def _call(face_first: bool):
+            c = Client(space, hf_token=HF_TOKEN or None)
+            # Пробуем /predict и распространённые сигнатуры.
+            attempts = [
+                ("/predict", [source_face, target_img] if face_first else [target_img, source_face]),
+                ("/predict", [source_face, target_img] if face_first else [target_img, source_face]),
+            ]
+            last = None
+            for api_name, args in attempts:
+                try:
+                    res = c.predict(*args, api_name=api_name)
+                    r = _read_result(res)
+                    if r:
+                        return r
+                    last = r
+                except Exception as exc:
+                    logger.debug("gradio %s %s arg-order%s: %s", space, api_name, face_first, exc)
+            return last
+
+        # Сначала стандартный порядок, затем обратный — вдруг Space ждёт лицо в другом поле.
+        for face_first in (True, False):
+            try:
+                img = await asyncio.wait_for(_call(face_first), timeout=timeout)
+                if img:
+                    return img
+            except asyncio.TimeoutError:
+                logger.warning("face-transfer %s: таймаут %ss, перехожу дальше", space, timeout)
+            except Exception as exc:
+                logger.warning("face-transfer %s: error %s", space, exc)
+        return None
+    except Exception as exc:
+        logger.warning("gradio_swap init error %s: %s", space, exc)
+        return None
+
+
+async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes | None:
+    """Перенос чёткого лица пользователя на стилизованное фото (БЕСПЛАТНО).
+
+    Цепочка бесплатных Hugging Face Spaces переноса лица:
+      1) заданный HF_FACE_SPACE;
+      2) tonyassi/face-swap, felixrosberg/face-swap;
+      3) hysts/ControlNet-v1-1, yanze/PuLID-FLUX (+ вставка лица через HF_TOKEN).
+    Перед вызовом проверяется статус Space (спит/ошибка -> мгновенно следующий, лимит 10с).
+    После переноса применяется _apply_natural_skin_finish (живая кожа).
+    Резерв: FAL.ai (если FAL_KEY) -> фото в стиле с повышением резкости лица.
     """
     try:
         if not user_photo:
             return None
-        # 0) FAL.ai — самый точный перенос лица, если задан ключ.
+        # 0) Платный FAL.ai — самый точный, если задан ключ.
         if FAL_KEY:
             fal_img = await _fal_face_transfer(user_photo, style_prompt)
             if fal_img:
-                return fal_img
+                return _apply_natural_skin_finish(fal_img)
         # 1) Генерируем фотореалистичный образ по стилю.
         img = await _hf_flux_text2image(style_prompt) or await _generate_image_bytes(style_prompt)
         if not img:
             return None
-        # 2) Пытаемся применить личность через gradio_client (Space), если доступен.
-        #    Жёсткий таймаут 25с: если Space недоступен или в очереди — НЕ падаем,
-        #    а тихо логируем предупреждение и отдаём фото с повышением резкости.
-        try:
-            from gradio_client import Client  # type: ignore
-            import io as _io
 
-            async def _predict():
-                client = Client(HF_FACE_SPACE, hf_token=HF_TOKEN or None)
-                result = client.predict(
-                    img,  # base canvas
-                    user_photo,  # target face
-                    api_name="/predict",
-                )
-                if isinstance(result, str):
-                    # gradio возвращает путь локального файла
-                    if os.path.isfile(result):
-                        with open(result, "rb") as f:
-                            return f.read()
-                return img
+        # 2) Цепочка бесплатных HF Spaces переноса лица.
+        spaces = []
+        if HF_FACE_SPACE:
+            spaces.append(HF_FACE_SPACE)
+        spaces += ["tonyassi/face-swap", "felixrosberg/face-swap",
+                   "hysts/ControlNet-v1-1", "yanze/PuLID-FLUX"]
 
-            img = await asyncio.wait_for(_predict(), timeout=25)
-        except asyncio.TimeoutError:
-            logger.warning("face-transfer gradio: таймаут 25s, применяю локальный UnsharpMask")
-            img = await _sharp_face_fallback(img)
-        except Exception as exc:
-            logger.warning("face-transfer gradio недоступен (%s), применяю локальный UnsharpMask", exc)
-            img = await _sharp_face_fallback(img)
-        return img
+        for space in spaces:
+            parts = space.split("/")
+            if len(parts) == 2:
+                stage = await _hf_space_stage(parts[0], parts[1])
+                if not _space_is_ready(stage):
+                    logger.info("face-transfer %s: Space не активен (stage=%s), пропуск", space, stage)
+                    continue
+            swapped = await _gradio_swap(space, user_photo, img, timeout=10.0)
+            if swapped:
+                logger.info("face-transfer: OK через %s", space)
+                return _apply_natural_skin_finish(swapped)
+
+        # 3) Резерв: фото в стиле + повышение резкости лица.
+        logger.warning("face-transfer: ни один HF Space не сработал, применяю локальный UnsharpMask")
+        return _apply_natural_skin_finish(await _sharp_face_fallback(img))
     except Exception as exc:
         logger.exception("face transfer error")
         return None
