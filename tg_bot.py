@@ -2716,24 +2716,27 @@ async def _translate_prompt_en(text: str) -> str:
 async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024) -> bytes | None:
     """Генерация фото через FLUX.1 (Hugging Face Inference Router).
 
-    Требует HF_TOKEN. На входе — уже англ. промпт. Возвращает байты JPEG/PNG или None.
+    Требует HF_TOKEN. На входе — уже англ. промпт. Возвращает валидные байты JPEG (>5000)
+    или None. Строгий таймаут 20 сек — при любом сбое (403/404/503/нет ответа) ДОЛЖЕН
+    быстро вернуть None, чтобы цепочка перешла на GigaChat-Max, а не вешалась.
     """
     if not HF_TOKEN:
         return None
-    import base64
-    model = HF_FLUX_MODEL
-    url = f"https://router.huggingface.co/hf-inference/models/{model}"
-    headers = {"Authorization": f"Bearer {HF_TOKEN}", "Content-Type": "application/json"}
-    payload = {
-        "inputs": prompt,
-        "parameters": {"width": width, "height": height, "num_inference_steps": 4,
-                       "guidance_scale": 0.0},
-    }
-    try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+
+    async def _call():
+        import base64
+        model = HF_FLUX_MODEL
+        url = f"https://router.huggingface.co/hf-inference/models/{model}"
+        headers = {"Authorization": f"Bearer {HF_TOKEN}", "Content-Type": "application/json"}
+        payload = {
+            "inputs": prompt,
+            "parameters": {"width": width, "height": height, "num_inference_steps": 4,
+                           "guidance_scale": 0.0},
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
-                logger.warning("HF FLUX HTTP %s: %.120s", resp.status_code, resp.text[:120])
+                logger.warning("HF generate fallback: HTTP %s %.120s", resp.status_code, resp.text[:120])
                 return None
             # Обычно возвращает image байты; если JSON — извлекаем base64.
             ctype = resp.headers.get("Content-Type", "")
@@ -2746,9 +2749,39 @@ async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024)
                     if isinstance(img, str):
                         return base64.b64decode(img)
                     return img
+        return None
+
+    try:
+        raw = await asyncio.wait_for(_call(), timeout=20)
+        if raw and len(raw) > 5000:
+            return raw
+        if raw is not None:
+            logger.warning("HF generate fallback: ответ мал (%s байт)", len(raw))
+        return None
+    except asyncio.TimeoutError:
+        logger.warning("HF generate fallback: таймаут 20s")
+        return None
     except Exception as exc:
-        logger.warning("HF FLUX error: %s", exc)
-    return None
+        logger.warning("HF generate fallback: %s", exc)
+        return None
+
+
+async def _sharp_face_fallback(img: bytes) -> bytes:
+    """Резервный путь переноса лица: повышаем резкость UnsharpMask через Pillow.
+
+    Всегда возвращает валидный JPEG; при неудаче — исходные байты img.
+    """
+    try:
+        from PIL import Image, ImageFilter
+        import io as _io
+        im = Image.open(_io.BytesIO(img)).convert("RGB")
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=150, threshold=2))
+        buf = _io.BytesIO()
+        im.save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.debug("unsharp fallback: %s", exc)
+        return img
 
 
 async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes | None:
@@ -2765,33 +2798,33 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
         if not img:
             return None
         # 2) Пытаемся применить личность через gradio_client (Space), если доступен.
+        #    Жёсткий таймаут 25с: если Space недоступен или в очереди — НЕ падаем,
+        #    а тихо логируем предупреждение и отдаём фото с повышением резкости.
         try:
             from gradio_client import Client  # type: ignore
             import io as _io
-            client = Client(HF_FACE_SPACE, hf_token=HF_TOKEN or None)
-            result = client.predict(
-                img,  # base canvas
-                user_photo,  # target face
-                api_name="/predict",
-            )
-            if isinstance(result, str):
-                # gradio возвращает путь локального файла
-                if os.path.isfile(result):
-                    with open(result, "rb") as f:
-                        img = f.read()
+
+            async def _predict():
+                client = Client(HF_FACE_SPACE, hf_token=HF_TOKEN or None)
+                result = client.predict(
+                    img,  # base canvas
+                    user_photo,  # target face
+                    api_name="/predict",
+                )
+                if isinstance(result, str):
+                    # gradio возвращает путь локального файла
+                    if os.path.isfile(result):
+                        with open(result, "rb") as f:
+                            return f.read()
+                return img
+
+            img = await asyncio.wait_for(_predict(), timeout=25)
+        except asyncio.TimeoutError:
+            logger.warning("face-transfer gradio: таймаут 25s, применяю локальный UnsharpMask")
+            img = await _sharp_face_fallback(img)
         except Exception as exc:
-            logger.debug("face-transfer gradio недоступен: %s", exc)
-            # 3) Резерв: повышаем резкость лица UnsharpMask.
-            try:
-                from PIL import Image, ImageFilter
-                import io as _io
-                im = Image.open(_io.BytesIO(img)).convert("RGB")
-                im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=150, threshold=2))
-                buf = _io.BytesIO()
-                im.save(buf, "JPEG", quality=92)
-                img = buf.getvalue()
-            except Exception as e2:
-                logger.debug("unsharp fallback: %s", e2)
+            logger.warning("face-transfer gradio недоступен (%s), применяю локальный UnsharpMask", exc)
+            img = await _sharp_face_fallback(img)
         return img
     except Exception as exc:
         logger.exception("face transfer error")
@@ -2940,8 +2973,10 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
                     async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as c2:
                         r2 = await c2.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
                                           headers={"Authorization": f"Bearer {token}"})
-                        if r2.status_code == 200 and r2.content:
+                        if r2.status_code == 200 and r2.content and len(r2.content) > 5000:
                             return r2.content
+                else:
+                    logger.warning("GigaChat generate fallback: вернул текст без картинки")
     except Exception as exc:
         logger.warning("GigaChat text2image error: %s", exc)
 
@@ -2950,10 +2985,10 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
         en = await _translate_prompt_en(enhanced)
         import urllib.parse
         url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(en) +
-               "?width=1024&height=1280&nologo=true&safe=true&enhance=true&seed=" + str(abs(hash(prompt)) % 10**6))
+               "?width=1024&height=1360&nologo=true&safe=true&enhance=true&seed=" + str(abs(hash(prompt)) % 10**6))
         async with httpx.AsyncClient(timeout=60.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
             resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
-            if resp.status_code == 200 and len(resp.content) > 1000:
+            if resp.status_code == 200 and len(resp.content) > 5000:
                 return _crop_watermark_bottom(resp.content, 80)
     except Exception as exc:
         logger.warning("Pollinations fallback error: %s", exc)
