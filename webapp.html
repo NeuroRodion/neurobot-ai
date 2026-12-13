@@ -575,138 +575,103 @@ var HEROES = [
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'},
   {icon:'🎬', g:'g-tiktok', sub:'с озвучкой и текстом', prompt:'вертикальный ролик 9:16 для TikTok / Shorts с озвучкой, динамичная сцена'}
 ];
-var SUBJECTS = [
-  {n:'Зимнее селфи со снежинками', cat:'Зимние'},{n:'Поздравление и фото на День рождения', cat:'День рождения'},{n:'Ролик 9:16 для TikTok / Shorts', cat:'Видео TikTok'},
-  {n:'Деловой портрет как в журнале', cat:'Портреты'},{n:'Вечерний образ у авто', cat:'Авто'},
-  {n:'Закат у моря', cat:'На природе'},{n:'Кофейная пауза в кафе', cat:'Домашние'},
-  {n:'Семья на пикнике в саду', cat:'Пара'},{n:'Пробежка на набережной', cat:'Спорт'},
-  {n:'Путешественник над облаками', cat:'Путешествия'},{n:'Уютный вечер у камина', cat:'Домашние'},
-  {n:'Лавандовое поле на закате', cat:'На природе'},{n:'Девушка с книгой у окна', cat:'Домашние'},
-  {n:'Ретро-пара на плёнке 90-х', cat:'Пара'},{n:'Девушка за рулём кабриолета', cat:'Авто'},
-  {n:'Мальчик со скейтбордом', cat:'Детские'},{n:'Бьюти-портрет с веснушками', cat:'Портреты'},
-  {n:'Мужчина на яхте', cat:'Путешествия'},{n:'Пара у камина в шале', cat:'Пара'},
-  {n:'Девушка в тренче под зонтом', cat:'Уличные'},{n:'Зимний каток с гирляндами', cat:'Зимние'},
-  {n:'Друзья за ужином под гирляндами', cat:'Пара'},{n:'Портрет в библиотеке', cat:'Портреты'},
-  {n:'Утренний свет в студии', cat:'Общие'}
+/* ===== 50 лучших стилей по 7 категориям (курируемый каталог) ===== */
+var CATS7 = ['🔥 Хиты и тренды','❄️ Зима и праздник','🎂 День рождения','🚗 Авто и люкс','💑 Любовь и пары','💼 Бизнес и студии','🎬 Кино и ретро'];
+var STYLES50 = [
+  // 🔥 Хиты и тренды
+  {n:'Зимнее селфи со снежинками',c:'🔥 Хиты и тренды',s:'живой снимок на iPhone',i:'❄️',pr:'candid close-up winter selfie portrait on iPhone 15 Pro, young woman in fluffy white fur hat, natural skin pores, tiny snowflakes, raw photo, no airbrush'},
+  {n:'Утренний свет в фотостудии',c:'🔥 Хиты и тренды',s:'портрет в мягком свете',i:'📸',pr:'studio portrait in soft morning window light, photorealistic, 85mm, skin texture'},
+  {n:'Кофейная пауза в кафе',c:'🔥 Хиты и тренды',s:'жизнь в деталях',i:'☕',pr:'candid lifestyle photo of a person with coffee in a cozy cafe, natural light, editorial'},
+  {n:'Пробежка на набережной',c:'🔥 Хиты и тренды',s:'движение и энергия',i:'🏃',pr:'dynamic lifestyle shot of a runner on the waterfront, golden hour, motion energy'},
+  {n:'Стиль городской моды',c:'🔥 Хиты и тренды',s:'street fashion look',i:'🕶',pr:'street style fashion portrait, urban background, editorial photography, natural pose'},
+  // ❄️ Зима и праздник
+  {n:'Девушка у тёплого камина',c:'❄️ Зима и праздник',s:'уют и тепло',i:'🔥',pr:'woman by cozy fireplace in winter sweater, warm light, photorealistic, festive mood'},
+  {n:'Зимний каток с гирляндами',c:'❄️ Зима и праздник',s:'вечер на льду',i:'⛸',pr:'ice skating evening under festive garlands, winter, photorealistic, warm glow'},
+  {n:'Прогулка в зимнем лесу',c:'❄️ Зима и праздник',s:'снег и природа',i:'🌲',pr:'person walking in snowy forest, soft light, winter scenery, photorealistic'},
+  {n:'Новогодний вечер у ёлки',c:'❄️ Зима и праздник',s:'праздничное настроение',i:'🎄',pr:'new year evening with Christmas tree, warm lights, festive family moment, photorealistic'},
+  {n:'Шапка и шарф в пургу',c:'❄️ Зима и праздник',s:'зимний портрет',i:'🧣',pr:'winter portrait in hat and scarf, snowflakes, natural skin, photorealistic'},
+  // 🎂 День рождения
+  {n:'Девушка с тортом и свечами',c:'🎂 День рождения',s:'25 свечей',i:'🎂',pr:'birthday girl with cake and glowing candles, confetti, warm light, photorealistic'},
+  {n:'Именинник с конфетти',c:'🎂 День рождения',s:'яркий праздник',i:'🎉',pr:'birthday celebration with confetti and balloons, joyful, photorealistic, festive light'},
+  {n:'Вечеринка с воздушными шарами',c:'🎂 День рождения',s:'радость и гости',i:'🎈',pr:'birthday party with balloons, friends celebrating, bright colors, photorealistic'},
+  {n:'Праздничный стол у дома',c:'🎂 День рождения',s:'соберёмся вместе',i:'🍰',pr:'cozy home birthday party with cake and candles, warm atmosphere, photorealistic'},
+  {n:'Сюрприз с бенгальскими огнями',c:'🎂 День рождения',s:'искры радости',i:'✨',pr:'birthday surprise with sparklers, sparks, night celebration, photorealistic'},
+  // 🚗 Авто и люкс
+  {n:'Вечерний образ у премиум-авто',c:'🚗 Авто и люкс',s:'люкс и стиль',i:'🚗',pr:'evening portrait near a premium car, city neon, luxury lifestyle, photorealistic'},
+  {n:'В салоне бизнес-джета',c:'🚗 Авто и люкс',s:'успех и полёт',i:'✈️',pr:'woman in white suit inside a private jet cabin, luxury lifestyle, soft light, photorealistic'},
+  {n:'Стиль в кожаном салоне',c:'🚗 Авто и люкс',s:'дорого-богато',i:'🛋',pr:'portrait in a leather luxury car interior, refined, moody lighting, photorealistic'},
+  {n:'Ключи от мечты',c:'🚗 Авто и люкс',s:'момент покупки авто',i:'🔑',pr:'person with luxury car keys, showroom light, lifestyle, photorealistic'},
+  {n:'Ретро-автомобиль на закате',c:'🚗 Авто и люкс',s:'классика и стиль',i:'🏎',pr:'classic vintage car at sunset, elegant portrait, cinematic, photorealistic'},
+  // 💑 Любовь и пары
+  {n:'Романтичная пара на закате',c:'💑 Любовь и пары',s:'закат вдвоём',i:'🌅',pr:'romantic couple silhouette at sunset, warm golden light, beach, photorealistic cinematic'},
+  {n:'Поцелуй в снежном лесу',c:'💑 Любовь и пары',s:'нежность зимой',i:'💞',pr:'couple kissing in snowy forest, warm coats, daylight, romantic, photorealistic'},
+  {n:'Совместное фото у камина',c:'💑 Любовь и пары',s:'уют вдвоём',i:'🕯',pr:'couple by fireplace in chalet, warm intimate light, cozy, photorealistic'},
+  {n:'Пара за кофе в кафе',c:'💑 Любовь и пары',s:'утро вдвоём',i:'💑',pr:'loving couple sharing coffee in a bright cafe, candid, natural light, photorealistic'},
+  {n:'Танцы на веранде при луне',c:'💑 Любовь и пары',s:'романтика под звёздами',i:'🌙',pr:'couple dancing on a terrace under moonlight, evening gowns, romantic, cinematic'},
+  // 💼 Бизнес и студии
+  {n:'Деловой портрет как в журнале',c:'💼 Бизнес и студии',s:'уверенность и стиль',i:'👔',pr:'editorial business portrait in suit, studio light, sharp, professional, photorealistic'},
+  {n:'Женщина-руководитель',c:'💼 Бизнес и студии',s:'сила и элегантность',i:'💼',pr:'female executive portrait in white blazer, studio, confident, editorial, photorealistic'},
+  {n:'Студийный портрет с боке',c:'💼 Бизнес и студии',s:'идеальный свет',i:'📸',pr:'studio portrait with soft bokeh, dramatic rim light, high fashion, photorealistic'},
+  {n:'Бьюти-портрет с веснушками',c:'💼 Бизнес и студии',s:'чистая натура',i:'✨',pr:'beauty portrait with freckles, natural skin texture, studio beauty light, photorealistic'},
+  {n:'Портрет в библиотеке',c:'💼 Бизнес и студии',s:'интеллект и классика',i:'📚',pr:'portrait in a classic library, warm intellectual atmosphere, editorial, photorealistic'},
+  // 🎬 Кино и ретро
+  {n:'Ретро-пара на плёнке 90-х',c:'🎬 Кино и ретро',s:'винтаж и ностальгия',i:'🎞',pr:'retro couple on 90s film, analog grain, vintage fashion, nostalgic, photorealistic'},
+  {n:'Киношный Чёрно-белый кадр',c:'🎬 Кино и ретро',s:'драма в свете',i:'🎬',pr:'dramatic black and white cinematic portrait, chiaroscuro lighting, film noir, photorealistic'},
+  {n:'Девушка в ретро-платье',c:'🎬 Кино и ретро',s:'эпоха 50-х',i:'👗',pr:'vintage woman in 1950s dress, old Hollywood style, soft studio light, photorealistic'},
+  {n:'Кадр как из фильма',c:'🎬 Кино и ретро',s:'киноистория',i:'🎥',pr:'cinematic film still style portrait, moody color grade, anamorphic feel, photorealistic'},
+  {n:'Винтажный пейзаж у моря',c:'🎬 Кино и ретро',s:'ретро-отпуск',i:'🏖',pr:'retro seaside scene, kodachrome tones, nostalgic vacation, photorealistic'},
+  // 🔥 Хиты (добиваем до 50)
+  {n:'Мужчина на яхте',c:'🔥 Хиты и тренды',s:'ветер успеха',i:'⛵',pr:'man on luxury yacht, sea breeze, golden hour, lifestyle, photorealistic'},
+  {n:'Лавандовое поле на закате',c:'🔥 Хиты и тренды',s:'природа и романтика',i:'💜',pr:'person in lavender field at sunset, warm cinematic light, photorealistic'},
+  {n:'Девушка с книгой у окна',c:'🔥 Хиты и тренды',s:'спокойный вечер',i:'📖',pr:'woman reading by a window, soft natural light, cozy, editorial, photorealistic'},
+  {n:'Путешественник над облаками',c:'🔥 Хиты и тренды',s:'вдохновение в дороге',i:'🧳',pr:'traveler overlooking clouds from mountain, morning light, adventurous, photorealistic'},
+  {n:'Закат у моря',c:'🔥 Хиты и тренды',s:'свобода и свет',i:'🌊',pr:'sunset by the sea, person standing on shore, golden glow, emotional, photorealistic'},
+  {n:'Девушка в тренче под зонтом',c:'🔥 Хиты и тренды',s:'дождь и стиль',i:'☔',pr:'woman in trench coat with umbrella in the rain, cinematic street, photorealistic'},
+  {n:'Бьюти-макияж',c:'🔥 Хиты и тренды',s:'глянец и свет',i:'💄',pr:'beauty makeup portrait, glossy editorial, studio light, flawless but natural, photorealistic'},
+  {n:'Момент на пляже',c:'🔥 Хиты и тренды',s:'лето и релакс',i:'🩱',pr:'relaxed beach portrait, vacation mood, daylight, natural, photorealistic'},
+  {n:'Прогулка в горах',c:'🔥 Хиты и тренды',s:'сила и природа',i:'⛰',pr:'person hiking in mountains, dramatic landscape, morning light, photorealistic'},
+  {n:'Пикник в парке',c:'🔥 Хиты и тренды',s:'день на траве',i:'🧺',pr:'lifestyle picnic in park, family and friends, warm daylight, photorealistic'},
+  {n:'Йога на рассвете',c:'🔥 Хиты и тренды',s:'гармония',i:'🧘',pr:'yoga at sunrise, peaceful, warm light, wellness lifestyle, photorealistic'},
+  {n:'Вечерний городской стиль',c:'🔥 Хиты и тренды',s:'ночной неон',i:'🌃',pr:'evening city style portrait, neon lights, urban night, photorealistic'},
+  {n:'Портрет с собакой',c:'🔥 Хиты и тренды',s:'лучший друг',i:'🐕',pr:'portrait of a person with their dog in a park, golden hour, loving, photorealistic'},
+  {n:'Винтажная шляпа',c:'🔥 Хиты и тренды',s:'элегантность',i:'🎩',pr:'person in a vintage hat, classic elegance, studio light, editorial, photorealistic'},
+  {n:'Утро в кофейне',c:'🔥 Хиты и тренды',s:'мирные будни',i:'☕',pr:'quiet morning coffee moment, journalistic candid, soft window light, photorealistic'}
 ];
-var VARIANTS = [
-  'в осеннем городе','в зимнем парке','на закате у озера','в студии с боке','на крыше','у окна с неоном',
-  'на фоне архитектуры','на пляже','в кафе','на крыльце','среди деревьев','у стены с текстурами',
-  'в машине','у фонаря','в соборе','на мосту','в парке аттракционов','у зеркала','в холле отеля','на фреске'
-];
-var CAMERAS = ['shot on Canon EOS R5, 85mm f1.8','shot on Sony A7III, 35mm','shot on Fujifilm X100V','shot on Leica M11, 50mm','DSLR, 85mm portrait lens','medium format, 90mm'];
-var LIGHTING = ['soft natural light','golden hour','studio softbox','neon accent','window light','rim light','overcast diffused light','warm ambient'];
-var STYLES = ['photorealistic','editorial fashion','street photography','documentary','glamour','candid','vintage film','minimalist'];
-var QUALITY = 'photorealistic, ultra-realistic skin texture, 8k, sharp focus, natural colors, no filters, no watermark, no anime, no cartoon';
 
-var CATS = ['Все (12 000+)','Избранное','🎂 День рождения','🎬 Видео TikTok','✨ По всякому','Женские','Мужские','Детские','Пара','Общие','Путешествия','Домашние','Уличные','На природе','Портреты','Авто'];
-var CAT_MAP = {
-  'Зимнее селфи со снежинками':'Зимние','Женщина в кремовой шубе':'Женские','Мужчина в кашемировом пальто':'Мужские','Счастливая пара на закате':'Пара',
-  'Ребёнок с бенгальским огнём у ёлки':'Детские','Мужчина у спортивного купе':'Авто','Девушка с круассаном в Париже':'Женские',
-  'Чёрно-белый студийный портрет':'Студийные','Семья на пикнике в саду':'Пара','Вечернее платье в ресторане':'Женские',
-  'Путешественник над облаками':'Путешествия','Деловой портрет в лофте':'Портреты','Лавандовое поле на закате':'На природе',
-  'Девушка с книгой у окна':'Домашние','Ретро-пара на плёнке 90-х':'Пара','Девушка за рулём кабриолета':'Общие',
-  'Мальчик со скейтбордом':'Детские','Бьюти-портрет с веснушками':'Портреты','Мужчина на яхте':'Общие',
-  'Пара у камина в шале':'Пара','Девушка в тренче под зонтом':'Уличные','Пробежка на набережной':'Спорт',
-  'Друзья за ужином под гирляндами':'Общие','Портрет в библиотеке':'Портреты','Каток с гирляндами':'Зимние'
-};
-/* tag-подпись на карточке (короткая категория) */
-var SUBJ_TAG = {
-  'Зимнее селфи со снежинками':'ЗИМНЕЕ','Женщина в кремовой шубе':'ДЛЯ ЖЕНЩИН','Мужчина в кашемировом пальто':'ДЛЯ МУЖЧИН','Счастливая пара на закате':'ПАРА',
-  'Ребёнок с бенгальским огнём у ёлки':'ДЕТСКОЕ','Мужчина у спортивного купе':'АВТО','Девушка с круассаном в Париже':'ДЛЯ ЖЕНЩИН',
-  'Чёрно-белый студийный портрет':'СТУДИЯ','Семья на пикнике в саду':'ПАРА','Вечернее платье в ресторане':'ДЛЯ ЖЕНЩИН',
-  'Путешественник над облаками':'ПУТЕШЕСТВИЕ','Деловой портрет в лофте':'ПОРТРЕТ','Лавандовое поле на закате':'ПРИРОДА',
-  'Девушка с книгой у окна':'ДОМАШНЕЕ','Ретро-пара на плёнке 90-х':'ПАРА','Девушка за рулём кабриолета':'ОБЩЕЕ',
-  'Мальчик со скейтбордом':'ДЕТСКОЕ','Бьюти-портрет с веснушками':'ПОРТРЕТ','Мужчина на яхте':'ОБЩЕЕ',
-  'Пара у камина в шале':'ПАРА','Девушка в тренче под зонтом':'УЛИЧНЫЙ','Пробежка на набережной':'СПОРТ',
-  'Друзья за ужином под гирляндами':'ОБЩЕЕ','Портрет в библиотеке':'ПОРТРЕТ','Каток с гирляндами':'ЗИМНЕЕ'
-};
-
-var CATALOG = [];
 var coverIdx = 0;
-function coverUrl(i){ return '/static/custom_covers/cover_' + (i % 30) + '.jpg'; }
+var COVER_COUNT = 5; // N новых обложек (Shedevrum)
+function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
-  var m={'Зимние':'g-winter','Детские':'g-kids','Авто':'g-auto','Женские':'g-women','Мужские':'g-men','Пара':'g-couple','Студийные':'g-studio','Студия':'g-studio','Путешествия':'g-travel','Домашние':'g-home','Уличные':'g-street','Спорт':'g-sport','Портреты':'g-portrait','На природе':'g-nature','Общие':'g-default','ТОРТ И СВЕЧИ':'g-birthday','День рождения':'g-birthday','Видео TikTok':'g-tiktok','TikTok':'g-tiktok','TIKTOK':'g-tiktok','РАЗНОЕ':'g-default'};
+  var m={'🔥 Хиты и тренды':'g-default','❄️ Зима и праздник':'g-winter','🎂 День рождения':'g-birthday','🚗 Авто и люкс':'g-auto','💑 Любовь и пары':'g-couple','💼 Бизнес и студии':'g-studio','🎬 Кино и ретро':'g-tiktok'};
   return m[cat]||'g-default';
 }
 function catIcon(cat, name){
-  var m={'Зимние':'❄️','Детские':'🧸','Авто':'🚗','Женские':'👩','Мужские':'👔','Пара':'💑','Студия':'📸','Студийные':'📸','Путешествия':'🧳','Домашние':'🏠','Уличные':'🚶','Спорт':'🏃','Портреты':'✨','На природе':'🌿','Общие':'🌟','ТОРТ И СВЕЧИ':'🎂','День рождения':'🎂','Видео TikTok':'🎬','TikTok':'🎬','TIKTOK':'🎬','РАЗНОЕ':'🎈'};
-  if(m[cat]) return m[cat];
-  var i=name?name.replace('№','').replace(/\d/g,'').charCodeAt(0)%4:0;
-  return ['✨','⭐','💫','🌟'][i];
+  if(name && name.length) return name.indexOf && name.indexOf('Зимнее')===0 ? '❄️' : null;
+  return null;
 }
 function catSub(cat){
-  var m={'Зимние':'живой зимний снимок','День рождения':'праздник и торт','Видео TikTok':'ролик 9:16 для Shorts','Детские':'тёплое детское фото','Авто':'образ у автомобиля','Женские':'женский портрет','Мужские':'мужской портрет','Пара':'романтика вдвоём','Студия':'студийный портрет','Студийные':'студийный портрет','Путешествия':'кадр в дороге','Домашние':'уютная атмосфера','Уличные':'городской стиль','Спорт':'динамика и энергия','Портреты':'портрет как в журнале','На природе':'свет и воздух','Общие':'стиль NeuroBot','ТОРТ И СВЕЧИ':'праздник и торт','РАЗНОЕ':'идеи и настроение'};
+  var m={'🔥 Хиты и тренды':'популярные стили','❄️ Зима и праздник':'уют и снег','🎂 День рождения':'торт и свечи','🚗 Авто и люкс':'роскошь','💑 Любовь и пары':'романтика','💼 Бизнес и студии':'профессионально','🎬 Кино и ретро':'винтаж и кадры'};
   return m[cat]||'стиль NeuroBot';
 }
 function catTag(cat){
-  var m={'Зимние':'ЗИМНЕЕ','День рождения':'ПРАЗДНИК','Видео TikTok':'TIKTOK','Детские':'ДЕТСКОЕ','Авто':'АВТО','Женские':'ДЛЯ ЖЕНЩИН','Мужские':'ДЛЯ МУЖЧИН','Пара':'ПАРА','Студия':'СТУДИЯ','Студийные':'СТУДИЯ','Путешествия':'ПУТЕШЕСТВИЕ','Домашние':'ДОМАШНЕЕ','Уличные':'УЛИЧНЫЙ','Спорт':'СПОРТ','Портреты':'ПОРТРЕТ','На природе':'ПРИРОДА','Общие':'СТИЛЬ','ТОРТ И СВЕЧИ':'ТОРТ И СВЕЧИ','РАЗНОЕ':'РАЗНОЕ'};
+  var m={'🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО'};
   return m[cat]||'СТИЛЬ';
 }
 function buildCatalog(){
   if(CATALOG.length) return;
-  var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
-  var usedNames = {};
-  var i = 0;
-  // Первые 24 карточки — 24 разные уникальные фотографии подряд.
-  SUBJECTS.forEach(function(s, si){
-    // Базовый сюжет без опций — берёт фотографию (si+1) напрямую (максимум 24 фото).
-    if(si>=24) return;
-    var name0 = s.n;
-    var sCat = s.cat||'Общие';
-    var prompt0 = (name0.indexOf('Зимнее селфи')===0)
-      ? 'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'
-      : (name0.indexOf('ТikTok')>=0 || name0.indexOf('TikTok')>=0) ? name0+', вертикальное видео, '+QUALITY : name0+', photorealistic, natural light, 85mm, '+QUALITY;
-    CATALOG.push({icon:catIcon(sCat,name0), cover:coverUrl(coverIdx++), g:catGrad(sCat), sub:catSub(sCat), name:name0, cat:catTag(sCat),
-                  catF: sCat, pop:pops[si%pops.length], prompt:prompt0,
-                  fav:false, id:'s'+si, subj:s.n});
-    i++;
-  });
-  // Остальные — уникальные комбинации с вариантами/камерами/светом.
-  var order = 24;
-  SUBJECTS.forEach(function(s, si){
-    VARIANTS.forEach(function(v){
-      CAMERAS.forEach(function(cam,ci){
-        LIGHTING.forEach(function(li,li2){
-          // Каждое название уникально за счёт порядкового номера.
-          var n = s.n + ' / ' + v + ' №' + (si+1) + '-' + (order % 1000);
-          var isFirst = (order < 24 + SUBJECTS.length * 1); // не используется
-          var prompt = n + ', ' + li + ', ' + cam + ', ' + QUALITY;
-          var sCat2 = s.cat||'Общие';
-          CATALOG.push({icon:catIcon(sCat2,n), cover:coverUrl(coverIdx++), g:catGrad(sCat2), sub:catSub(sCat2), name:n, cat:catTag(sCat2), catF: sCat2,
-                        pop:pops[order%pops.length], prompt:prompt, fav:false, id:'s'+order, subj:s.n});
-          order++;
-        });
-      });
-    });
-  });
-  // Дополнительные тематические стили: День рождения / TikTok / По всякому.
-  var THEMES = [
-    {catF:'🎂 День рождения', cat:'ТОРТ И СВЕЧИ', items:[
-      'День рождения: девушка с тортом и 25 свечами','Праздник с воздушными шарами','Именинник с тортом и конфетти','Вечеринка с кремовым тортом']},
-    {catF:'🎬 Видео TikTok', cat:'TIKTOK', items:[
-      'Видео в стиле TikTok: танцевальное','Тренд TikTok: переодевание','TikTok: челлендж на улице','Shorts: пранк-сцена']},
-    {catF:'✨ По всякому', cat:'РАЗНОЕ', items:[
-      'Милая кофейная пауза','Уличная живопись и краски','Вечерний кинотеатр под открытым небом','Прогулка питомца']}
-  ];
-  THEMES.forEach(function(th){
-    th.items.forEach(function(it, ti){
-      var n = it + ' (стиль ' + (order % 1000) + ')';
-      CATALOG.push({icon:catIcon(th.cat,it), cover:coverUrl(coverIdx++), g:catGrad(th.cat), sub:catSub(th.cat), name:it, cat:catTag(th.cat),
-                    catF:th.catF, pop:pops[order%pops.length], prompt:it+', photorealistic, '+QUALITY,
-                    fav:false, id:'s'+order, subj:th.catF});
-      order++;
-    });
+  CATALOG = STYLES50.map(function(s, i){
+    return {icon:s.i, cover:coverUrl(i), g:catGrad(s.c), sub:s.s, name:s.n, cat:catTag(s.c),
+            catF:s.c, prompt:s.pr, fav:false, id:'s'+i};
   });
 }
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
-var curCat='Все (12 000+)', curQ='', shown=24, PAGE=24, filtered=[];
+var curCat=CATS7[0], curQ='', shown=24, PAGE=24, filtered=[];
 function renderCats(){
   var c=document.getElementById('catChips'); c.innerHTML='';
-  CATS.forEach(function(cat){
+  CATS7.forEach(function(cat){
     var d=document.createElement('div'); d.className='chip'+(cat===curCat?' on':'');
     d.textContent=cat; d.onclick=function(){ curCat=cat; shown=PAGE; document.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on');}); d.classList.add('on'); renderGrid(); };
     c.appendChild(d);
