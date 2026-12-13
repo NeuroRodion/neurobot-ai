@@ -85,6 +85,7 @@
   .g-street{background:linear-gradient(150deg,#0f172a,#475569);}
   .g-sport{background:linear-gradient(150deg,#0f9b6a,#48d1a0);}
   .g-studio{background:linear-gradient(150deg,#3b4252,#8b95a8);}
+  .g-art{background:linear-gradient(150deg,#6d28d9,#a855f7);}
   .g-default{background:linear-gradient(150deg,#1D4ED8,#0EA5E9);}
 
   /* Конструктор — аккордеон */
@@ -271,7 +272,8 @@
   @keyframes orbFlow{0%{transform:rotate(0deg) scale(1.15);}100%{transform:rotate(360deg) scale(1.15);}}
   @keyframes orbGlint{0%,100%{transform:translate(0,0) rotate(0);opacity:.85;}50%{transform:translate(10px,14px) rotate(20deg);opacity:1;}}
   @keyframes orbPulse{0%,100%{transform:scale(1);}50%{transform:scale(1.06);}}
-  .orb-sm{width:112px;height:112px;}
+  @keyframes orbBreathe{0%,100%{box-shadow:inset 0 0 30px rgba(56,189,248,.5),0 0 30px rgba(2,132,199,.4);transform:scale(1);}50%{box-shadow:inset 0 0 46px rgba(56,189,248,.8),0 0 52px rgba(56,189,248,.6);transform:scale(1.04);}}
+  .orb-sm{width:112px;height:112px;animation:orbBreathe 3.4s ease-in-out infinite;}
   .orb-wrap{display:flex;flex-direction:column;align-items:center;gap:4px;margin:8px 0 14px;}
   .orb-wrap .orb-tag{font-size:14px;font-weight:800;color:#EAF2FF;}
   .orb-wrap .orb-sub{font-size:11.5px;color:#6f82aa;}
@@ -354,10 +356,10 @@
   </div>
 
   <div class="modeGrid">
-    <div class="modeBtn" onclick="openMode('photo')"><div class="m-ic">🖼</div><div class="m-t">Изображение</div><div class="m-d">фото по снимку или описанию</div></div>
-    <div class="modeBtn" onclick="openMode('tiktok')"><div class="m-ic">🎬</div><div class="m-t">Видео</div><div class="m-d">ролик 9:16 с озвучкой</div></div>
-    <div class="modeBtn" onclick="openMode('assistant')"><div class="m-ic">💬</div><div class="m-t">Ассистент</div><div class="m-d">ответит и поможет</div></div>
-    <div class="modeBtn" onclick="openMode('enhance')"><div class="m-ic">✨</div><div class="m-t">Улучшить фото</div><div class="m-d">ретушь и HD</div></div>
+    <div class="modeBtn" onclick="haptic('light');openMode('photo')"><div class="m-ic">🖼</div><div class="m-t">Изображение</div><div class="m-d">фото по снимку или описанию</div></div>
+    <div class="modeBtn" onclick="haptic('light');openMode('tiktok')"><div class="m-ic">🎬</div><div class="m-t">Видео</div><div class="m-d">ролик 9:16 с озвучкой</div></div>
+    <div class="modeBtn" onclick="haptic('light');openMode('assistant')"><div class="m-ic">💬</div><div class="m-t">Ассистент</div><div class="m-d">ответит и поможет</div></div>
+    <div class="modeBtn" onclick="haptic('light');openMode('enhance')"><div class="m-ic">✨</div><div class="m-t">Улучшить фото</div><div class="m-d">ретушь и HD</div></div>
   </div>
 
   <div id="catRows"></div>
@@ -449,12 +451,12 @@
         <div class="uname unameW" id="pfUn"></div></div>
       </div>
       <div class="balRight">
-        <div class="balDays" id="balDays">💎 24 ч.</div>
+        <div class="balDays" id="balDays">💎 1 ✦</div>
         <button class="topupBtn" onclick="openTariffs()">+ Пополнить</button>
       </div>
     </div>
     <div class="balBar"><div class="balBarFill" id="balBarFill" style="width:60%"></div></div>
-    <div class="balSub" id="balSub">Бесплатный тест-драйв 24ч</div>
+    <div class="balSub" id="balSub">Баланс генераций</div>
   </div>
 
   <!-- Админ-панель загрузки обложек (только для владельца) -->
@@ -465,9 +467,7 @@
   <!-- Строки профиля -->
   <div class="row" onclick="openAvatars()"><div class="icbox">👤</div><div class="mt"><div class="t">Мои аватары</div><div class="d">Сохраните свои фото, чтобы не загружать их каждый раз</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openHistory()"><div class="icbox">🕒</div><div class="mt"><div class="t">История генераций</div><div class="d">Ваши последние созданные фото и видео</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="claimBonus()"><div class="icbox">🎁</div><div class="mt"><div class="t">Ежедневный бонус</div><div class="d">Забирайте бонусные часы каждый день</div></div><div class="arr">›</div></div>
-  <div class="row"><div class="icbox">🔔</div><div class="mt"><div class="t">Подборки стилей</div><div class="d">Стиль дня и топ недели приходят в бот</div></div><label class="sw"><input type="checkbox" id="styleSubChk" onchange="toggleStyleSub(this)"><span class="slider"></span></label></div>
-  <div class="row" onclick="openRefer()"><div class="icbox">👥</div><div class="mt"><div class="t">Заработок и бонусы с ботом</div><div class="d">+3 дня бесплатно за каждого приглашённого друга</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openRefer()"><div class="icbox">👥</div><div class="mt"><div class="t">Заработок и бонусы с ботом</div><div class="d">+2 ✦ за каждого приглашённого друга</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openReview()"><div class="icbox">⭐</div><div class="mt"><div class="t">Оцените мой сервис</div><div class="d">Поставьте оценку от 1 до 5 звёзд и оставьте отзыв</div></div><div class="arr">›</div></div>
 
   <div class="h2" style="margin-top:16px;">Настройки</div>
@@ -482,10 +482,6 @@
 
   <div class="h2" style="margin-top:16px;">Безопасность</div>
   <div class="row" onclick="editEmail()"><div class="icbox">✉️</div><div class="mt"><div class="t">Email</div><div class="d" id="emailVal">не указан</div></div><div class="arr">›</div></div>
-
-  <div class="h2" style="margin-top:16px;">Тарифы</div>
-  <div class="tarr" id="tariffList"></div>
-  <div class="payrow" id="payrow"><a class="pay" id="paylink" target="_blank" rel="noopener">Открыть оплату ЮKassa</a></div>
 </div>
 
 <!-- Модалка тарифов -->
@@ -670,6 +666,9 @@
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
 if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#050811'); tg.setBackgroundColor('#050811'); }
+function haptic(kind){
+  try{ if(window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred(kind||'light'); } }catch(e){}
+}
 var init = (tg && tg.initDataUnsafe) || {};
 var T_USER = (init.user || {});
 var launchMode = 'ephoto';
@@ -686,66 +685,144 @@ var HEROES = [
   {icon:'🎬', g:'g-tiktok', sub:'с озвучкой и текстом', prompt:'вертикальный ролик 9:16 для TikTok / Shorts с озвучкой, динамичная сцена'}
 ];
 /* ===== 50 лучших стилей по 7 категориям (курируемый каталог) ===== */
-var CATS7 = ['🔥 Хиты и тренды','❄️ Зима и праздник','🎂 День рождения','🚗 Авто и люкс','💑 Любовь и пары','💼 Бизнес и студии','🎬 Кино и ретро'];
+var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
 var STYLES50 = [
-  // 🔥 Хиты и тренды
-  {n:'Зимнее селфи со снежинками',c:'🔥 Хиты и тренды',s:'живой снимок на iPhone',i:'❄️',pr:'candid close-up winter selfie portrait on iPhone 15 Pro, young woman in fluffy white fur hat, natural skin pores, tiny snowflakes, raw photo, no airbrush'},
-  {n:'Утренний свет в фотостудии',c:'🔥 Хиты и тренды',s:'портрет в мягком свете',i:'📸',pr:'studio portrait in soft morning window light, photorealistic, 85mm, skin texture'},
-  {n:'Кофейная пауза в кафе',c:'🔥 Хиты и тренды',s:'жизнь в деталях',i:'☕',pr:'candid lifestyle photo of a person with coffee in a cozy cafe, natural light, editorial'},
-  {n:'Пробежка на набережной',c:'🔥 Хиты и тренды',s:'движение и энергия',i:'🏃',pr:'dynamic lifestyle shot of a runner on the waterfront, golden hour, motion energy'},
-  {n:'Стиль городской моды',c:'🔥 Хиты и тренды',s:'street fashion look',i:'🕶',pr:'street style fashion portrait, urban background, editorial photography, natural pose'},
+  // 🔥 Популярные
+{n:'Зимнее селфи со снежинками',c:'🔥 Популярные',s:'живой снимок на iPhone',i:'❄️',pr:'candid close-up winter selfie on iPhone 15 Pro, young woman in white fur hat, snowflakes, natural pores, no airbrush'},
+{n:'Утренний свет в фотостудии',c:'🔥 Популярные',s:'портрет в мягком свете',i:'📸',pr:'studio portrait in soft morning window light, 85mm, skin texture'},
+{n:'Кофейная пауза в кафе',c:'🔥 Популярные',s:'жизнь в деталях',i:'☕',pr:'candid coffee break in a cozy cafe, natural light, editorial'},
+{n:'Пробежка на набережной',c:'🔥 Популярные',s:'движение и энергия',i:'🏃',pr:'dynamic runner on the waterfront, golden hour, motion'},
+{n:'Стиль городской моды',c:'🔥 Популярные',s:'street fashion look',i:'🕶',pr:'street style fashion portrait, urban background, editorial'},
+{n:'Закат у моря',c:'🔥 Популярные',s:'свобода и свет',i:'🌊',pr:'sunset by the sea, person on shore, golden glow'},
+{n:'Бьюти-макияж',c:'🔥 Популярные',s:'глянец и свет',i:'💄',pr:'beauty makeup portrait, glossy editorial, studio light'},
+{n:'Путешественник над облаками',c:'🔥 Популярные',s:'вдохновение в дороге',i:'🧳',pr:'traveler overlooking clouds from mountain, morning light'},
+{n:'Мужчина на яхте',c:'🔥 Популярные',s:'ветер успеха',i:'⛵',pr:'man on luxury yacht, sea breeze, golden hour'},
+{n:'Девушка с книгой у окна',c:'🔥 Популярные',s:'спокойный вечер',i:'📖',pr:'woman reading by a window, soft natural light, cozy'},
+{n:'Вечерний городской стиль',c:'🔥 Популярные',s:'ночной неон',i:'🌃',pr:'evening city style portrait, neon lights, urban night'},
+{n:'Прогулка в горах',c:'🔥 Популярные',s:'сила и природа',i:'⛰',pr:'person hiking in mountains, dramatic landscape'},
+{n:'Пикник в парке',c:'🔥 Популярные',s:'день на траве',i:'🧺',pr:'lifestyle picnic in park, warm daylight'},
+{n:'Йога на рассвете',c:'🔥 Популярные',s:'гармония',i:'🧘',pr:'yoga at sunrise, peaceful, warm light'},
+{n:'Портрет с собакой',c:'🔥 Популярные',s:'лучший друг',i:'🐕',pr:'portrait of a person with their dog in a park, golden hour'},
+{n:'Винтажная шляпа',c:'🔥 Популярные',s:'элегантность',i:'🎩',pr:'person in a vintage hat, classic elegance, editorial'},
   // ❄️ Зима и праздник
-  {n:'Девушка у тёплого камина',c:'❄️ Зима и праздник',s:'уют и тепло',i:'🔥',pr:'woman by cozy fireplace in winter sweater, warm light, photorealistic, festive mood'},
-  {n:'Зимний каток с гирляндами',c:'❄️ Зима и праздник',s:'вечер на льду',i:'⛸',pr:'ice skating evening under festive garlands, winter, photorealistic, warm glow'},
-  {n:'Прогулка в зимнем лесу',c:'❄️ Зима и праздник',s:'снег и природа',i:'🌲',pr:'person walking in snowy forest, soft light, winter scenery, photorealistic'},
-  {n:'Новогодний вечер у ёлки',c:'❄️ Зима и праздник',s:'праздничное настроение',i:'🎄',pr:'new year evening with Christmas tree, warm lights, festive family moment, photorealistic'},
-  {n:'Шапка и шарф в пургу',c:'❄️ Зима и праздник',s:'зимний портрет',i:'🧣',pr:'winter portrait in hat and scarf, snowflakes, natural skin, photorealistic'},
+{n:'Девушка у тёплого камина',c:'❄️ Зима и праздник',s:'уют и тепло',i:'🔥',pr:'woman by cozy fireplace in winter sweater, warm light, festive'},
+{n:'Зимний каток с гирляндами',c:'❄️ Зима и праздник',s:'вечер на льду',i:'⛸',pr:'ice skating evening under garlands, winter glow'},
+{n:'Прогулка в зимнем лесу',c:'❄️ Зима и праздник',s:'снег и природа',i:'🌲',pr:'person walking in snowy forest, soft light'},
+{n:'Новогодний вечер у ёлки',c:'❄️ Зима и праздник',s:'праздничное настроение',i:'🎄',pr:'new year evening with Christmas tree, warm lights'},
+{n:'Шапка и шарф в пургу',c:'❄️ Зима и праздник',s:'зимний портрет',i:'🧣',pr:'winter portrait in hat and scarf, snowflakes, natural skin'},
+{n:'Снежный вечер в городе',c:'❄️ Зима и праздник',s:'городская зима',i:'❄️',pr:'snowy evening city scene, person with scarf, warm lights'},
+{n:'Катание на ватрушке',c:'❄️ Зима и праздник',s:'веселье на снегу',i:'🛷',pr:'snow tubing fun, winter happy moment'},
+{n:'Ледяная принцесса',c:'❄️ Зима и праздник',s:'сказочная зима',i:'👸',pr:'winter ice princess style portrait, frosty, cinematic'},
+{n:'Тёплый плед у окна',c:'❄️ Зима и праздник',s:'зимний уют',i:'🧣',pr:'person in warm blanket by frosted window'},
+{n:'Снеговик с друзьями',c:'❄️ Зима и праздник',s:'детская радость',i:'⛄',pr:'kids building snowman, joyful winter'},
+{n:'Северное сияние',c:'❄️ Зима и праздник',s:'полярная ночь',i:'🌌',pr:'portrait under northern lights, aurora, cold night'},
+{n:'Горячий какао зимой',c:'❄️ Зима и праздник',s:'согреться',i:'☕',pr:'person with hot cocoa in winter, cozy scene'},
+{n:'Лыжный спуск',c:'❄️ Зима и праздник',s:'спорт на снегу',i:'⛷',pr:'skier portrait on snowy slope, action'},
+{n:'Морозный рассвет',c:'❄️ Зима и праздник',s:'холодное утро',i:'🌅',pr:'cold sunrise portrait, frost, blue hour'},
+{n:'Снегирь на плече',c:'❄️ Зима и праздник',s:'природа зимой',i:'🐦',pr:'winter portrait with a bullfinch, fresh snow'},
+{n:'Зимняя охота на фото',c:'❄️ Зима и праздник',s:'кадр в пургу',i:'🎥',pr:'winter photoshoot in the snow, dynamic'},
   // 🎂 День рождения
-  {n:'Девушка с тортом и свечами',c:'🎂 День рождения',s:'25 свечей',i:'🎂',pr:'birthday girl with cake and glowing candles, confetti, warm light, photorealistic'},
-  {n:'Именинник с конфетти',c:'🎂 День рождения',s:'яркий праздник',i:'🎉',pr:'birthday celebration with confetti and balloons, joyful, photorealistic, festive light'},
-  {n:'Вечеринка с воздушными шарами',c:'🎂 День рождения',s:'радость и гости',i:'🎈',pr:'birthday party with balloons, friends celebrating, bright colors, photorealistic'},
-  {n:'Праздничный стол у дома',c:'🎂 День рождения',s:'соберёмся вместе',i:'🍰',pr:'cozy home birthday party with cake and candles, warm atmosphere, photorealistic'},
-  {n:'Сюрприз с бенгальскими огнями',c:'🎂 День рождения',s:'искры радости',i:'✨',pr:'birthday surprise with sparklers, sparks, night celebration, photorealistic'},
+{n:'Девушка с тортом и свечами',c:'🎂 День рождения',s:'25 свечей',i:'🎂',pr:'birthday girl with cake and candles, confetti, warm light'},
+{n:'Именинник с конфетти',c:'🎂 День рождения',s:'яркий праздник',i:'🎉',pr:'birthday celebration with confetti, joyful'},
+{n:'Вечеринка с воздушными шарами',c:'🎂 День рождения',s:'радость и гости',i:'🎈',pr:'birthday party with balloons, bright colors'},
+{n:'Праздничный стол у дома',c:'🎂 День рождения',s:'соберёмся вместе',i:'🍰',pr:'cozy home birthday party with cake and candles'},
+{n:'Сюрприз с бенгальскими огнями',c:'🎂 День рождения',s:'искры радости',i:'✨',pr:'birthday surprise with sparklers, night celebration'},
+{n:'Торт с фотографией',c:'🎂 День рождения',s:'сладкий сюрприз',i:'🎂',pr:'birthday cake close-up with sparklers'},
+{n:'Клоун и дети',c:'🎂 День рождения',s:'веселье для малышей',i:'🤡',pr:'kids birthday with clown, balloons, colorful'},
+{n:'Подарки в коробках',c:'🎂 День рождения',s:'много сюрпризов',i:'🎁',pr:'birthday presents stacked, gift boxes'},
+{n:'День рождения на природе',c:'🎂 День рождения',s:'пикник-праздник',i:'🌳',pr:'outdoor birthday party in nature, daytime'},
+{n:'Принцесса на балу',c:'🎂 День рождения',s:'королевский ДР',i:'👑',pr:'princess-style birthday portrait, tiara'},
+{n:'Свечи и тёплый свет',c:'🎂 День рождения',s:'уютный вечер',i:'🕯',pr:'birthday candles, warm intimate light'},
+{n:'Конфетти в воздухе',c:'🎂 День рождения',s:'праздничный салют',i:'🎊',pr:'confetti explosion, celebratory'},
+{n:'Детский ДР с шарами',c:'🎂 День рождения',s:'радуга шаров',i:'🪅',pr:'kids birthday with rainbow balloons'},
+{n:'Торт и музыка',c:'🎂 День рождения',s:'танцы на празднике',i:'🎵',pr:'birthday celebration with music and cake'},
+{n:'День рождения в ретро',c:'🎂 День рождения',s:'винтажный ДР',i:'🎞',pr:'vintage-style birthday party, retro decor'},
+{n:'Сладкий стол',c:'🎂 День рождения',s:'капкейки и крем',i:'🧁',pr:'dessert table with cupcakes, pastel'},
   // 🚗 Авто и люкс
-  {n:'Вечерний образ у премиум-авто',c:'🚗 Авто и люкс',s:'люкс и стиль',i:'🚗',pr:'evening portrait near a premium car, city neon, luxury lifestyle, photorealistic'},
-  {n:'В салоне бизнес-джета',c:'🚗 Авто и люкс',s:'успех и полёт',i:'✈️',pr:'woman in white suit inside a private jet cabin, luxury lifestyle, soft light, photorealistic'},
-  {n:'Стиль в кожаном салоне',c:'🚗 Авто и люкс',s:'дорого-богато',i:'🛋',pr:'portrait in a leather luxury car interior, refined, moody lighting, photorealistic'},
-  {n:'Ключи от мечты',c:'🚗 Авто и люкс',s:'момент покупки авто',i:'🔑',pr:'person with luxury car keys, showroom light, lifestyle, photorealistic'},
-  {n:'Ретро-автомобиль на закате',c:'🚗 Авто и люкс',s:'классика и стиль',i:'🏎',pr:'classic vintage car at sunset, elegant portrait, cinematic, photorealistic'},
+{n:'Вечерний образ у премиум-авто',c:'🚗 Авто и люкс',s:'люкс и стиль',i:'🚗',pr:'evening portrait near a premium car, city neon, luxury'},
+{n:'В салоне бизнес-джета',c:'🚗 Авто и люкс',s:'успех и полёт',i:'✈️',pr:'woman in white suit inside a private jet cabin, luxury'},
+{n:'Стиль в кожаном салоне',c:'🚗 Авто и люкс',s:'дорого-богато',i:'🛋',pr:'portrait in a leather luxury car interior, moody'},
+{n:'Ключи от мечты',c:'🚗 Авто и люкс',s:'момент покупки авто',i:'🔑',pr:'person with luxury car keys, showroom light'},
+{n:'Ретро-автомобиль на закате',c:'🚗 Авто и люкс',s:'классика и стиль',i:'🏎',pr:'classic vintage car at sunset, cinematic'},
+{n:'Гараж мечты',c:'🚗 Авто и люкс',s:'коллекция авто',i:'🏎',pr:'luxury garage with supercars, dramatic light'},
+{n:'У яхты на закате',c:'🚗 Авто и люкс',s:'морской люкс',i:'⛵',pr:'person by a yacht at sunset, luxury seascape'},
+{n:'Пентхаус с панорамой',c:'🚗 Авто и люкс',s:'жизнь на высоте',i:'🌆',pr:'penthouse portrait, city panorama, glass walls'},
+{n:'Золотые часы',c:'🚗 Авто и люкс',s:'деталь успеха',i:'⌚',pr:'luxury watch close-up on wrist, premium'},
+{n:'Вечерняя мода у авто',c:'🚗 Авто и люкс',s:'стиль и авто',i:'👠',pr:'evening fashion portrait near luxury car'},
+{n:'Кофейня бизнес-класса',c:'🚗 Авто и люкс',s:'шампанское и смокинг',i:'🍾',pr:'champagne and tuxedo, high-end lifestyle'},
+{n:'Дизайнерский лофт',c:'🚗 Авто и люкс',s:'интерьер мечты',i:'🏠',pr:'interior design loft portrait, designer furniture'},
+{n:'Мотоцикл и кожа',c:'🚗 Авто и люкс',s:'дерзкий стиль',i:'🏍',pr:'biker portrait with custom motorcycle'},
+{n:'Пентхаус-бассейн',c:'🚗 Авто и люкс',s:'роскошь и отдых',i:'💧',pr:'rooftop pool villa luxury lifestyle'},
+{n:'Частный вертолёт',c:'🚗 Авто и люкс',s:'небесный люкс',i:'🚁',pr:'portrait near private helicopter, runway'},
+{n:'Сигара и бренди',c:'🚗 Авто и люкс',s:'вечер джентльмена',i:'🥃',pr:'gentleman with cigar and brandy, moody luxury'},
   // 💑 Любовь и пары
-  {n:'Романтичная пара на закате',c:'💑 Любовь и пары',s:'закат вдвоём',i:'🌅',pr:'romantic couple silhouette at sunset, warm golden light, beach, photorealistic cinematic'},
-  {n:'Поцелуй в снежном лесу',c:'💑 Любовь и пары',s:'нежность зимой',i:'💞',pr:'couple kissing in snowy forest, warm coats, daylight, romantic, photorealistic'},
-  {n:'Совместное фото у камина',c:'💑 Любовь и пары',s:'уют вдвоём',i:'🕯',pr:'couple by fireplace in chalet, warm intimate light, cozy, photorealistic'},
-  {n:'Пара за кофе в кафе',c:'💑 Любовь и пары',s:'утро вдвоём',i:'💑',pr:'loving couple sharing coffee in a bright cafe, candid, natural light, photorealistic'},
-  {n:'Танцы на веранде при луне',c:'💑 Любовь и пары',s:'романтика под звёздами',i:'🌙',pr:'couple dancing on a terrace under moonlight, evening gowns, romantic, cinematic'},
+{n:'Романтичная пара на закате',c:'💑 Любовь и пары',s:'закат вдвоём',i:'🌅',pr:'romantic couple silhouette at sunset, warm light'},
+{n:'Поцелуй в снежном лесу',c:'💑 Любовь и пары',s:'нежность зимой',i:'💞',pr:'couple kissing in snowy forest, romantic'},
+{n:'Совместное фото у камина',c:'💑 Любовь и пары',s:'уют вдвоём',i:'🕯',pr:'couple by fireplace in chalet, warm light'},
+{n:'Пара за кофе в кафе',c:'💑 Любовь и пары',s:'утро вдвоём',i:'💑',pr:'couple sharing coffee in a bright cafe'},
+{n:'Танцы на веранде при луне',c:'💑 Любовь и пары',s:'романтика под звёздами',i:'🌙',pr:'couple dancing on a terrace under moonlight'},
+{n:'Свадебный момент',c:'💑 Любовь и пары',s:'день любви',i:'💍',pr:'romantic wedding couple, soft light'},
+{n:'Прогулка по мосту',c:'💑 Любовь и пары',s:'вдвоём в городе',i:'🌉',pr:'couple walking on a bridge, city lights'},
+{n:'Пикник на двоих',c:'💑 Любовь и пары',s:'романтика на траве',i:'🧺',pr:'couple picnic on a blanket, golden hour'},
+{n:'Первый танец',c:'💑 Любовь и пары',s:'элегантность',i:'🩰',pr:'couple first dance, ballroom elegance'},
+{n:'Объятия зимой',c:'💑 Любовь и пары',s:'тепло среди снега',i:'🤝',pr:'couple embrace in winter coats, snow'},
+{n:'Самый лучший день',c:'💑 Любовь и пары',s:'нежность и воздух',i:'🎈',pr:'romantic couple with balloons, pastel sky'},
+{n:'Держатся за руки',c:'💑 Любовь и пары',s:'связь между',i:'🫶',pr:'couple holding hands, silhouette sunset'},
+{n:'Утро в постели',c:'💑 Любовь и пары',s:'нежность',i:'🛏',pr:'couple relaxed morning, cozy light'},
+{n:'Тату и стиль',c:'💑 Любовь и пары',s:'молодая пара',i:'🖤',pr:'stylish young couple, urban'},
+{n:'Парижская прогулка',c:'💑 Любовь и пары',s:'город любви',i:'🗼',pr:'romantic couple in Paris, Eiffel Tower'},
+{n:'Под дождём',c:'💑 Любовь и пары',s:'романтика ливня',i:'☔',pr:'couple under umbrella in the rain, cinematic'},
   // 💼 Бизнес и студии
-  {n:'Деловой портрет как в журнале',c:'💼 Бизнес и студии',s:'уверенность и стиль',i:'👔',pr:'editorial business portrait in suit, studio light, sharp, professional, photorealistic'},
-  {n:'Женщина-руководитель',c:'💼 Бизнес и студии',s:'сила и элегантность',i:'💼',pr:'female executive portrait in white blazer, studio, confident, editorial, photorealistic'},
-  {n:'Студийный портрет с боке',c:'💼 Бизнес и студии',s:'идеальный свет',i:'📸',pr:'studio portrait with soft bokeh, dramatic rim light, high fashion, photorealistic'},
-  {n:'Бьюти-портрет с веснушками',c:'💼 Бизнес и студии',s:'чистая натура',i:'✨',pr:'beauty portrait with freckles, natural skin texture, studio beauty light, photorealistic'},
-  {n:'Портрет в библиотеке',c:'💼 Бизнес и студии',s:'интеллект и классика',i:'📚',pr:'portrait in a classic library, warm intellectual atmosphere, editorial, photorealistic'},
+{n:'Деловой портрет как в журнале',c:'💼 Бизнес и студии',s:'уверенность и стиль',i:'👔',pr:'editorial business portrait in suit, studio light'},
+{n:'Женщина-руководитель',c:'💼 Бизнес и студии',s:'сила и элегантность',i:'💼',pr:'female executive portrait in white blazer, studio'},
+{n:'Студийный портрет с боке',c:'💼 Бизнес и студии',s:'идеальный свет',i:'📸',pr:'studio portrait with soft bokeh, rim light'},
+{n:'Бьюти-портрет с веснушками',c:'💼 Бизнес и студии',s:'чистая натура',i:'✨',pr:'beauty portrait with freckles, natural skin'},
+{n:'Портрет в библиотеке',c:'💼 Бизнес и студии',s:'интеллект и классика',i:'📚',pr:'portrait in a classic library, warm light'},
+{n:'Бизнес-леди за ноутбуком',c:'💼 Бизнес и студии',s:'современный офис',i:'👩💻',pr:'businesswoman with laptop in modern office'},
+{n:'Портрет адвоката',c:'💼 Бизнес и студии',s:'серьёзность',i:'⚖️',pr:'lawyer portrait, confident, boardroom'},
+{n:'Стартап-команда',c:'💼 Бизнес и студии',s:'молодая энергия',i:'🚀',pr:'startup team portrait, creative office'},
+{n:'Модель в студии',c:'💼 Бизнес и студии',s:'high fashion',i:'📸',pr:'high fashion studio model, editorial'},
+{n:'Боке-фон неона',c:'💼 Бизнес и студии',s:'студийный неон',i:'💡',pr:'studio portrait with neon bokeh background'},
+{n:'Брендинг-фото',c:'💼 Бизнес и студии',s:'логотип в деле',i:'🎯',pr:'branding portrait, professional headshot'},
+{n:'Технологичный офис',c:'💼 Бизнес и студии',s:'IT-сфера',i:'💻',pr:'IT professional portrait, modern workspace'},
+{n:'Портрет CEO',c:'💼 Бизнес и студии',s:'лидер',i:'👨💼',pr:'CEO portrait, executive presence'},
+{n:'Стилист в работе',c:'💼 Бизнес и студии',s:'творчество',i:'🧑🎨',pr:'makeup artist at work, beauty studio'},
+{n:'Фитнес-тренер',c:'💼 Бизнес и студии',s:'спорт и форма',i:'🏋',pr:'fitness coach portrait, gym'},
+{n:'Медицинская сфера',c:'💼 Бизнес и студии',s:'профессионализм',i:'🩺',pr:'doctor portrait, confident, clinical'},
   // 🎬 Кино и ретро
-  {n:'Ретро-пара на плёнке 90-х',c:'🎬 Кино и ретро',s:'винтаж и ностальгия',i:'🎞',pr:'retro couple on 90s film, analog grain, vintage fashion, nostalgic, photorealistic'},
-  {n:'Киношный Чёрно-белый кадр',c:'🎬 Кино и ретро',s:'драма в свете',i:'🎬',pr:'dramatic black and white cinematic portrait, chiaroscuro lighting, film noir, photorealistic'},
-  {n:'Девушка в ретро-платье',c:'🎬 Кино и ретро',s:'эпоха 50-х',i:'👗',pr:'vintage woman in 1950s dress, old Hollywood style, soft studio light, photorealistic'},
-  {n:'Кадр как из фильма',c:'🎬 Кино и ретро',s:'киноистория',i:'🎥',pr:'cinematic film still style portrait, moody color grade, anamorphic feel, photorealistic'},
-  {n:'Винтажный пейзаж у моря',c:'🎬 Кино и ретро',s:'ретро-отпуск',i:'🏖',pr:'retro seaside scene, kodachrome tones, nostalgic vacation, photorealistic'},
-  // 🔥 Хиты (добиваем до 50)
-  {n:'Мужчина на яхте',c:'🔥 Хиты и тренды',s:'ветер успеха',i:'⛵',pr:'man on luxury yacht, sea breeze, golden hour, lifestyle, photorealistic'},
-  {n:'Лавандовое поле на закате',c:'🔥 Хиты и тренды',s:'природа и романтика',i:'💜',pr:'person in lavender field at sunset, warm cinematic light, photorealistic'},
-  {n:'Девушка с книгой у окна',c:'🔥 Хиты и тренды',s:'спокойный вечер',i:'📖',pr:'woman reading by a window, soft natural light, cozy, editorial, photorealistic'},
-  {n:'Путешественник над облаками',c:'🔥 Хиты и тренды',s:'вдохновение в дороге',i:'🧳',pr:'traveler overlooking clouds from mountain, morning light, adventurous, photorealistic'},
-  {n:'Закат у моря',c:'🔥 Хиты и тренды',s:'свобода и свет',i:'🌊',pr:'sunset by the sea, person standing on shore, golden glow, emotional, photorealistic'},
-  {n:'Девушка в тренче под зонтом',c:'🔥 Хиты и тренды',s:'дождь и стиль',i:'☔',pr:'woman in trench coat with umbrella in the rain, cinematic street, photorealistic'},
-  {n:'Бьюти-макияж',c:'🔥 Хиты и тренды',s:'глянец и свет',i:'💄',pr:'beauty makeup portrait, glossy editorial, studio light, flawless but natural, photorealistic'},
-  {n:'Момент на пляже',c:'🔥 Хиты и тренды',s:'лето и релакс',i:'🩱',pr:'relaxed beach portrait, vacation mood, daylight, natural, photorealistic'},
-  {n:'Прогулка в горах',c:'🔥 Хиты и тренды',s:'сила и природа',i:'⛰',pr:'person hiking in mountains, dramatic landscape, morning light, photorealistic'},
-  {n:'Пикник в парке',c:'🔥 Хиты и тренды',s:'день на траве',i:'🧺',pr:'lifestyle picnic in park, family and friends, warm daylight, photorealistic'},
-  {n:'Йога на рассвете',c:'🔥 Хиты и тренды',s:'гармония',i:'🧘',pr:'yoga at sunrise, peaceful, warm light, wellness lifestyle, photorealistic'},
-  {n:'Вечерний городской стиль',c:'🔥 Хиты и тренды',s:'ночной неон',i:'🌃',pr:'evening city style portrait, neon lights, urban night, photorealistic'},
-  {n:'Портрет с собакой',c:'🔥 Хиты и тренды',s:'лучший друг',i:'🐕',pr:'portrait of a person with their dog in a park, golden hour, loving, photorealistic'},
-  {n:'Винтажная шляпа',c:'🔥 Хиты и тренды',s:'элегантность',i:'🎩',pr:'person in a vintage hat, classic elegance, studio light, editorial, photorealistic'},
-  {n:'Утро в кофейне',c:'🔥 Хиты и тренды',s:'мирные будни',i:'☕',pr:'quiet morning coffee moment, journalistic candid, soft window light, photorealistic'}
+{n:'Ретро-пара на плёнке 90-х',c:'🎬 Кино и ретро',s:'винтаж и ностальгия',i:'🎞',pr:'retro couple on 90s film, analog grain'},
+{n:'Киношный Чёрно-белый кадр',c:'🎬 Кино и ретро',s:'драма в свете',i:'🎬',pr:'dramatic black and white cinematic portrait'},
+{n:'Девушка в ретро-платье',c:'🎬 Кино и ретро',s:'эпоха 50-х',i:'👗',pr:'vintage woman in 1950s dress, old Hollywood'},
+{n:'Кадр как из фильма',c:'🎬 Кино и ретро',s:'киноистория',i:'🎥',pr:'cinematic film still portrait, moody color grade'},
+{n:'Винтажный пейзаж у моря',c:'🎬 Кино и ретро',s:'ретро-отпуск',i:'🏖',pr:'retro seaside scene, kodachrome tones'},
+{n:'Нуар-детектив',c:'🎬 Кино и ретро',s:'тени и тайна',i:'🕵️',pr:'film noir detective portrait, chiaroscuro'},
+{n:'Голливудская дива',c:'🎬 Кино и ретро',s:'золотой век',i:'💃',pr:'old Hollywood diva portrait, glamour'},
+{n:'Кино-сцена на кухне',c:'🎬 Кино и ретро',s:'атмосфера',i:'🍽',pr:'cinematic kitchen scene, retro mood'},
+{n:'Западный герой',c:'🎬 Кино и ретро',s:'дикий запад',i:'🤠',pr:'western hero portrait, vintage aesthetic'},
+{n:'Джаз-клуб',c:'🎬 Кино и ретро',s:'музыка в кадре',i:'🎷',pr:'jazz club portrait, moody stage light'},
+{n:'Плёнка и объектив',c:'🎬 Кино и ретро',s:'магия кино',i:'📷',pr:'retro camera and film, photographic'},
+{n:'Уличный гангстер 30-х',c:'🎬 Кино и ретро',s:'стиль прошлого',i:'🕴',pr:'1930s gangster style portrait'},
+{n:'Телефонная будка',c:'🎬 Кино и ретро',s:'ретро-город',i:'☎️',pr:'retro phone booth, urban vintage'},
+{n:'Машина времени',c:'🎬 Кино и ретро',s:'эпоха и ностальгия',i:'⏳',pr:'time travel retro concept, vintage'},
+{n:'Режиссёр за кадром',c:'🎬 Кино и ретро',s:'за кулисами',i:'🎬',pr:'film director at work, cinematic'},
+{n:'Поляроид-вечер',c:'🎬 Кино и ретро',s:'мгновения',i:'📸',pr:'polaroid captures, nostalgic gathering'},
+  // 🎨 Арт и 3D
+{n:'Аниме-портрет',c:'🎨 Арт и 3D',s:'японский стиль',i:'🦄',pr:'anime style portrait, vibrant colors'},
+{n:'Неоновый киберпанк',c:'🎨 Арт и 3D',s:'город будущего',i:'🌆',pr:'cyberpunk portrait, neon city, futuristic'},
+{n:'Масляная живопись',c:'🎨 Арт и 3D',s:'художественный стиль',i:'🎨',pr:'oil painting style portrait, classical'},
+{n:'3D-рендер персонажа',c:'🎨 Арт и 3D',s:'объёмный образ',i:'🤖',pr:'3d render character, stylized, studios'},
+{n:'Фэнтези-эльф',c:'🎨 Арт и 3D',s:'волшебный мир',i:'🧝',pr:'fantasy elf portrait, magical light'},
+{n:'Акварельный портрет',c:'🎨 Арт и 3D',s:'тёплые тона',i:'🎨',pr:'watercolor portrait, soft pastel'},
+{n:'Пиксель-арт герой',c:'🎨 Арт и 3D',s:'ретро-игры',i:'👾',pr:'pixel art hero, retro game style'},
+{n:'Портрет в стиле комикса',c:'🎨 Арт и 3D',s:'динамика',i:'💥',pr:'comic book portrait, bold inks'},
+{n:'Ледяной аватар',c:'🎨 Арт и 3D',s:'холодная магия',i:'🧊',pr:'ice magic avatar, crystal blue'},
+{n:'Плазменное сияние',c:'🎨 Арт и 3D',s:'энергия',i:'⚡',pr:'plasma glow portrait, electric energy'},
+{n:'Космический путешественник',c:'🎨 Арт и 3D',s:'звёздный путь',i:'🚀',pr:'space traveler portrait, nebula'},
+{n:'Фотомонтаж-фантазия',c:'🎨 Арт и 3D',s:'сюрреализм',i:'🦋',pr:'surreal fantasy photo art'},
+{n:'Золотая статуя',c:'🎨 Арт и 3D',s:'античный стиль',i:'🏺',pr:'gold statue portrait, ancient'},
+{n:'Туманный лес',c:'🎨 Арт и 3D',s:'мистика',i:'🌫',pr:'misty forest fantasy portrait'},
+{n:'Хрустальный дракон',c:'🎨 Арт и 3D',s:'мифология',i:'🐉',pr:'crystal dragon, legendary creature'},
+{n:'Неоновый трип',c:'🎨 Арт и 3D',s:'кислотные цвета',i:'🌈',pr:'neon trip art, acid colors'},
 ];
 
 var coverIdx = 0;
@@ -753,7 +830,7 @@ var COVER_COUNT = 5; // N новых обложек (Shedevrum)
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
-  var m={'🔥 Хиты и тренды':'g-default','❄️ Зима и праздник':'g-winter','🎂 День рождения':'g-birthday','🚗 Авто и люкс':'g-auto','💑 Любовь и пары':'g-couple','💼 Бизнес и студии':'g-studio','🎬 Кино и ретро':'g-tiktok'};
+  var m={'🔥 Популярные':'g-default','🔥 Хиты и тренды':'g-default','❄️ Зима и праздник':'g-winter','🎂 День рождения':'g-birthday','🚗 Авто и люкс':'g-auto','💑 Любовь и пары':'g-couple','💼 Бизнес и студии':'g-studio','🎬 Кино и ретро':'g-tiktok','🎨 Арт и 3D':'g-art'};
   return m[cat]||'g-default';
 }
 function catIcon(cat, name){
@@ -761,11 +838,11 @@ function catIcon(cat, name){
   return null;
 }
 function catSub(cat){
-  var m={'🔥 Хиты и тренды':'популярные стили','❄️ Зима и праздник':'уют и снег','🎂 День рождения':'торт и свечи','🚗 Авто и люкс':'роскошь','💑 Любовь и пары':'романтика','💼 Бизнес и студии':'профессионально','🎬 Кино и ретро':'винтаж и кадры'};
+  var m={'🔥 Популярные':'популярные стили','🔥 Хиты и тренды':'популярные стили','❄️ Зима и праздник':'уют и снег','🎂 День рождения':'торт и свечи','🚗 Авто и люкс':'роскошь','💑 Любовь и пары':'романтика','💼 Бизнес и студии':'профессионально','🎬 Кино и ретро':'винтаж и кадры','🎨 Арт и 3D':'творчество'};
   return m[cat]||'стиль NeuroBot';
 }
 function catTag(cat){
-  var m={'🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО'};
+  var m={'🔥 Популярные':'ХИТ','🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО','🎨 Арт и 3D':'АРТ'};
   return m[cat]||'СТИЛЬ';
 }
 function buildCatalog(){
@@ -1099,13 +1176,14 @@ function tab(name){
 
 /* ======== 7 лент категорий на главном экране ======== */
 var CAT_ROWS=[
-  {title:'🔥 Популярные шаблоны',cat:'🔥 Хиты и тренды'},
+  {title:'🔥 Популярные',cat:'🔥 Популярные'},
   {title:'❄️ Зима и праздник',cat:'❄️ Зима и праздник'},
   {title:'🎂 День рождения',cat:'🎂 День рождения'},
   {title:'🚗 Авто и люкс',cat:'🚗 Авто и люкс'},
   {title:'💑 Любовь и пары',cat:'💑 Любовь и пары'},
   {title:'💼 Бизнес и студии',cat:'💼 Бизнес и студии'},
-  {title:'🎬 Кино и ретро',cat:'🎬 Кино и ретро'}
+  {title:'🎬 Кино и ретро',cat:'🎬 Кино и ретро'},
+  {title:'🎨 Арт и 3D',cat:'🎨 Арт и 3D'}
 ];
 function renderCatRows(){
   var wrap=document.getElementById('catRows'); if(!wrap) return;
@@ -1176,9 +1254,9 @@ function renderTariffScroll(){
 }
 function paySelected(){
   var t=TARIFFS[selTariff]||TARIFFS[0];
-  var item = payMode==='rub' ? '7d' : 'stars';
-  // Упрощённо: открываем оплату через существующий pay() для руб.
-  document.getElementById('tariffModal').classList.add('open');
+  // Пакеты генераций: руб -> оплата ЮKassa (item '7d' даёт реальный платёж).
+  if(payMode==='rub'){ pay('7d'); }
+  else { alert('Оплата за Stars скоро в приложении. Пока оплатите в рублях.'); }
 }
 
 /* ======== Профиль ======== */
@@ -1194,13 +1272,12 @@ function loadProfile(){
       __profileCache = j;
       if(j.first_name && !T_USER.first_name) document.getElementById('pf1b').textContent=j.first_name;
       if(j.email) document.getElementById('emailVal').textContent=j.email;
-      document.getElementById('balSub').textContent=j.plan_label||'—';
-      document.getElementById('balDays').textContent='💎 '+(j.remaining_text||'0 ч.');
-      var t=j.remaining_text||''; var m=t.match(/(\d+)\s*ч/); var rest=m?m[1]:'0';
-      var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=rest+' ✦';
+      document.getElementById('balSub').textContent=j.plan_label||'Баланс генераций';
+      var gens = (j.gens_left!==undefined && j.gens_left!==null) ? j.gens_left : 1;
+      document.getElementById('balDays').textContent='💎 '+gens+' ✦';
+      var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=gens+' ✦';
       document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
       document.getElementById('adminCoverBtn').style.display=(j.is_admin?'':'none');
-      renderTariffs(j.tariffs);
       renderHistory(j.history);
       renderReviews(j.reviews);
     }).catch(function(){});
@@ -1492,9 +1569,11 @@ function setupSlider(){
   window.addEventListener('pointermove',function(e){ if(dragging) move(e.clientX); });
   window.addEventListener('pointerup',function(){ dragging=false; });
 }
-// Сплэш гарантированно скрываем через 200мс — НЕ зависим от Telegram.WebApp/сети.
-setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 200);
-setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 460);
+// Мягкий виброотклик при запуске.
+try{ if(window.Telegram && window.Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred('medium'); } }catch(e){}
+// Сплэш с переливающейся синей 3D-сферой — плавно исчезает через 800мс, не завися от сети.
+setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 800);
+setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 1060);
 try {
   setupStars();
   buildCatalog();

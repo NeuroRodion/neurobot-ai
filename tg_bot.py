@@ -2192,14 +2192,16 @@ async def _api_webapp_profile(request):
     ref_link = referral_link(user_id)
     first_name = user.get("first_name") or "Пользователь"
     username = user.get("username") or ""
+    gens = int(user.get("gens_left") if user.get("gens_left") is not None else 1)
 
     return web.json_response({
         "user_id": user_id,
         "first_name": first_name,
         "username": username,
         "plan": user.get("plan") or "trial",
-        "plan_label": plan_label,
+        "plan_label": "Баланс генераций",
         "remaining_text": remaining,
+        "gens_left": gens,
         "referrals_count": referrals,
         "ref_link": ref_link,
         "email": get_user_email(user_id),
@@ -2212,6 +2214,11 @@ async def _api_webapp_profile(request):
         "p7": get_price_7d(),
         "p30": get_price_30d(),
         "p90": get_price_90d(),
+        "packages": [
+            {"stars": 10, "price": 199, "name": "Старт"},
+            {"stars": 30, "price": 399, "name": "Хит"},
+            {"stars": 100, "price": 890, "name": "Максимум"},
+        ],
         "tariffs": [
             {"item": "3d", "days": 3, "price": get_price_3d(), "name": "Экспресс 3 дня"},
             {"item": "7d", "days": 7, "price": get_price_7d(), "name": "Базовый 7 дней"},
