@@ -97,6 +97,36 @@
   .uploadZone .chg{color:var(--acc);font-weight:700;font-size:12px;}
   .field{margin-top:11px;}
   .field label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-bottom:5px;}
+
+  /* ===== Оверлей загрузки с прогресс-баром ===== */
+  .overlay{position:fixed;inset:0;z-index:60;background:rgba(242,245,251,.97);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:24px;}
+  .overlay.open{display:flex;}
+  .loadBox{width:100%;max-width:400px;text-align:center;}
+  .loadTitle{font-size:17px;font-weight:800;color:var(--txt);margin-bottom:6px;}
+  .loadSub{font-size:13px;color:var(--mut);margin-bottom:28px;}
+  .pct{font-size:42px;font-weight:800;color:var(--acc);letter-spacing:-1px;margin-bottom:14px;font-variant-numeric:tabular-nums;}
+  .pbar{width:100%;height:12px;border-radius:999px;background:#e3eaf6;overflow:hidden;position:relative;margin-bottom:26px;}
+  .pbar .fill{position:absolute;top:0;left:0;height:100%;border-radius:999px;width:0%;transition:width .4s ease;background:linear-gradient(90deg,#2f6bff,#7a5bff,#2f9e6e);overflow:hidden;}
+  .pbar .fill::after{content:'';position:absolute;top:0;left:-60%;height:100%;width:40%;border-radius:999px;
+    background:linear-gradient(105deg,transparent,rgba(255,255,255,.7),transparent);
+    animation:shimmer 1.6s infinite;}
+  @keyframes shimmer{0%{left:-60%}100%{left:130%}}
+  .steps{display:flex;flex-direction:column;gap:12px;text-align:left;}
+  .stp{display:flex;align-items:center;gap:12px;padding:9px 13px;border-radius:13px;background:#fff;border:1px solid var(--bd);color:var(--mut);}
+  .stp .sp-ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;background:#eef2fa;flex:none;}
+  .stp .sp-t{font-size:13.5px;font-weight:700;color:var(--txt);}
+  .stp .sp-p{margin-left:auto;font-size:12px;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums;}
+  .stp.done{background:#f0f7ff;border-color:#cdddfe;}
+  .stp.done .sp-ic{background:var(--acc);color:#fff;}
+  .stp.active{background:#e8efff;border-color:var(--acc);box-shadow:0 4px 12px rgba(47,107,255,.15);}
+  .stp.active .sp-ic{background:var(--acc);color:#fff;animation:pulse 1.4s infinite;}
+  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+  /* ===== Оверлей результата ===== */
+  .resultBox{width:100%;max-width:400px;text-align:center;}
+  .resTitle{font-size:18px;font-weight:800;margin-bottom:4px;}
+  .resSub{font-size:13px;color:var(--mut);margin-bottom:20px;}
+  .resImgWrap{width:100%;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 8px 24px rgba(15,23,42,.12);margin-bottom:22px;}
+  .resImg{width:100%;height:300px;object-fit:cover;display:block;}
 </style>
 </head>
 <body>
@@ -233,6 +263,35 @@
     <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile(this)"/>
     <div class="field"><label>Доп. пожелания (необязательно)</label><input class="inp" id="lp" placeholder="Уточни детали..."/></div>
     <button class="big" onclick="go()">🚀 Сгенерировать в боте</button>
+  </div>
+</div>
+
+<!-- Оверлей загрузки с прогресс-баром -->
+<div class="overlay" id="loadingOverlay">
+  <div class="loadBox">
+    <div class="loadTitle" id="loadTitle">🎨 Создаём ваше изображение</div>
+    <div class="loadSub" id="loadSub" >Нейросеть NeuroBot в работе, пару секунд...</div>
+    <div class="pct" id="loadPct">0%</div>
+    <div class="pbar"><div class="fill" id="loadFill"></div></div>
+    <div class="steps" id="loadSteps">
+      <div class="stp" id="stp0"><div class="sp-ic">🔍</div><div class="sp-t">Анализ запроса и фото</div><div class="sp-p">0%</div></div>
+      <div class="stp" id="stp1"><div class="sp-ic">🎨</div><div class="sp-t">Композиция и стиль</div><div class="sp-p">25%</div></div>
+      <div class="stp" id="stp2"><div class="sp-ic">✨</div><div class="sp-t">Прорисовка деталей 8K</div><div class="sp-p">55%</div></div>
+      <div class="stp" id="stp3"><div class="sp-ic">💎</div><div class="sp-t">Финальная обработка</div><div class="sp-p">85%</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Оверлей результата -->
+<div class="overlay" id="resultOverlay">
+  <div class="resultBox">
+    <div class="resTitle">✨ Изображение готово!</div>
+    <div class="resSub">Результат уже отправлен в ваш чат с NeuroBot AI</div>
+    <div class="resImgWrap"><img class="resImg" id="resImg" src="" alt="результат"/></div>
+    <div style="display:flex;gap:10px;">
+      <button class="big" style="margin-top:0;flex:1" onclick="again()">✨ Сгенерировать ещё</button>
+      <button class="big" style="margin-top:0;flex:1;background:linear-gradient(135deg,#25c9a3,#7be0c2);box-shadow:0 8px 18px rgba(37,201,163,.3)" onclick="openInChat()">💬 Открыть в чате</button>
+    </div>
   </div>
 </div>
 
@@ -447,15 +506,113 @@ function onBuildFile(input){
   rd.readAsDataURL(f);
 }
 
+var __loadTimer = null;
+var __loadPct = 0;
+
+function showLoading(title, sub){
+  __loadPct = 0;
+  var L = document.getElementById('loadingOverlay');
+  var R = document.getElementById('resultOverlay');
+  R.classList.remove('open');
+  if(title) document.getElementById('loadTitle').textContent = title;
+  if(sub) document.getElementById('loadSub').textContent = sub;
+  [0,1,2,3].forEach(function(i){
+    var s = document.getElementById('stp'+i);
+    s.className = 'stp';
+    s.querySelector('.sp-p').textContent = [0,25,55,85][i] + '%';
+  });
+  document.getElementById('loadPct').textContent = '0%';
+  document.getElementById('loadFill').style.width = '0%';
+  L.classList.add('open');
+  if(tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+}
+
+function updateProgress(p){
+  __loadPct = Math.min(p, 99);
+  document.getElementById('loadFill').style.width = __loadPct + '%';
+  document.getElementById('loadPct').textContent = __loadPct + '%';
+  // подсветка этапов по порогам
+  var st = [0,25,55,85];
+  var en = [24,54,84,98];
+  for(var i=0;i<4;i++){
+    var s = document.getElementById('stp'+i);
+    var sp = s.querySelector('.sp-p');
+    if(__loadPct > en[i]){
+      s.className = 'stp done';
+      sp.textContent = '✓';
+    } else if(__loadPct >= st[i]){
+      s.className = 'stp active';
+      sp.textContent = __loadPct + '%';
+    } else {
+      s.className = 'stp';
+      sp.textContent = st[i] + '%';
+    }
+  }
+}
+
+function startProgress(){
+  clearInterval(__loadTimer);
+  var start = 0;
+  __loadTimer = setInterval(function(){
+    // кривая замедления: быстро в начале, медленнее к 95%
+    start += (95 - __loadPct) * 0.04 + 0.6;
+    if(start >= 95) start = 95;
+    updateProgress(start);
+    if(start >= 95) clearInterval(__loadTimer);
+  }, 160);
+}
+
+function finishLoading(success){
+  clearInterval(__loadTimer);
+  updateProgress(100);
+  var L = document.getElementById('loadingOverlay');
+  var R = document.getElementById('resultOverlay');
+  setTimeout(function(){
+    L.classList.remove('open');
+    if(success){
+      // превью результата: стиль/модалка как референс
+      var img = document.getElementById('resImg');
+      var src = null;
+      var mv = document.getElementById('mPreview');
+      if(mv && mv.src && mv.style.display !== 'none'){ src = mv.src; }
+      else if(activeStyle && activeStyle.img){ src = activeStyle.img; }
+      if(src) img.src = src;
+      R.classList.add('open');
+      if(tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } else {
+      if(tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+      alert('Не удалось сгенерировать изображение. Попробуй ещё раз.');
+    }
+  }, 500);
+}
+
 function post(payload, withFile){
   var fd=new FormData();
   fd.append('user_id', String(T_USER.id||0));
   for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
   var f = withFile ? (userPhotoFile || buildPhotoFile) : null;
   if(f) fd.append('photo', f);
-  fetch('/api/webapp_run',{method:'POST',body:fd}).then(function(){ closeMe(); }).catch(function(){ closeMe(); });
+  // закрываем модалку выбора, показываем загрузку
+  document.getElementById('modal').classList.remove('open');
+  showLoading('🎨 Создаём ваше изображение', 'Нейросеть NeuroBot в работе, пару секунд...');
+  startProgress();
+  fetch('/api/webapp_run',{method:'POST',body:fd})
+    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ return {ok:r.ok, j:j}; }); })
+    .then(function(res){
+      finishLoading(!!res.ok);
+    })
+    .catch(function(){ finishLoading(false); });
 }
-function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 350); }
+function again(){
+  document.getElementById('resultOverlay').classList.remove('open');
+  // вернуться к каталогу
+  tab('trends');
+}
+function openInChat(){
+  document.getElementById('resultOverlay').classList.remove('open');
+  closeMe();
+}
+function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 250); }
 
 function go(){
   var p=document.getElementById('lp').value.trim();
