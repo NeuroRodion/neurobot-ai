@@ -63,6 +63,9 @@
   .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.3);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);z-index:2;color:#fff;transition:transform .15s;}
   .fav:active{transform:scale(.9);}
   .tr .cat{position:absolute;top:9px;left:9px;background:rgba(255,255,255,.25);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#fff;font-size:9px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:4px 10px;z-index:2;}
+  .tr .tc-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;}
+  .tr .tc-grad{position:absolute;inset:0;z-index:1;background:linear-gradient(to top,rgba(10,12,20,.82) 0%,rgba(0,0,0,.15) 45%,transparent 70%);}
+  .tr .tc-ic,.tr .nm,.tr .sub{position:relative;z-index:2;}
   .moreBtn{width:100%;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:16px;color:var(--acc);font-size:14px;font-weight:700;padding:14px;cursor:pointer;box-shadow:var(--shadow);}
 
   /* Премиум-градиенты категорий */
@@ -191,6 +194,12 @@
   .balDays{font-size:19px;font-weight:800;}
   .balDays small{font-size:12px;font-weight:600;opacity:.8;}
   .topupBtn{background:#fff;color:#1e4fd6;border:none;border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;cursor:pointer;margin-top:6px;}
+  .adminCoverBtn{width:100%;background:linear-gradient(135deg,#f0a500,#ffc94a);border:none;border-radius:16px;color:#3a2c00;font-size:14px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 18px rgba(240,165,0,.35);}
+  .adminCoversGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:6px;max-height:260px;overflow-y:auto;}
+  .adminCoversGrid .acSlot{position:relative;aspect-ratio:4/5;border-radius:12px;overflow:hidden;cursor:pointer;background:linear-gradient(150deg,#2B6BF3,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:11px;text-align:center;padding:4px;border:2px solid transparent;}
+  .adminCoversGrid .acSlot.on{border-color:#f0a500;}
+  .adminCoversGrid .acSlot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55;}
+  .adminCoversGrid .acSlot span{position:relative;z-index:2;background:rgba(0,0,0,.5);padding:3px 7px;border-radius:8px;}
   .balBar{height:6px;background:rgba(255,255,255,.25);border-radius:999px;margin:14px 0 8px;overflow:hidden;}
   .balBarFill{height:100%;background:#fff;border-radius:999px;transition:width .5s;}
   .balSub{font-size:12px;font-weight:700;opacity:.9;}
@@ -338,6 +347,11 @@
     <div class="balSub" id="balSub">Бесплатный тест-драйв 24ч</div>
   </div>
 
+  <!-- Админ-панель загрузки обложек (только для владельца) -->
+  <div id="adminCoverBtn" style="display:none;margin-bottom:11px;">
+    <button class="adminCoverBtn" onclick="openAdminCovers()">👑 Админ-панель: Загрузить обложки</button>
+  </div>
+
   <!-- Строки профиля -->
   <div class="row" onclick="openAvatars()"><div class="icbox">👤</div><div class="mt"><div class="t">Мои аватары</div><div class="d">Сохраните свои фото, чтобы не загружать их каждый раз</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openHistory()"><div class="icbox">🕒</div><div class="mt"><div class="t">История генераций</div><div class="d">Ваши последние созданные фото и видео</div></div><div class="arr">›</div></div>
@@ -430,6 +444,26 @@
     <div class="h2" style="margin-top:0;">✉️ Email</div>
     <div class="field"><label>Ваш email</label><input class="inp" id="emailInput" placeholder="you@example.com" type="email"/></div>
     <button class="big" onclick="saveEmail()">Сохранить</button>
+  </div>
+</div>
+
+<!-- Модалка Админ-панели обложек -->
+<div class="modal" id="adminCoversModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('adminCoversModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">👑 Админ-панель: Обложки</div>
+    <div class="subtitle">Выберите карточку, загрузите фото — оно станет обложкой тренда.</div>
+    <div class="adminCoversGrid" id="adminCoversGrid"></div>
+    <div class="field" style="margin-top:14px;"><label>Текущий слот</label><input class="inp" id="adminSlot" readonly value="#1"/></div>
+    <div class="uploadZone" id="adminCoverZone" onclick="document.getElementById('adminCoverFile').click()">
+      <div class="uzttl">🖼 Выберите фото обложки</div>
+    </div>
+    <input type="file" id="adminCoverFile" accept="image/*" style="display:none" onchange="onAdminCoverFile(this)"/>
+    <img id="adminCoverPreview" alt="" style="display:none;width:100%;height:300px;object-fit:cover;border-radius:16px;margin-top:10px;"/>
+    <div style="display:flex;gap:10px;margin-top:12px;">
+      <button class="big" style="margin-top:0;flex:1;" onclick="uploadAdminCover()">📤 Загрузить обложку</button>
+      <button class="big" style="margin-top:0;flex:1;background:linear-gradient(135deg,#e11d48,#f43f5e);box-shadow:none;" onclick="deleteAdminCover()">🗑 Сбросить</button>
+    </div>
   </div>
 </div>
 
@@ -589,6 +623,8 @@ var SUBJ_TAG = {
 };
 
 var CATALOG = [];
+var coverIdx = 0;
+function coverUrl(i){ return '/static/custom_covers/cover_' + (i % 30) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
   var m={'Зимние':'g-winter','Детские':'g-kids','Авто':'g-auto','Женские':'g-women','Мужские':'g-men','Пара':'g-couple','Студийные':'g-studio','Студия':'g-studio','Путешествия':'g-travel','Домашние':'g-home','Уличные':'g-street','Спорт':'g-sport','Портреты':'g-portrait','На природе':'g-nature','Общие':'g-default','ТОРТ И СВЕЧИ':'g-birthday','День рождения':'g-birthday','Видео TikTok':'g-tiktok','TikTok':'g-tiktok','TIKTOK':'g-tiktok','РАЗНОЕ':'g-default'};
@@ -622,7 +658,7 @@ function buildCatalog(){
     var prompt0 = (name0.indexOf('Зимнее селфи')===0)
       ? 'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'
       : (name0.indexOf('ТikTok')>=0 || name0.indexOf('TikTok')>=0) ? name0+', вертикальное видео, '+QUALITY : name0+', photorealistic, natural light, 85mm, '+QUALITY;
-    CATALOG.push({icon:catIcon(sCat,name0), g:catGrad(sCat), sub:catSub(sCat), name:name0, cat:catTag(sCat),
+    CATALOG.push({icon:catIcon(sCat,name0), cover:coverUrl(coverIdx++), g:catGrad(sCat), sub:catSub(sCat), name:name0, cat:catTag(sCat),
                   catF: sCat, pop:pops[si%pops.length], prompt:prompt0,
                   fav:false, id:'s'+si, subj:s.n});
     i++;
@@ -638,7 +674,7 @@ function buildCatalog(){
           var isFirst = (order < 24 + SUBJECTS.length * 1); // не используется
           var prompt = n + ', ' + li + ', ' + cam + ', ' + QUALITY;
           var sCat2 = s.cat||'Общие';
-          CATALOG.push({icon:catIcon(sCat2,n), g:catGrad(sCat2), sub:catSub(sCat2), name:n, cat:catTag(sCat2), catF: sCat2,
+          CATALOG.push({icon:catIcon(sCat2,n), cover:coverUrl(coverIdx++), g:catGrad(sCat2), sub:catSub(sCat2), name:n, cat:catTag(sCat2), catF: sCat2,
                         pop:pops[order%pops.length], prompt:prompt, fav:false, id:'s'+order, subj:s.n});
           order++;
         });
@@ -657,7 +693,7 @@ function buildCatalog(){
   THEMES.forEach(function(th){
     th.items.forEach(function(it, ti){
       var n = it + ' (стиль ' + (order % 1000) + ')';
-      CATALOG.push({icon:catIcon(th.cat,it), g:catGrad(th.cat), sub:catSub(th.cat), name:it, cat:catTag(th.cat),
+      CATALOG.push({icon:catIcon(th.cat,it), cover:coverUrl(coverIdx++), g:catGrad(th.cat), sub:catSub(th.cat), name:it, cat:catTag(th.cat),
                     catF:th.catF, pop:pops[order%pops.length], prompt:it+', photorealistic, '+QUALITY,
                     fav:false, id:'s'+order, subj:th.catF});
       order++;
@@ -695,7 +731,9 @@ function renderGrid(){
     var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
     c.onclick=function(){ openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
-    c.innerHTML='<div class="cat">'+t.cat+'</div>'+
+    c.innerHTML='<img class="tc-cover" src="'+t.cover+'" alt="'+t.name+'" loading="lazy"/>'+
+      '<div class="tc-grad"></div>'+
+      '<div class="cat">'+t.cat+'</div>'+
       '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
       '<div class="tc-ic">'+(t.icon||'✨')+'</div><div class="nm">'+t.name+'</div><div class="sub">'+(t.sub||'')+'</div>';
     g.appendChild(c);
@@ -969,6 +1007,7 @@ function loadProfile(){
       var t=j.remaining_text||''; var m=t.match(/(\d+)\s*ч/); var rest=m?m[1]:'0';
       document.getElementById('days').textContent=rest+' ч.';
       document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
+      document.getElementById('adminCoverBtn').style.display=(j.is_admin?'':'none');
       renderTariffs(j.tariffs);
       renderHistory(j.history);
       renderReviews(j.reviews);
@@ -1056,6 +1095,83 @@ function saveEmail(){
   fetch('/api/webapp_email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,email:e})})
     .then(function(r){return r.json();}).then(function(j){ if(j.ok){ document.getElementById('emailVal').textContent=e; document.getElementById('emailModal').classList.remove('open'); alert('Email сохранён!'); } })
     .catch(function(){ alert('Ошибка сохранения'); });
+}
+/* ======== Админ-панель обложек (только владелец) ======== */
+var __adminSlot = 1, __adminFile = null, __adminPrev = null;
+function openAdminCovers(){
+  __adminSlot = 1; __adminFile = null; __adminPrev = null;
+  document.getElementById('adminCoverFile').value='';
+  var pz=document.getElementById('adminCoverZone');
+  pz.classList.remove('hasImg'); pz.innerHTML='<div class="uzttl">🖼 Выберите фото обложки</div>';
+  document.getElementById('adminCoverPreview').style.display='none';
+  __renderAdminGrid((__profileCache && __profileCache.custom_covers)||{});
+  document.getElementById('adminSlot').value='#1';
+  document.getElementById('adminCoversModal').classList.add('open');
+}
+function __renderAdminGrid(covers){
+  var grid=document.getElementById('adminCoversGrid');
+  if(!covers) covers=__profileCache.custom_covers||{};
+  var slots=[];
+  for(var i=1;i<=30;i++){
+    var url=covers[i]||'';
+    var on=(i===__adminSlot)?' on':'';
+    slots.push('<div class="acSlot'+on+'" data-slot="'+i+'" onclick="pickAdminSlot('+i+',this)">'+
+      (url?'<img src="'+url+'" alt=""/>':'')+'<span>#'+i+'</span></div>');
+  }
+  grid.innerHTML=slots.join('');
+}
+function pickAdminSlot(i, el){
+  __adminSlot=i; __adminPrev=null; __adminFile=null;
+  document.getElementById('adminCoverFile').value='';
+  document.getElementById('adminSlot').value='#'+i;
+  var pz=document.getElementById('adminCoverZone');
+  pz.classList.remove('hasImg'); pz.innerHTML='<div class="uzttl">🖼 Выберите фото обложки</div>';
+  var prev=document.getElementById('adminCoverPreview'); prev.style.display='none';
+  [].forEach.call(document.querySelectorAll('#adminCoversGrid .acSlot'),function(x){x.classList.remove('on');});
+  el.classList.add('on');
+}
+function onAdminCoverFile(inp){
+  var f=inp.files[0]; if(!f) return;
+  __adminFile=f;
+  var z=document.getElementById('adminCoverZone');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg'); z.innerHTML='';
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото выбрано</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
+    var prev=document.getElementById('adminCoverPreview');
+    prev.src=e.target.result; prev.style.display='block';
+  };
+  rd.readAsDataURL(f);
+}
+function uploadAdminCover(){
+  if(!__adminFile){ alert('Выберите фото обложки'); return; }
+  var fd=new FormData();
+  fd.append('user_id', String(T_USER.id||0));
+  fd.append('slot', String(__adminSlot));
+  fd.append('photo', __adminFile);
+  fetch('/api/webapp_admin_cover',{method:'POST',body:fd})
+    .then(function(r){return r.json();}).then(function(j){
+      if(j.ok){ alert('Обложка #'+__adminSlot+' загружена!'); refreshProfileAdmin(); }
+      else alert(j.error||'Ошибка загрузки');
+    })
+    .catch(function(){ alert('Ошибка сети'); });
+}
+function deleteAdminCover(){
+  fetch('/api/webapp_admin_cover_delete',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({user_id:T_USER.id||0, slot:__adminSlot})})
+    .then(function(r){return r.json();}).then(function(j){
+      if(j.ok){ alert('Обложка #'+__adminSlot+' сброшена'); refreshProfileAdmin(); }
+      else alert(j.error||'Ошибка');
+    })
+    .catch(function(){ alert('Ошибка сети'); });
+}
+function refreshProfileAdmin(){
+  fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
+    __profileCache=j;
+    if(j.custom_covers) __renderAdminGrid(j.custom_covers);
+  }).catch(function(){});
 }
 function dataURLtoBlob(d){ var parts=d.split(','); var b=atob(parts[1]); var arr=new Uint8Array(b.length); for(var i=0;i<b.length;i++)arr[i]=b.charCodeAt(i); return new Blob([arr],{type:'image/jpeg'}); }
 /* Сжатие фото через <canvas>: максимум 1600px по длинной стороне, JPEG 0.88.

@@ -2014,6 +2014,27 @@ async def _run_broadcast(text: str):
 _WEBAPP_DIR = os.path.dirname(os.path.abspath(__file__))
 _WEBAPP_FILE = os.path.join(_WEBAPP_DIR, "webapp.html")
 _ASSETS_DIR = os.path.join(_WEBAPP_DIR, "webapp_assets")
+_CUSTOM_COVERS_DIR = os.path.join(_ASSETS_DIR, "custom_covers")
+
+
+def _list_custom_covers() -> dict:
+    """Словарь активных загруженных обложек {slot: filename} из custom_covers/."""
+    result = {}
+    try:
+        if not os.path.isdir(_CUSTOM_COVERS_DIR):
+            return result
+        for fn in os.listdir(_CUSTOM_COVERS_DIR):
+            if fn.startswith("cover_") and fn.endswith(".jpg"):
+                slot = fn[len("cover_"):-len(".jpg")]
+                if slot.isdigit():
+                    result[int(slot)] = f"/static/custom_covers/{fn}"
+    except Exception:
+        pass
+    return dict(sorted(result.items()))
+
+
+def _cover_path(slot: int) -> str:
+    return os.path.join(_CUSTOM_COVERS_DIR, f"cover_{int(slot)}.jpg")
 
 _webapp_html_cache = None
 
@@ -2171,6 +2192,8 @@ async def _api_webapp_profile(request):
         "referrals_count": referrals,
         "ref_link": ref_link,
         "email": get_user_email(user_id),
+        "is_admin": bool(is_admin(user_id)),
+        "custom_covers": _list_custom_covers(),
         "avg_rating": round(get_avg_rating(), 1),
         "reviews": [dict(r) for r in get_latest_reviews(5)],
         "history": get_user_history(user_id, 8),
@@ -2475,6 +2498,105 @@ async def _api_webapp_email(request):
     return web.json_response({"ok": True, "email": email})
 
 
+def _admin_allowed(user_id: int) -> bool:
+    """Только владелец бота видит админ-панель обложек."""
+    try:
+        want = str(os.getenv("TELEGRAM_ADMIN_ID", "")).strip() or str(ADMIN_ID or "")
+        return bool(want) and str(user_id).strip() == want.strip()
+    except Exception:
+        return False
+
+
+async def _api_webapp_admin_cover(request):
+    """POST /api/webapp_admin_cover — загрузка обложки слота (только админ).
+
+    Принимает multipart (slot + photo) или JSON (slot + photo=base64). Сжимает до
+    400x500 JPEG q94 и сохраняет в custom_covers/cover_{slot}.jpg.
+    """
+    from aiohttp import web
+    import io as _io
+    from PIL import Image
+    import base64 as _b64
+    user_id = 0
+    slot = 0
+    photo_bytes = None
+    try:
+        ctype = request.headers.get("Content-Type", "")
+        if "application/json" in ctype:
+            body = await request.json()
+            user_id = int(body.get("user_id", 0) or 0)
+            slot = int(body.get("slot", 0) or 0)
+            b64 = (body.get("photo", "") or "").strip()
+            if "," in b64:
+                b64 = b64.split(",", 1)[1]
+            photo_bytes = _b64.b64decode(b64) if b64 else None
+        else:
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                name = part.name
+                if name == "user_id":
+                    user_id = int((await part.read()).decode("utf-8", "ignore").strip() or 0)
+                elif name == "slot":
+                    slot = int((await part.read()).decode("utf-8", "ignore").strip() or "0")
+                elif name == "photo":
+                    photo_bytes = await part.read()
+    except Exception:
+        return web.json_response({"ok": False, "error": "parse"}, status=400)
+
+    if not _admin_allowed(user_id):
+        return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+    if not photo_bytes or slot < 0 or slot > 59:
+        return web.json_response({"ok": False, "error": "bad_photo"}, status=400)
+
+    try:
+        img = Image.open(_io.BytesIO(photo_bytes)).convert("RGB")
+        iw, ih = img.size
+        tgt = 400 / 500
+        src = iw / ih
+        if src > tgt:
+            nw = int(ih * tgt)
+            img = img.crop((max(0, (iw - nw) // 2), 0, max(0, (iw - nw) // 2) + nw, ih))
+        else:
+            nh = int(iw / tgt)
+            img = img.crop((0, max(0, (ih - nh) // 2), iw, max(0, (ih - nh) // 2) + nh))
+        img = img.resize((400, 500), Image.LANCZOS)
+        os.makedirs(_CUSTOM_COVERS_DIR, exist_ok=True)
+        out = _cover_path(slot)
+        with open(out, "wb") as f:
+            img.save(f, "JPEG", quality=94, optimize=True)
+        return web.json_response({"ok": True, "url": f"/static/custom_covers/cover_{slot}.jpg"})
+    except Exception as exc:
+        logger.warning("admin cover save err: %s", exc)
+        return web.json_response({"ok": False, "error": "save"}, status=500)
+
+
+async def _api_webapp_admin_cover_delete(request):
+    """POST /api/webapp_admin_cover_delete — удалить загруженную обложку слота (только админ)."""
+    from aiohttp import web
+    user_id = 0
+    slot = 0
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", 0) or 0)
+        slot = int(body.get("slot", 0) or 0)
+    except Exception:
+        return web.json_response({"ok": False, "error": "parse"}, status=400)
+    if not _admin_allowed(user_id):
+        return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+    path = _cover_path(slot)
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+            return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "missing": True})
+    except Exception as exc:
+        logger.warning("admin cover delete err: %s", exc)
+        return web.json_response({"ok": False, "error": "delete"}, status=500)
+
+
 async def _api_webapp_edit_photo(request):
     """POST /api/webapp_edit_photo — ИИ-редактор: одежда/локация/бьюти/команда/HD.
 
@@ -2746,6 +2868,8 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)
         app.router.add_post("/api/webapp_review", _api_webapp_review)
         app.router.add_post("/api/webapp_email", _api_webapp_email)
+        app.router.add_post("/api/webapp_admin_cover", _api_webapp_admin_cover)
+        app.router.add_post("/api/webapp_admin_cover_delete", _api_webapp_admin_cover_delete)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", port)
