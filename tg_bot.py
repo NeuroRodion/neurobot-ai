@@ -1042,9 +1042,9 @@ def app_launch_keyboard(user_id: int = 0) -> ReplyKeyboardMarkup:
     if not PUBLIC_URL:
         return ReplyKeyboardRemove()
     uid = str(user_id or "").strip()
-    url = f"{PUBLIC_URL.rstrip('/')}/webapp"
+    url = f"{PUBLIC_URL.rstrip('/')}/webapp?{_webapp_version_qs()}"
     if uid:
-        url += f"?uid={uid}"
+        url += f"&uid={uid}"
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="🚀 Открыть приложение NeuroBot",
                         web_app=WebAppInfo(url=url))]
@@ -2071,6 +2071,15 @@ def _webapp_days(user_id: int) -> str:
     return "0 ч."
 
 
+def _webapp_version_qs() -> str:
+    """Свежий анти-кэш: версия по времени mtime webapp.html (никогда не повторяется при правках)."""
+    try:
+        ver = int(os.path.getmtime(_WEBAPP_FILE))
+    except Exception:
+        ver = int(time.time())
+    return f"v={ver}"
+
+
 async def _webapp_handler(request):
     """GET / и /webapp — отдаёт HTML-страницу Telegram Mini App (из webapp.html)."""
     from aiohttp import web
@@ -2088,7 +2097,9 @@ async def _webapp_handler(request):
         # Прокидываем uid в JS, чтобы профиль грузился сразу.
         html = html.replace("var T_USER = (init.user || {});",
                             "var T_USER = (init.user || {}); if(!T_USER.id && " + str(uid) + ") T_USER.id=" + str(uid) + ";")
-    return web.Response(text=html, content_type="text/html")
+    return web.Response(text=html, content_type="text/html",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                                 "Pragma": "no-cache"})
 
 
 async def _api_webapp_pay(request):
@@ -4208,7 +4219,7 @@ async def main():
         try:
             await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
                 text="Открыть NeuroBot",
-                web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"),
+                web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp?{_webapp_version_qs()}"),
             ))
         except Exception as exc:
             logger.warning("Не удалось установить menu_button WebApp: %s", exc)
