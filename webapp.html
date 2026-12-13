@@ -7,10 +7,10 @@
 <title>NeuroBot AI</title>
 <!-- CATALOG_SIZE: 11520 STYLES -->
 <style>
-  :root{--bg:#F2F5F9;--card:#FFFFFF;--acc:#2B6BF3;--accd:#1e4fd6;--txt:#0f172a;--mut:#6b7a99;--bd:#e9eef7;--shadow:0 2px 10px rgba(15,23,42,.04);}
-  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Inter',sans-serif;}
+  :root{--bg:#F3F5F9;--bgdark:#0F1117;--card:#FFFFFF;--acc:#2B6BF3;--accd:#1e4fd6;--acc2:#4F86F7;--txt:#0f172a;--mut:#6b7a99;--bd:#e9eef7;--shadow:0 4px 20px rgba(15,23,42,.05);--navgrad:linear-gradient(135deg,#2B6BF3,#4F86F7);}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Inter,Roboto,sans-serif;}
   body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:110px;overscroll-behavior-y:contain;}
-  .bar{position:sticky;top:0;z-index:8;background:rgba(242,245,249,.92);backdrop-filter:blur(12px);padding:13px 16px 8px;}
+  .bar{position:sticky;top:0;z-index:8;background:rgba(243,245,249,.92);backdrop-filter:blur(12px);padding:13px 16px 8px;}
   .top{display:flex;align-items:center;gap:11px;}
   .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#2B6BF3,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:11px;box-shadow:0 6px 14px rgba(43,107,243,.3);}
   .ttl{font-size:17px;font-weight:800;line-height:1.05;}
@@ -24,16 +24,24 @@
 
   /* Лента из 3 фото */
   .heroStrip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
-  .heroCard{flex:none;width:130px;height:175px;border-radius:16px;overflow:hidden;position:relative;cursor:pointer;}
+  .heroCard{flex:none;width:130px;height:175px;border-radius:18px;overflow:hidden;position:relative;cursor:pointer;}
+  .heroCard:active{transform:scale(.97);}
   .heroCard img{width:100%;height:100%;object-fit:cover;display:block;}
-  .heroCard .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 9px 9px;background:linear-gradient(transparent,rgba(0,0,0,.75));color:#fff;font-size:11.5px;font-weight:800;line-height:1.25;}
+  .heroCard .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 9px 9px;background:linear-gradient(to top,rgba(0,0,0,.78) 0%,transparent 55%);color:#fff;font-size:11.5px;font-weight:800;line-height:1.25;}
 
   /* Карточки-строки */
-  .row{background:var(--card);border-radius:16px;display:flex;align-items:center;gap:13px;padding:13px 15px;margin-bottom:10px;cursor:pointer;box-shadow:var(--shadow);}
-  .row:active{transform:scale(.985);}
-  .icbox{width:44px;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none;background:#EAF1FF;color:var(--acc);}
+  .row{background:var(--card);border-radius:20px;display:flex;align-items:center;gap:13px;padding:14px 16px;margin-bottom:11px;cursor:pointer;box-shadow:var(--shadow);}
+  .row:active{transform:scale(.97);}
+  .icbox{width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none;color:#fff;box-shadow:0 4px 10px rgba(15,23,42,.12);}
+  .ic-blue{background:linear-gradient(135deg,#2B6BF3,#4F86F7);}
+  .ic-violet{background:linear-gradient(135deg,#7c5cff,#9b7bff);}
+  .ic-pink{background:linear-gradient(135deg,#ff5c9a,#ff8ab4);}
+  .ic-orange{background:linear-gradient(135deg,#ff8a3d,#ffb25e);}
+  .ic-teal{background:linear-gradient(135deg,#17b5a6,#3fd6c3);}
+  .ic-gold{background:linear-gradient(135deg,#f0a500,#ffc94a);}
+  .ic-gray{background:linear-gradient(135deg,#5a6880,#93a2bd);}
   .mt{flex:1} .t{font-weight:700;font-size:14.5px;} .d{color:var(--mut);font-size:12.5px;line-height:1.3;margin-top:2px;}
-  .arr{color:#bcc7db;font-size:20px;flex:none;}
+  .arr{color:#bcc7db;font-size:20px;flex:none;font-weight:400;}
 
   /* Поиск и фильтры */
   .searchWrap{position:relative;margin-bottom:12px;}
@@ -49,8 +57,9 @@
   .tr{position:relative;border-radius:18px;overflow:hidden;cursor:pointer;aspect-ratio:4/5;background:#000;box-shadow:var(--shadow);}
   .tr:active{transform:scale(.97);}
   .tr img{width:100%;height:100%;object-fit:cover;display:block;}
-  .tr .grad{position:absolute;inset:0;background:linear-gradient(transparent 40%,rgba(0,0,0,.8));}
-  .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:2;}
+  .tr .grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.78) 0%,transparent 55%);}
+  .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.28);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2;color:#fff;transition:transform .15s;}
+  .fav:active{transform:scale(.9);}
   .tr .cat{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);color:#fff;font-size:9.5px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:3px 9px;z-index:2;}
   .tr .nm{position:absolute;left:11px;right:46px;bottom:24px;color:#fff;font-size:13px;font-weight:800;line-height:1.2;z-index:2;}
   .tr .pop{position:absolute;left:11px;bottom:9px;color:#fff;font-size:11px;font-weight:700;opacity:.9;z-index:2;}
@@ -91,7 +100,7 @@
   .big{width:100%;margin-top:12px;background:var(--acc);border:none;border-radius:15px;color:#fff;font-size:15px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 18px rgba(43,107,243,.3);}
 
   /* Профиль */
-  .card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:var(--shadow);}
+  .card{background:var(--card);border-radius:20px;padding:16px;margin-bottom:12px;box-shadow:var(--shadow);}
   .userrow{display:flex;align-items:center;gap:13px;}
   .avatar{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#2B6BF3,#7a5bff);color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;flex:none;overflow:hidden;}
   .avatar img{width:100%;height:100%;object-fit:cover;}
@@ -108,10 +117,10 @@
   .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:12.5px;font-weight:700;padding:11px;cursor:pointer;word-break:break-all;text-decoration:none;text-align:center;}
 
   /* Нижняя навигация */
-  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.97);backdrop-filter:blur(14px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
-  .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:6px 0;}
+  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-top:1px solid rgba(233,238,247,.7);display:flex;padding:8px 6px calc(8px + env(safe-area-inset-bottom));}
+  .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:6px 0;border-radius:14px;margin:0 2px;}
   .tab span{display:block;font-size:20px;margin-bottom:2px;}
-  .tab.on{color:var(--acc);}
+  .tab.on{color:#fff;background:var(--navgrad);box-shadow:0 4px 14px rgba(43,107,243,.35);}
 
   /* Модалка */
   .modal{position:fixed;inset:0;z-index:25;background:rgba(15,23,42,.5);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;}
@@ -231,13 +240,12 @@
     <div class="heroCard" onclick="openHero(2)"><img src="/static/preview_3.jpg" alt=""/><div class="cap">Селфи пары в снежном лесу</div></div>
   </div>
   <div class="h2">✨ Что создаём</div>
-  <div class="row" onclick="openMode('photo')"><div class="icbox">📸</div><div class="mt"><div class="t">Фото</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('tiktok')"><div class="icbox">🎬</div><div class="mt"><div class="t">Видео для TikTok / Shorts (9:16)</div><div class="d">Соберём вертикальное видео с озвучкой</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openBirthday()"><div class="icbox">🎂</div><div class="mt"><div class="t">Поздравление и фото на День рождения</div><div class="d">Торт, свечи и праздничное фото</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('copy_style')"><div class="icbox">🖼</div><div class="mt"><div class="t">Промпт из картинки</div><div class="d">Повторить образ с любой картинки на своём фото</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Профессиональный редактор</div><div class="d">Одежда, фон, бьюти, HD — шторка «до/после»</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('horo')"><div class="icbox">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">Прогноз по знаку зодиака и игры</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="tab('profil')"><div class="icbox">💎</div><div class="mt"><div class="t">Тарифы и подписка</div><div class="d">Пополнить баланс, продлить доступ</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('photo')"><div class="icbox ic-blue">📸</div><div class="mt"><div class="t">Фото и оживление</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('tiktok')"><div class="icbox ic-violet">🎬</div><div class="mt"><div class="t">Видео по описанию (9:16)</div><div class="d">Вертикальный ИИ-ролик для TikTok / Shorts с озвучкой</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('music')"><div class="icbox ic-pink">🎵</div><div class="mt"><div class="t">Музыка и песни</div><div class="d">Сочинить песню или трек — со словами или без</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('product')"><div class="icbox ic-orange">🛍</div><div class="mt"><div class="t">Карточки товаров и креативы</div><div class="d">Инфографика и фото товара для Wildberries, Ozon и соцсетей</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('build')"><div class="icbox ic-teal">🎚</div><div class="mt"><div class="t">Профессиональный редактор</div><div class="d">Одежда, фон, бьюти, HD — сравнение До / После</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('profil')"><div class="icbox ic-gold">💎</div><div class="mt"><div class="t">Тарифы и подписка</div><div class="d">Полный доступ без ограничений от 79 ₽</div></div><div class="arr">›</div></div>
 </div>
 
 <!-- ===== Вкладка 2: Тренды ===== -->
@@ -427,6 +435,40 @@
     </div>
     <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile(this)"/>
     <div class="field"><label>Уточнение</label><input class="inp" id="lp" placeholder="Уточните детали..."/></div>
+
+    <!-- МУЗЫКА -->
+    <div class="field hidden" id="musicBlock">
+      <label>Жанр</label>
+      <div class="chips" id="genreChips" style="margin-bottom:10px;">
+        <span class="chip on" onclick="pickGenre('Поп',this)">Поп</span>
+        <span class="chip" onclick="pickGenre('Рэп',this)">Рэп</span>
+        <span class="chip" onclick="pickGenre('Рок',this)">Рок</span>
+        <span class="chip" onclick="pickGenre('Электроника',this)">Электроника</span>
+        <span class="chip" onclick="pickGenre('Лирика',this)">Лирика</span>
+        <span class="chip" onclick="pickGenre('Поздравление',this)">Поздравление</span>
+      </div>
+      <label>Тема / свои слова</label>
+      <textarea class="inp" id="musicTheme" rows="2" placeholder="О чём песня? Любимая тема или кусок своих слов..."></textarea>
+      <label style="margin-top:11px;display:block;">Формат</label>
+      <div class="seg" style="width:100%;justify-content:space-between;margin-top:7px;">
+        <button class="segBtn on" onclick="pickTrackType('words',this)">🎤 Со словами</button>
+        <button class="segBtn" onclick="pickTrackType('instrumental',this)">🎧 Инструментал</button>
+      </div>
+    </div>
+
+    <!-- КАРТОЧКА ТОВАРА -->
+    <div class="field hidden" id="productBlock">
+      <label>Фото товара</label>
+      <div class="uploadZone" id="productZone" onclick="document.getElementById('productFile').click()">
+        <div class="uzttl">🛍 Нажмите, чтобы добавить фото товара</div>
+      </div>
+      <input type="file" id="productFile" accept="image/*" style="display:none" onchange="onProductFile(this)"/>
+      <label>Название товара</label>
+      <input class="inp" id="productName" placeholder="Например: Крем-гель для умывания"/>
+      <label style="margin-top:11px;display:block;">3 преимущества (через запятую)</label>
+      <textarea class="inp" id="productBenefits" rows="2" placeholder="Например: увлажняет 24ч, подходит для чувствительной кожи, без парабенов"></textarea>
+    </div>
+
     <button class="big" onclick="go()">🚀 Сгенерировать</button>
   </div>
 </div>
@@ -472,6 +514,8 @@ var launchMode = 'ephoto';
 var activeStyle = null;
 var userPhotoFile = null;
 var buildPhotoFile = null;
+var curGenre = 'Поп', curTrackType = 'words';
+var productPhotoFile = null;
 
 /* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
@@ -641,10 +685,18 @@ function openHero(i){ var h=HEROES[i]; launchMode='photo'; activeStyle=h; openMo
 function openMode(mode){
   if(mode==='horo'){ post({action:'horo'},false); return; }
   if(mode==='build'){ tab('build'); return; }
-  if(mode==='tiktok'){ openModalSheet(null,null,'🎬 Видео для TikTok / Shorts (9:16)','Напишите тему — соберу вертикальное видео с озвучкой', 'tiktok_video'); return; }
+  if(mode==='tiktok'){ openModalSheet(null,null,'🎬 Видео по описанию (9:16)','Напишите тему — соберу вертикальное видео с озвучкой', 'tiktok_video'); return; }
   if(mode==='copy_style'){ openModalSheet(null,null,'Промпт из картинки','Загрузи чужую картинку-референс и своё фото — повторим образ', 'copy_style'); return; }
+  if(mode==='music'){
+    openModalSheet(null,null,'🎵 Музыка и песни','Сочиню песню или трек со словами или без. Выберите жанр и тему.','music');
+    return;
+  }
+  if(mode==='product'){
+    openModalSheet(null,null,'🛍 Карточка товара','Создам продающую карточку для Wildberries, Ozon и соцсетей.','product');
+    return;
+  }
   // photo
-  openModalSheet(null,null,'Фото','По своему снимку или по описанию', 'photo');
+  openModalSheet(null,null,'📸 Фото и оживление','По своему снимку или по описанию', 'photo');
 }
 function openBirthday(){
   openModalSheet('праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет', '/static/preview_5.jpg', '🎂 День рождения', 'Поздравительное фото с тортом и свечами', 'birthday');
@@ -662,10 +714,44 @@ function openModalSheet(prompt, preview, title, desc, mode){
   document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : '';
   document.getElementById('mDesc').textContent=desc||'';
   var uz=document.getElementById('uploadZone');
-  uz.style.display = (launchMode==='tiktok_video' || launchMode==='birthday' || launchMode==='photo' || launchMode==='copy_style') ? '' : '';
+  // Для музыки фото не нужно; для товара своя кнопка загрузки.
+  uz.style.display = (launchMode==='music') ? 'none' : '';
+  document.getElementById('musicBlock').classList.toggle('hidden', launchMode!=='music');
+  document.getElementById('productBlock').classList.toggle('hidden', launchMode!=='product');
+  if(launchMode==='music'){
+    document.getElementById('lp').value='';
+    var tt=document.getElementById('musicTheme'); tt.value='';
+    curGenre='Поп'; curTrackType='words';
+    [].forEach.call(document.querySelectorAll('#genreChips .chip'),function(c){ var on=(c.textContent==='Поп'); c.classList.toggle('on',on); });
+    document.querySelectorAll('#musicBlock .segBtn')[0].classList.add('on');
+    document.querySelectorAll('#musicBlock .segBtn')[1].classList.remove('on');
+  }
+  if(launchMode==='product'){
+    document.getElementById('lp').value='';
+    document.getElementById('productName').value='';
+    document.getElementById('productBenefits').value='';
+    productPhotoFile=null;
+    var pz=document.getElementById('productZone');
+    pz.classList.remove('hasImg'); pz.innerHTML='<div class="uzttl">🛍 Нажмите, чтобы добавить фото товара</div>';
+  }
   document.getElementById('lp').value='';
   resetUpload();
   document.getElementById('modal').classList.add('open');
+}
+function pickGenre(g, el){ curGenre=g; [].forEach.call(document.querySelectorAll('#genreChips .chip'),function(c){c.classList.remove('on');}); el.classList.add('on'); }
+function pickTrackType(t, el){ curTrackType=t; [].forEach.call(document.querySelectorAll('#musicBlock .segBtn'),function(b){b.classList.remove('on');}); el.classList.add('on'); }
+function onProductFile(inp){
+  var f=inp.files[0]; if(!f)return;
+  productPhotoFile=f;
+  var z=document.getElementById('productZone');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg'); z.innerHTML='';
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото товара готово</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
+  };
+  rd.readAsDataURL(f);
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
 function resetUpload(){
@@ -691,6 +777,21 @@ function go(){
   var p=document.getElementById('lp').value.trim();
   var styleBase = activeStyle ? (activeStyle.prompt||'') : '';
   if(launchMode==='tiktok_video'){ if(!p){ alert('Напишите тему видео'); return; } post({action:'tiktok_video', prompt:p}, false); return; }
+  if(launchMode==='music'){
+    var theme=document.getElementById('musicTheme').value.trim();
+    if(!theme){ alert('Напишите тему песни или свои слова'); return; }
+    post({action:'music', prompt:theme, genre:curGenre, track_type:curTrackType}, false);
+    return;
+  }
+  if(launchMode==='product'){
+    var pn=document.getElementById('productName').value.trim();
+    var pb=document.getElementById('productBenefits').value.trim();
+    if(!productPhotoFile){ alert('Загрузите фото товара'); return; }
+    if(!pn){ alert('Введите название товара'); return; }
+    if(!pb){ alert('Укажите хотя бы одно преимущество'); return; }
+    post({action:'product_card', prompt:pn+' | '+pb, product_photo:'1'}, true);
+    return;
+  }
   if(launchMode==='birthday'){ var bp = p + (styleBase?(' | '+styleBase):''); if(!bp.trim()) bp='праздничное фото с тортом и свечами, день рождения'; post({action:'photo', prompt:bp}, false); return; }
   if(launchMode==='copy_style'){
     if(!userPhotoFile){ alert('Загрузите картинку-референс'); return; }
@@ -752,7 +853,7 @@ function finishLoading(success){
   },500);
 }
 function post(payload, withFile){
-  var f = withFile ? (userPhotoFile || buildPhotoFile) : null;
+  var f = withFile ? (launchMode==='product' ? productPhotoFile : (userPhotoFile || buildPhotoFile)) : null;
   var doPost = function(photo){
     var fd=new FormData();
     fd.append('user_id', String(T_USER.id||0));
@@ -906,8 +1007,8 @@ function setTheme(mode){
   [].forEach.call(document.querySelectorAll('#themeSeg .segBtn'),function(b){ b.classList.remove('on'); });
   var idx={system:0,light:1,dark:2}[mode]||1;
   document.querySelectorAll('#themeSeg .segBtn')[idx].classList.add('on');
-  if(mode==='dark'){ body.style.setProperty('--bg','#0f1626'); body.style.setProperty('--card','#1a2334'); body.style.setProperty('--txt','#e5eaf3'); body.style.setProperty('--mut','#8b98ad'); }
-  else if(mode==='light'){ body.style.setProperty('--bg','#F2F5F9'); body.style.setProperty('--card','#FFFFFF'); body.style.setProperty('--txt','#0f172a'); body.style.setProperty('--mut','#6b7a99'); }
+  if(mode==='dark'){ body.style.setProperty('--bg','#0F1117'); body.style.setProperty('--card','#1a2334'); body.style.setProperty('--txt','#e5eaf3'); body.style.setProperty('--mut','#8b98ad'); }
+  else if(mode==='light'){ body.style.setProperty('--bg','#F3F5F9'); body.style.setProperty('--card','#FFFFFF'); body.style.setProperty('--txt','#0f172a'); body.style.setProperty('--mut','#6b7a99'); }
 }
 function expandApp(){ try{ if(tg){ tg.expand(); tg.requestFullscreen && tg.requestFullscreen(); } }catch(e){} }
 function editEmail(){ document.getElementById('emailModal').classList.add('open'); }

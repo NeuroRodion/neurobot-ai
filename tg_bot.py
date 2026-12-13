@@ -2198,6 +2198,8 @@ async def _api_webapp_run(request):
     user_id = 0
     action = ""
     prompt = ""
+    genre = ""
+    track_type = ""
     photo_bytes = None
     try:
         ctype = request.headers.get("Content-Type", "")
@@ -2206,6 +2208,8 @@ async def _api_webapp_run(request):
             user_id = int(body.get("user_id", 0) or 0)
             action = (body.get("action", "") or "").strip()
             prompt = (body.get("prompt", "") or "").strip()
+            genre = (body.get("genre", "") or "").strip()
+            track_type = (body.get("track_type", "") or "").strip()
         else:
             reader = await request.multipart()
             while True:
@@ -2219,6 +2223,10 @@ async def _api_webapp_run(request):
                     action = (await part.read()).decode("utf-8", "ignore").strip()
                 elif name == "prompt":
                     prompt = (await part.read()).decode("utf-8", "ignore").strip()
+                elif name == "genre":
+                    genre = (await part.read()).decode("utf-8", "ignore").strip()
+                elif name == "track_type":
+                    track_type = (await part.read()).decode("utf-8", "ignore").strip()
                 elif name == "photo":
                     photo_bytes = await part.read()
     except Exception as exc:
@@ -2244,11 +2252,11 @@ async def _api_webapp_run(request):
 
     job_id = _new_job_id()
     _JOBS[job_id] = {"status": "running"}
-    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes))
+    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type))
     return web.json_response({"ok": True, "job_id": job_id})
 
 
-async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes):  # type: ignore[no-untyped-def]
+async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, genre="", track_type=""):  # type: ignore[no-untyped-def]
     """Фоновая часть /api/webapp_run: генерирует результат и шлёт в чат.
 
     Потому что AI/image-генерация может длиться десятки секунд — работаем в фоне,
@@ -2326,6 +2334,66 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes):
         else:
             await b.send_message(user_id, "🖼 Загрузи картинку-референс, и я повторю её стиль "
                                           "в фотореалистичном образе.")
+
+    elif action == "music":
+        # 🎵 Музыка и песни: текст песни через GigaChat + обложка трека + озвучка.
+        try:
+            await b.send_chat_action(chat_id=user_id, action="record_voice")
+            theme = prompt or "о любви"
+            g = genre or "Поп"
+            with_words = (track_type or "words") != "instrumental"
+            # 1) Текст песни (припев + куплет) через GigaChat.
+            raw = await _compose_song(theme, g)
+            if not raw:
+                raise RuntimeError("GigaChat music fail")
+            # 2) Обложка трека.
+            cover = await _generate_image_bytes(
+                f"music album cover art, {g}, vibrant gradient, musical notes, stylish, square")
+            sent_video = False
+            try:
+                # 3) Короткий клип с текстом и озвучкой (TTS).
+                mp4 = await _build_song_clip(raw, g, cover)
+                if mp4 and os.path.getsize(mp4) > 3000:
+                    await b.send_video(chat_id=user_id, video=FSInputFile(mp4),
+                                       caption=f"🎵 **Песня · {g}**\n\n{raw[:900]}\n\n_Формат: инструментал_"
+                                               if not with_words else
+                                       f"🎵 **Песня · {g}**\n\n{raw[:900]}")
+                    _spawn(_del_file_after(mp4))
+                    sent_video = True
+            except Exception as exc:
+                logger.warning("song clip fail: %s", exc)
+            if not sent_video:
+                # Если клип не собрался — просто обложка + текст.
+                if cover:
+                    await b.send_photo(chat_id=user_id, photo=BufferedInputFile(cover, filename="song.jpg"),
+                                       caption=f"🎵 **Песня · {g}**\n\n{raw[:900]}")
+                else:
+                    await b.send_message(user_id, f"🎵 **Твоя песня · {g}**\n\n{raw[:1000]}")
+        except Exception as exc:
+            logger.exception("webapp music")
+            try:
+                await b.send_message(user_id, "⚠️ Не удалось сочинить песню. Попробуй ещё раз.")
+            except Exception:
+                pass
+
+    elif action == "product_card":
+        # 🛍 Карточка товара: продающая инфографика с фото товара и преимуществами.
+        try:
+            name = (prompt or "").split(" | ")[0] or "Товар"
+            benefits_part = ((prompt or "").split(" | ")[1] if " | " in (prompt or "") else "") or "Высокое качество, быстрая доставка, доступная цена"
+            img = await _build_product_card(photo_bytes, name, benefits_part)
+            if img:
+                await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="card.jpg"),
+                                   caption="🛍 **Карточка товара готова!**\nМожно публиковать на Wildberries, Ozon и в соцсети.")
+                _spawn(_log_gen(user_id, "edit", f"Карточка товара: {name[:40]}"))
+            else:
+                await b.send_message(user_id, "⚠️ Не удалось создать карточку товара.")
+        except Exception as exc:
+            logger.exception("webapp product_card")
+            try:
+                await b.send_message(user_id, "⚠️ Не удалось создать карточку товара.")
+            except Exception:
+                pass
 
     elif action == "tiktok_video":
         # Видео для TikTok / Shorts: сценарий 3 сцены → 3 фото 720x1280 →
@@ -3156,6 +3224,141 @@ def _apply_natural_skin_finish(image_bytes: bytes) -> bytes:
     except Exception as exc:
         logger.debug("apply natural skin finish: %s", exc)
         return image_bytes
+
+
+async def _compose_song(theme: str, genre: str) -> str:
+    """Сочиняет текст песни (куплет + припев) через GigaChat по теме и жанру."""
+    try:
+        lines = await gigachat_chat([
+            {"role": "system", "content": "Ты — автор песен. Напиши короткую песню на русском по теме и жанру. "
+             "Формат: [Куплет] 4 строки, [Припев] 4 строки. Без лишнего текста, только текст песни."},
+            {"role": "user", "content": f"Жанр: {genre}. Тема: {theme}"[:300]},
+        ], timeout=30.0, model="GigaChat-Max")
+        if lines and lines.strip():
+            return "🎤 " + lines.strip()
+    except Exception as exc:
+        logger.warning("compose song err: %s", exc)
+    return ("[Куплет]\nБез тебя в этом городе холодно,\nДаже летом мне кажется холодно,\n"
+            "[Припев]\nЯ тебя помню — мы словно звёзды,\nТвоя улыбка — как свет в небе над нами.")
+
+
+async def _build_song_clip(song_text: str, genre: str, cover: bytes | None = None) -> str:
+    """Собирает короткий видеоклип 720x1280: обложка/градиент + текст песни (TTS озвучка).
+
+    Возвращает путь к .mp4 или ''.
+    """
+    import tempfile, subprocess, shutil, textwrap
+    tmpdir = tempfile.mkdtemp(prefix="song_")
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        W, H = 720, 1280
+        if cover:
+            im = Image.open(__import__("io").BytesIO(cover)).convert("RGB")
+            im.thumbnail((W, H), Image.LANCZOS)
+            cw, ch = im.size
+            canvas = Image.new("RGB", (W, H), (15, 18, 30))
+            canvas.paste(im, ((W - cw) // 2, (H - ch) // 2))
+        else:
+            canvas = Image.new("RGB", (W, H), (20, 24, 42))
+            draw0 = ImageDraw.Draw(canvas)
+            for i in range(H):
+                grad = int(15 + 30 * (i / H))
+                draw0.line([(0, i), (W, i)], fill=(grad, grad + 4, grad + 18))
+        draw = ImageDraw.Draw(canvas)
+        try:
+            font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 40)
+        except Exception:
+            font = ImageFont.load_default()
+        lines = textwrap.wrap(song_text.replace("🎤", "").strip(), width=26)
+        y = 200
+        for ln in lines[:22]:
+            wpx = draw.textlength(ln, font=font)
+            draw.text(((W - wpx) // 2, y), ln, font=font, fill=(255, 255, 255))
+            y += 50
+        fp = os.path.join(tmpdir, "frame.jpg")
+        canvas.save(fp, "JPEG", quality=90)
+        audio_path = os.path.join(tmpdir, "voice.mp3")
+        voice_text = song_text.replace("🎤", "").strip()[:200]
+        audio = await _tts_bytes(voice_text)
+        if audio:
+            with open(audio_path, "wb") as f:
+                f.write(audio)
+        ff = shutil.which("ffmpeg") or ""
+        if not ff:
+            try:
+                import imageio_ffmpeg
+                ff = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                ff = ""
+        out = os.path.join(tmpdir, "song.mp4")
+        if ff:
+            dur = 18
+            cmd = [ff, "-y", "-loop", "1", "-t", str(dur), "-i", fp]
+            if audio:
+                cmd += ["-i", audio_path]
+            vf = (f"zoompan=z='min(zoom+0.0010,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={dur*25}:s=720x1280,"
+                  f"fps=25,format=yuv420p")
+            cmd += ["-filter_complex", f"[0:v]{vf}[v]"]
+            cmd += ["-map", "[v]"]
+            if audio:
+                cmd += ["-map", "1:a", "-c:a", "aac", "-shortest"]
+            cmd += ["-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+            subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if os.path.isfile(out) and os.path.getsize(out) > 4000:
+                return out
+        return ""
+    except Exception as exc:
+        logger.warning("build song clip err: %s", exc)
+        return ""
+
+
+def _build_product_card(photo_bytes, name: str, benefits: str):  # type: ignore[no-untyped-def]
+    """Создаёт продающую карточку товара 1080x1080: фото + название + плашки преимуществ.
+
+    Возвращает JPEG байты или None.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+    import io as _io
+    W, H = 1080, 1080
+    canvas = Image.new("RGB", (W, H), (246, 248, 252))
+    draw = ImageDraw.Draw(canvas)
+    for i in range(90):
+        grad = int(43 + (54 - 43) * (i / 90))
+        draw.line([(0, i), (W, i)], fill=(grad, 107, 243))
+    try:
+        f_title = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 58)
+        f_name = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 64)
+        f_ben = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 42)
+    except Exception:
+        f_title = f_name = f_ben = ImageFont.load_default()
+    draw.text((60, 130), (name or "Товар")[:40], font=f_name, fill=(15, 23, 42))
+    box = (160, 260, 920, 860)
+    if photo_bytes:
+        try:
+            im = Image.open(_io.BytesIO(photo_bytes)).convert("RGB")
+            im.thumbnail((760, 760), Image.LANCZOS)
+            cw, ch = im.size
+            canvas.paste(im, (box[0] + (760 - cw) // 2, box[1] + (760 - ch) // 2))
+        except Exception:
+            draw.rounded_rectangle(box, radius=36, fill=(226, 232, 244))
+    else:
+        draw.rounded_rectangle(box, radius=36, fill=(226, 232, 244))
+        ph = "ФОТО ТОВАРА"
+        wpx = draw.textlength(ph, font=f_title)
+        draw.text(((W - wpx) // 2, 520), ph, font=f_title, fill=(120, 133, 160))
+    draw.rounded_rectangle((40, 900, W - 40, 1040), radius=28, fill=(255, 255, 255),
+                           outline=(43, 107, 243), width=3)
+    benefits = [b.strip() for b in (benefits or "").split(",") if b.strip()][:3]
+    y = 940
+    icons = ["✔", "★", "⚡"]
+    for i, bn in enumerate(benefits):
+        icon = icons[i % 3]
+        draw.text((70, y), f"{icon}  {bn}"[:34], font=f_ben, fill=(15, 23, 42))
+        y += 76
+    buf = _io.BytesIO()
+    canvas.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
 
 
 async def _build_tiktok_video(topic: str, gender: str = "") -> str:
