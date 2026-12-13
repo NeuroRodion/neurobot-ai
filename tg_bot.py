@@ -3016,7 +3016,7 @@ async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024)
     """Генерация фото через FLUX.1 (Hugging Face Inference Router).
 
     Требует HF_TOKEN. На входе — уже англ. промпт. Возвращает валидные байты JPEG (>5000)
-    или None. Строгий таймаут 20 сек — при любом сбое (403/404/503/нет ответа) ДОЛЖЕН
+    или None. Строгий таймаут 8 сек — при любом сбое (403/404/503/нет ответа) ДОЛЖЕН
     быстро вернуть None, чтобы цепочка перешла на GigaChat-Max, а не вешалась.
     """
     if not HF_TOKEN:
@@ -3032,7 +3032,7 @@ async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024)
             "parameters": {"width": width, "height": height, "num_inference_steps": 4,
                            "guidance_scale": 0.0},
         }
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
                 logger.warning("HF generate fallback: HTTP %s %.120s", resp.status_code, resp.text[:120])
@@ -3051,14 +3051,14 @@ async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024)
         return None
 
     try:
-        raw = await asyncio.wait_for(_call(), timeout=20)
+        raw = await asyncio.wait_for(_call(), timeout=8)
         if raw and len(raw) > 5000:
             return raw
         if raw is not None:
             logger.warning("HF generate fallback: ответ мал (%s байт)", len(raw))
         return None
     except asyncio.TimeoutError:
-        logger.warning("HF generate fallback: таймаут 20s")
+        logger.warning("HF generate fallback: таймаут 8s")
         return None
     except Exception as exc:
         logger.warning("HF generate fallback: %s", exc)
@@ -3281,16 +3281,16 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
             return None
 
         # 2) Цепочка бесплатных HF Spaces переноса лица.
-        #    Лимит: весь перебор <= 15с. Статус проверяется за <=3с, берём не более 2
-        #    активных Space, predict <=10с. При успехе — живая текстура кожи.
+        #    Лимит: весь перебор <= 10с. Статус проверяется за <=3с, максимум 1 активный
+        #    Space, predict <=8с. При успехе — живая текстура кожи.
         spaces = []
         if HF_FACE_SPACE and "/" in HF_FACE_SPACE:
             spaces.append(HF_FACE_SPACE)
         spaces += ["tonyassi/face-swap", "felixrosberg/face-swap",
                    "hysts/ControlNet-v1-1", "yanze/PuLID-FLUX"]
 
-        total_deadline = time.time() + 15.0
-        tried_running = 0  # сколько Space реально вызвали (prepare <=2)
+        total_deadline = time.time() + 10.0
+        tried_running = 0  # сколько Space реально вызвали (<=1)
         for space in spaces:
             if time.time() >= total_deadline:
                 break
@@ -3300,11 +3300,11 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
                 if not _space_is_ready(stage):
                     logger.info("face-transfer %s: Space не активен (stage=%s), пропуск", space, stage)
                     continue
-            if tried_running >= 2:
-                logger.info("face-transfer: достигнут лимит 2 активных Space, стоп")
+            if tried_running >= 1:
+                logger.info("face-transfer: достигнут лимит 1 активного Space, стоп")
                 break
             remaining = max(1.0, total_deadline - time.time())
-            swapped = await _gradio_swap(space, user_photo, img, timeout=min(10.0, remaining))
+            swapped = await _gradio_swap(space, user_photo, img, timeout=min(8.0, remaining))
             tried_running += 1
             if swapped:
                 logger.info("face-transfer: OK через %s", space)
@@ -3312,7 +3312,7 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
 
         # 3) Резерв: фото в стиле + повышение резкости лица.
         logger.warning("face-transfer: ни один HF Space не сработал за %ss, применяю локальный UnsharpMask",
-                       15.0 - max(0.0, total_deadline - time.time()))
+                       10.0 - max(0.0, total_deadline - time.time()))
         return _apply_natural_skin_finish(await _sharp_face_fallback(img))
     except Exception as exc:
         logger.exception("face transfer error")
@@ -3613,14 +3613,14 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
         msgs = [{"role": "user", "content": "Нарисуй: " + enhanced}]
         payload = {"model": "GigaChat-Max", "messages": msgs, "function_call": "auto",
                    "temperature": 1.0}
-        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as client:
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=30.0) as client:
             resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
             if resp.status_code == 200:
                 content = (resp.json()["choices"][0]["message"]["content"] or "")
                 m = re.search(r'<img[^>]+src="([^"]+)"', content)
                 if m:
                     file_id = m.group(1)
-                    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as c2:
+                    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=30.0) as c2:
                         r2 = await c2.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
                                           headers={"Authorization": f"Bearer {token}"})
                         if r2.status_code == 200 and r2.content and len(r2.content) > 5000:
