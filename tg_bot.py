@@ -1047,7 +1047,6 @@ async def cmd_start(message: Message):
         await message.answer("✨ **Быстрый старт:**", reply_markup=start_wow_keyboard())
     except Exception as exc:
         logger.debug("start wow buttons: %s", exc)
-    _spawn(_send_welcome_video(message))
 
     # Выбор пола, если не выбран.
     if get_user_gender(user_id) == "" and not is_admin(user_id):
@@ -1967,6 +1966,82 @@ async def _api_webapp_pay(request):
          "days": _webapp_days(user_id) if user_id else "7"})
 
 
+async def _api_webapp_profile(request):
+    """GET /api/webapp_profile?user_id=... — реальные данные пользователя из БД.
+
+    Возвращает: plan, remaining_text, referrals_count, ref_link, цены тарифов, username/id/first_name.
+    """
+    from aiohttp import web
+    q = request.query
+    try:
+        user_id = int(q.get("user_id", "0") or 0)
+    except Exception:
+        user_id = 0
+    if not user_id:
+        return web.json_response({"error": "no_user", "p7": get_price_7d(),
+                                  "p30": get_price_30d(), "p90": get_price_90d()})
+    user = get_user_by_id(user_id) or {}
+    cd = format_access_countdown(user_id)
+
+    # Определяем статус/остаток времени.
+    if is_admin(user_id):
+        plan_label = "Активная подписка (владелец)"
+        remaining = "не ограничен"
+    else:
+        now = datetime.now(MIASS_TZ)
+        end = None
+        if cd.get("active"):
+            try:
+                end = datetime.fromisoformat(cd["ends"].split(" в ")[0].replace(".", "-").replace("-", "-")) if cd.get("ends") else None
+            except Exception:
+                end = None
+        if user.get("plan") == "trial" and user.get("trial_until"):
+            try:
+                end = datetime.fromisoformat(user["trial_until"]).astimezone(MIASS_TZ)
+            except Exception:
+                end = None
+        if cd.get("kind") == "plan" and user.get("plan_until"):
+            try:
+                end = datetime.fromisoformat(user["plan_until"]).astimezone(MIASS_TZ)
+            except Exception:
+                pass
+        if end and end > now:
+            left = end - now
+            d = left.days; h = left.seconds // 3600; m = (left.seconds % 3600) // 60
+            if d > 0:
+                remaining = f"{d} дн. {h} ч."
+            elif h > 0:
+                remaining = f"{h} ч. {m} мин."
+            else:
+                remaining = f"{m} мин."
+            if cd.get("kind") == "plan":
+                plan_label = "Активная подписка"
+            else:
+                plan_label = "Бесплатный тест-драйв 24ч"
+        else:
+            remaining = "0 ч."
+            plan_label = "Доступ завершён"
+
+    referrals = int(user.get("ref_count") or 0)
+    ref_link = referral_link(user_id)
+    first_name = user.get("first_name") or "Пользователь"
+    username = user.get("username") or ""
+
+    return web.json_response({
+        "user_id": user_id,
+        "first_name": first_name,
+        "username": username,
+        "plan": user.get("plan") or "trial",
+        "plan_label": plan_label,
+        "remaining_text": remaining,
+        "referrals_count": referrals,
+        "ref_link": ref_link,
+        "p7": get_price_7d(),
+        "p30": get_price_30d(),
+        "p90": get_price_90d(),
+    })
+
+
 async def _api_webapp_run(request):
     """Выполняет задачу из Mini App: картинка, обработка фото, документ Word, гороскоп.
 
@@ -2031,10 +2106,10 @@ async def _api_webapp_run(request):
         p = prompt or "красивая детальная иллюстрация"
         try:
             await b.send_chat_action(chat_id=user_id, action="upload_photo")
-            img = await _gigachat_draw(p) or await _pollinations_draw(p)
+            img = await _generate_image_bytes(p)
             if img:
                 await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="art.jpg"),
-                                   caption="🎨 Готово!\n**Запрос:** " + p)
+                                   caption="🎨 Готово!\n**Запрос:** " + p[:120])
             else:
                 await b.send_message(user_id, "⚠️ Не удалось нарисовать. Попробуй описать проще.")
         except Exception as exc:
@@ -2095,52 +2170,70 @@ async def _api_webapp_run(request):
 
 
 async def _analyze_photo_bytes(data: bytes, user_text: str = "") -> str:
-    """Обрабатывает байты фото через GigaChat (async, для webapp_run)."""
+    """Распознаёт фото через GigaChat Vision с предобработкой снимка.
+
+    Подготовка Pillow → POST /api/v1/files (purpose=general) → attachments=[file_id]
+    → chat/completions по цепочке GigaChat-Max → GigaChat-Pro.
+    """
     try:
         if not data:
             return "не удалось получить изображение"
         if len(data) > 10 * 1024 * 1024:
             return "изображение слишком большое (более 10 МБ)"
-        file_id = await gigachat_upload_file(data, "photo.jpg", "image/jpeg")
+        prep = _prepare_image_for_vision(data)
+        file_id = await gigachat_upload_file(prep, "photo.jpg", "image/jpeg")
         if not file_id:
             return "не удалось загрузить изображение в обработчик"
         user_prompt = (user_text.strip() or
-                       "Обработай это фото: определи стиль/задачу и опиши результат кратко.")
+                       "Внимательно изучи изображение и подробно опиши, что на нём. Если это задача — реши её.")
         msg = {"role": "user", "content": user_prompt, "attachments": [file_id]}
-        try:
-            reply = await gigachat_chat(
-                [{"role": "system", "content": "Ты — ИИ-редактор фото, выполняешь задачу пользователя."}, msg],
-                timeout=60.0, model="GigaChat-Pro")
-        except Exception:
-            reply = await gigachat_chat(
-                [{"role": "system", "content": "Ты — ИИ-редактор фото, выполняешь задачу пользователя."}, msg],
-                timeout=60.0, model="GigaChat-Max")
+        for model in ("GigaChat-Max", "GigaChat-Pro"):
+            try:
+                reply = await gigachat_chat(
+                    [{"role": "system", "content": "Ты — внимательный ИИ-ассистент, анализирующий изображения."},
+                     msg], timeout=60.0, model=model)
+                if reply:
+                    _spawn(gigachat_delete_file(file_id))
+                    return reply
+            except Exception:
+                continue
         _spawn(gigachat_delete_file(file_id))
-        return reply or "не удалось обработать изображение"
+        return "не удалось разобрать изображение"
     except Exception as exc:
-        logger.error("Обработка фото (webapp) не удалась: %s", exc)
-        return "не удалось обработать изображение"
+        logger.error("Разбор фото (webapp) не удалась: %s", exc)
+        return "не удалось разобрать изображение"
+
+
+async def _describe_person_for_style(data: bytes) -> str:
+    """Детально описывает внешность/причёску/позу/одежду человека для стилизации."""
+    try:
+        return await _analyze_photo_bytes(
+            data,
+            "Подробно опиши внешность человека: черты лица, причёску, цвет волос и глаз, "
+            "позу и одежду. Только факты, на английском, до 20 слов.")
+    except Exception:
+        return "a person"
 
 
 async def _style_user_photo(data: bytes, style_prompt: str = "") -> bytes | None:
-    """Стилизует фото пользователя: сначала Vision-анализ, затем генерация
-    итогового стилизованного изображения через GigaChat/Pollinations.
+    """Идеальная стилизация фото: Vision-анализ внешности → генерация нового образа.
 
-    Если генерация недоступна — возвращает None (вызывающий пришлёт текстовый разбор).
+    Сначала детально описываем человека на снимке, затем объединяем с выбранным
+    стилем/трендом и генерируем фотореалистичный портрет в новом образе.
     """
     try:
         if not data:
             return None
-        # 1) Описываем внешность/композицию снимка через Vision (с безопасным fallback).
-        description = await _analyze_photo_bytes(
-            data, "Опиши внешность человека и композицию фото на английском, кратко (5-8 слов).")
+        description = await _describe_person_for_style(data)
         if not description or "не удалось" in description:
             description = "a person"
-        # 2) Объединяем описание + выбранный стиль тренда в ИИ-промпт.
-        built_en = f"{description.strip()}, {style_prompt or 'studio glamour portrait'}, highly detailed, photorealistic"
-        # 3) Генерируем итоговую стилизованную картинку.
-        img = await _gigachat_draw(built_en) or await _pollinations_draw(built_en)
-        return img
+        full_style = _enhance_prompt(style_prompt or "studio glamour portrait")
+        built = f"{description.strip()}, {full_style}"
+        img = await _generate_image_bytes(built)
+        if img:
+            return img
+        # Резерв: хотя бы текстовый разбор (для сбоя генерации).
+        return None
     except Exception as exc:
         logger.exception("style_user_photo error")
         return None
@@ -2219,6 +2312,7 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_run", _api_webapp_run)
         app.router.add_post("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)
+        app.router.add_get("/api/webapp_profile", _api_webapp_profile)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", port)
@@ -2250,39 +2344,18 @@ def _detect_draw(text: str) -> str:
 
 
 async def _gigachat_draw(prompt: str) -> bytes | None:
-    """Генерирует картинку через GigaChat (Kandinsky), возвращает байты или None."""
-    try:
-        msgs = [{"role": "user", "content": "Нарисуй: " + prompt}]
-        payload = {"model": "GigaChat-Max", "messages": msgs, "function_call": "auto"}
-        token = await get_gigachat_token()
-        headers = {"Content-Type": "application/json", "Accept": "application/json",
-                   "Authorization": f"Bearer {token}"}
-        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=60.0) as client:
-            resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
-            if resp.status_code != 200:
-                return None
-            content = resp.json()["choices"][0]["message"]["content"] or ""
-        m = re.search(r'<img[^>]+src="([^"]+)"', content)
-        if not m:
-            return None
-        file_id = m.group(1)
-        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=60.0) as client:
-            r2 = await client.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
-                                  headers={"Authorization": f"Bearer {token}"})
-            if r2.status_code == 200 and r2.content:
-                return r2.content
-    except Exception as exc:
-        logger.warning("GigaChat draw error: %s", exc)
-    return None
+    """Улучшенная генерация картинки через GigaChat text2image (с усилителем промпта)."""
+    return await _generate_image_bytes(prompt)
 
 
 async def _pollinations_draw(prompt: str) -> bytes | None:
-    """Резерв: Pollinations (промпт переводим на английский простым словарём)."""
+    """Резерв: Pollinations с точным англ. переводом и максимальным качеством."""
     try:
+        en = await _translate_prompt_en(_enhance_prompt(prompt))
         import urllib.parse
-        en = _guess_en_prompt(prompt)
-        url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(en)}?nologo=true&safe=true&width=832&height=832"
-        async with httpx.AsyncClient(timeout=45.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
+        url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(en) +
+               "?width=1024&height=1280&nologo=true&safe=true&enhance=true&seed=" + str(abs(hash(prompt)) % 10**6))
+        async with httpx.AsyncClient(timeout=60.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
             resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
             if resp.status_code == 200 and len(resp.content) > 1000:
                 return resp.content
@@ -2308,6 +2381,109 @@ def _guess_en_prompt(text: str) -> str:
     if not out:
         return "colorful detailed illustration " + text
     return ", ".join(out) + ", highly detailed"
+
+
+# ============================== ИДЕАЛЬНАЯ ГЕНЕРАЦИЯ ФОТО ==============================
+_QUALITY_SUFFIX = (
+    "photorealistic, 8k uhd, ultra-detailed, sharp focus, professional studio lighting, "
+    "natural skin texture, high dynamic range, no distortion, no artifacts, no watermark, "
+    "cinematic composition, shallow depth of field, high resolution, portrait"
+)
+
+
+def _enhance_prompt(prompt: str) -> str:
+    """Умный усилитель промпта: добавляет профессиональные параметры кадра/качества."""
+    p = (prompt or "").strip()
+    if not p:
+        return _QUALITY_SUFFIX
+    # Убираем дублирующиеся слова качества, чтобы не засорять.
+    low = p.lower()
+    parts = [p]
+    for token in ["photorealistic", "8k", "ultra-detailed", "sharp focus", "highly detailed"]:
+        if token not in low:
+            parts.append(token)
+    return ", ".join(parts) + ", " + _QUALITY_SUFFIX
+
+
+async def _translate_prompt_en(text: str) -> str:
+    """Переводит пользовательский запрос на точный художественный английский через GigaChat."""
+    try:
+        return (await gigachat_chat([
+            {"role": "system", "content": "You are a detail-oriented prompt engineer. Translate the user's image "
+             "request into accurate, vivid English for an AI image generator. Keep it 1-2 sentences, max 40 words."},
+            {"role": "user", "content": text[:300]},
+        ], timeout=25.0, model="GigaChat-Max")).strip()
+    except Exception as exc:
+        logger.debug("translate_en fallback: %s", exc)
+        return _guess_en_prompt(text)
+
+
+async def _generate_image_bytes(prompt: str) -> bytes | None:
+    """Идеальная генерация изображения: GigaChat text2image → резерв Pollinations.
+
+    1) Усиливаем промпт качественными параметрами.
+    2) Пробуем GigaChat-Max (function_call='auto') text2image → скачиваем файл.
+    3) При сбое — точный англ. перевод для Pollinations с max-качеством.
+    """
+    enhanced = _enhance_prompt(prompt)
+    token = None
+    try:
+        token = await get_gigachat_token()
+        headers = {"Content-Type": "application/json", "Accept": "application/json",
+                   "Authorization": f"Bearer {token}"}
+        msgs = [{"role": "user", "content": "Нарисуй: " + enhanced}]
+        payload = {"model": "GigaChat-Max", "messages": msgs, "function_call": "auto",
+                   "temperature": 1.0}
+        async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as client:
+            resp = await client.post(f"{GIGACHAT_API_BASE}/chat/completions", headers=headers, json=payload)
+            if resp.status_code == 200:
+                content = (resp.json()["choices"][0]["message"]["content"] or "")
+                m = re.search(r'<img[^>]+src="([^"]+)"', content)
+                if m:
+                    file_id = m.group(1)
+                    async with httpx.AsyncClient(verify=SSL_CONTEXT, timeout=120.0) as c2:
+                        r2 = await c2.get(f"{GIGACHAT_API_BASE}/files/{file_id}/content",
+                                          headers={"Authorization": f"Bearer {token}"})
+                        if r2.status_code == 200 and r2.content:
+                            return r2.content
+    except Exception as exc:
+        logger.warning("GigaChat text2image error: %s", exc)
+
+    # Резерв: Pollinations — переводим на художественный английский.
+    try:
+        en = await _translate_prompt_en(enhanced)
+        import urllib.parse
+        url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(en) +
+               "?width=1024&height=1280&nologo=true&safe=true&enhance=true&seed=" + str(abs(hash(prompt)) % 10**6))
+        async with httpx.AsyncClient(timeout=60.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.status_code == 200 and len(resp.content) > 1000:
+                return resp.content
+    except Exception as exc:
+        logger.warning("Pollinations fallback error: %s", exc)
+    return None
+
+
+# ============================== ОБРАБОТКА ФОТО (Pillow + GigaChat Vision) ==============================
+def _prepare_image_for_vision(data: bytes) -> bytes | None:
+    """Готовит фото пользователя для Vision: автоповорот, RGB, ресайз 1400px,
+    лёгкое усиление контраста и резкости, JPEG quality=88."""
+    try:
+        from PIL import Image, ImageOps, ImageEnhance, ImageFilter
+        import io as _io
+        img = Image.open(_io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img.thumbnail((1400, 1400), Image.LANCZOS)
+        img = ImageEnhance.Contrast(img).enhance(1.12)
+        img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=120, threshold=2))
+        buf = _io.BytesIO()
+        img.save(buf, "JPEG", quality=88)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.warning("_prepare_image_for_vision error: %s", exc)
+        return data
 
 
 # --- Синтез речи (для озвучки ответов и гороскопа) ---
