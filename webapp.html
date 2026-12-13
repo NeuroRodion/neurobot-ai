@@ -22,12 +22,13 @@
   .h2 small{color:var(--mut);font-size:12px;font-weight:500;margin-left:4px;}
   .subtitle{font-size:13px;color:var(--mut);margin:-6px 2px 12px;line-height:1.4;}
 
-  /* Лента из 3 фото */
+  /* Лента «Создать» — градиентные карточки без фото */
   .heroStrip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
-  .heroCard{flex:none;width:130px;height:175px;border-radius:18px;overflow:hidden;position:relative;cursor:pointer;}
+  .heroCard{flex:none;width:132px;height:175px;border-radius:18px;overflow:hidden;position:relative;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;padding:12px;color:#fff;}
   .heroCard:active{transform:scale(.97);}
-  .heroCard img{width:100%;height:100%;object-fit:cover;display:block;}
-  .heroCard .cap{position:absolute;left:0;right:0;bottom:0;padding:8px 9px 9px;background:linear-gradient(to top,rgba(0,0,0,.78) 0%,transparent 55%);color:#fff;font-size:11.5px;font-weight:800;line-height:1.25;}
+  .heroCard .hc-ic{font-size:46px;line-height:1;margin-bottom:10px;filter:drop-shadow(0 6px 12px rgba(0,0,0,.25));}
+  .heroCard .cap{font-size:11.5px;font-weight:800;line-height:1.2;}
+  .heroCard .hc-sub{font-size:9px;font-weight:500;opacity:.85;margin-top:3px;line-height:1.2;}
 
   /* Карточки-строки */
   .row{background:var(--card);border-radius:20px;display:flex;align-items:center;gap:13px;padding:14px 16px;margin-bottom:11px;cursor:pointer;box-shadow:var(--shadow);}
@@ -52,18 +53,35 @@
   .chip{background:#fff;border:1px solid var(--bd);border-radius:999px;color:#5a6880;font-size:12.5px;padding:8px 15px;cursor:pointer;white-space:nowrap;flex:none;box-shadow:var(--shadow);}
   .chip.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;box-shadow:0 4px 12px rgba(43,107,243,.3);}
 
-  /* Сетка трендов */
+  /* Сетка трендов — градиентные карточки без фото */
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
-  .tr{position:relative;border-radius:18px;overflow:hidden;cursor:pointer;aspect-ratio:4/5;background:#000;box-shadow:var(--shadow);}
+  .tr{position:relative;border-radius:18px;overflow:hidden;cursor:pointer;aspect-ratio:4/5.2;box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;padding:14px 12px 13px;color:#fff;}
   .tr:active{transform:scale(.97);}
-  .tr img{width:100%;height:100%;object-fit:cover;display:block;}
-  .tr .grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.78) 0%,transparent 55%);}
-  .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.28);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2;color:#fff;transition:transform .15s;}
+  .tr .tc-ic{font-size:54px;line-height:1;margin-bottom:14px;filter:drop-shadow(0 8px 16px rgba(0,0,0,.3));}
+  .tr .nm{font-size:13px;font-weight:800;line-height:1.2;max-height:42px;overflow:hidden;margin-bottom:5px;}
+  .tr .sub{font-size:10px;font-weight:500;opacity:.9;line-height:1.25;}
+  .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.3);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);z-index:2;color:#fff;transition:transform .15s;}
   .fav:active{transform:scale(.9);}
-  .tr .cat{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);color:#fff;font-size:9.5px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:3px 9px;z-index:2;}
-  .tr .nm{position:absolute;left:11px;right:46px;bottom:24px;color:#fff;font-size:13px;font-weight:800;line-height:1.2;z-index:2;}
-  .tr .pop{position:absolute;left:11px;bottom:9px;color:#fff;font-size:11px;font-weight:700;opacity:.9;z-index:2;}
+  .tr .cat{position:absolute;top:9px;left:9px;background:rgba(255,255,255,.25);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#fff;font-size:9px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:4px 10px;z-index:2;}
   .moreBtn{width:100%;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:16px;color:var(--acc);font-size:14px;font-weight:700;padding:14px;cursor:pointer;box-shadow:var(--shadow);}
+
+  /* Премиум-градиенты категорий */
+  .g-winter{background:linear-gradient(150deg,#155a9e,#3fa9f5);}
+  .g-birthday{background:linear-gradient(150deg,#c98a00,#ffce5e);}
+  .g-tiktok{background:linear-gradient(150deg,#6d28d9,#a855f7);}
+  .g-portrait{background:linear-gradient(150deg,#f0866a,#ffc39b);}
+  .g-nature{background:linear-gradient(150deg,#0d8a6b,#3fd6a4);}
+  .g-auto{background:linear-gradient(150deg,#2c2f36,#5a6880);}
+  .g-women{background:linear-gradient(150deg,#d23e77,#ff9ec4);}
+  .g-men{background:linear-gradient(150deg,#1f3a6b,#4f86f7);}
+  .g-couple{background:linear-gradient(150deg,#8b3ac7,#d46bff);}
+  .g-kids{background:linear-gradient(150deg,#f59e0b,#ffd166);}
+  .g-travel{background:linear-gradient(150deg,#0e7ac4,#5fd0ff);}
+  .g-home{background:linear-gradient(150deg,#b9682f,#f2b46b);}
+  .g-street{background:linear-gradient(150deg,#0f172a,#475569);}
+  .g-sport{background:linear-gradient(150deg,#0f9b6a,#48d1a0);}
+  .g-studio{background:linear-gradient(150deg,#3b4252,#8b95a8);}
+  .g-default{background:linear-gradient(150deg,#2B6BF3,#7a5bff);}
 
   /* Конструктор — аккордеон */
   .acc{background:#fff;border-radius:16px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:9px;}
@@ -235,9 +253,9 @@
 <!-- ===== Вкладка 1: Создать ===== -->
 <div class="panel page" id="pg-create">
   <div class="heroStrip">
-    <div class="heroCard" onclick="openHero(0)"><img src="/static/preview_1.jpg" alt=""/><div class="cap">Зимнее селфи со снежинками</div></div>
-    <div class="heroCard" onclick="openHero(1)"><img src="/static/preview_2.jpg" alt=""/><div class="cap">Половинки лиц</div></div>
-    <div class="heroCard" onclick="openHero(2)"><img src="/static/preview_3.jpg" alt=""/><div class="cap">Селфи пары в снежном лесу</div></div>
+    <div class="heroCard g-winter" onclick="openHero(0)"><div class="hc-ic">❄️</div><div class="cap">Зимнее селфи со снежинками</div><div class="hc-sub">живой снимок на iPhone</div></div>
+    <div class="heroCard g-birthday" onclick="openHero(1)"><div class="hc-ic">🎂</div><div class="cap">Поздравление и фото на День рождения</div><div class="hc-sub">торт, свечи, конфетти</div></div>
+    <div class="heroCard g-tiktok" onclick="openHero(2)"><div class="hc-ic">🎬</div><div class="cap">Ролик 9:16 для TikTok / Shorts</div><div class="hc-sub">с озвучкой и текстом</div></div>
   </div>
   <div class="h2">✨ Что создаём</div>
   <div class="row" onclick="openMode('photo')"><div class="icbox ic-blue">📸</div><div class="mt"><div class="t">Фото и оживление</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
@@ -519,23 +537,23 @@ var productPhotoFile = null;
 
 /* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
-  {img:'/static/preview_1.jpg', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
-  {img:'/static/preview_2.jpg', prompt:'realistic black and white split face studio portrait man and woman, dramatic light'},
-  {img:'/static/preview_3.jpg', prompt:'realistic romantic couple selfie in snowy winter forest, warm coats, daylight'}
+  {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
+  {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'},
+  {icon:'🎬', g:'g-tiktok', sub:'с озвучкой и текстом', prompt:'вертикальный ролик 9:16 для TikTok / Shorts с озвучкой, динамичная сцена'}
 ];
 var SUBJECTS = [
-  {n:'Зимнее селфи со снежинками', cat:'Зимние'},{n:'Женщина в кремовой шубе', cat:'Женские'},{n:'Мужчина в кашемировом пальто', cat:'Мужские'},
-  {n:'Счастливая пара на закате', cat:'Пара'},{n:'Ребёнок с бенгальским огнём у ёлки', cat:'Детские'},
-  {n:'Мужчина у спортивного купе', cat:'Авто'},{n:'Девушка с круассаном в Париже', cat:'Женские'},
-  {n:'Чёрно-белый студийный портрет', cat:'Студийные'},{n:'Семья на пикнике в саду', cat:'Пара'},
-  {n:'Вечернее платье в ресторане', cat:'Женские'},{n:'Путешественник над облаками', cat:'Путешествия'},
-  {n:'Деловой портрет в лофте', cat:'Портреты'},{n:'Лавандовое поле на закате', cat:'На природе'},
-  {n:'Девушка с книгой у окна', cat:'Домашние'},{n:'Ретро-пара на плёнке 90-х', cat:'Пара'},
-  {n:'Девушка за рулём кабриолета', cat:'Общие'},{n:'Мальчик со скейтбордом', cat:'Детские'},
-  {n:'Бьюти-портрет с веснушками', cat:'Портреты'},{n:'Мужчина на яхте', cat:'Общие'},
-  {n:'Пара у камина в шале', cat:'Пара'},{n:'Девушка в тренче под зонтом', cat:'Уличные'},
-  {n:'Пробежка на набережной', cat:'Спорт'},{n:'Друзья за ужином под гирляндами', cat:'Общие'},
-  {n:'Портрет в библиотеке', cat:'Портреты'},{n:'Каток с гирляндами', cat:'Зимние'}
+  {n:'Зимнее селфи со снежинками', cat:'Зимние'},{n:'Поздравление и фото на День рождения', cat:'День рождения'},{n:'Ролик 9:16 для TikTok / Shorts', cat:'Видео TikTok'},
+  {n:'Деловой портрет как в журнале', cat:'Портреты'},{n:'Вечерний образ у авто', cat:'Авто'},
+  {n:'Закат у моря', cat:'На природе'},{n:'Кофейная пауза в кафе', cat:'Домашние'},
+  {n:'Семья на пикнике в саду', cat:'Пара'},{n:'Пробежка на набережной', cat:'Спорт'},
+  {n:'Путешественник над облаками', cat:'Путешествия'},{n:'Уютный вечер у камина', cat:'Домашние'},
+  {n:'Лавандовое поле на закате', cat:'На природе'},{n:'Девушка с книгой у окна', cat:'Домашние'},
+  {n:'Ретро-пара на плёнке 90-х', cat:'Пара'},{n:'Девушка за рулём кабриолета', cat:'Авто'},
+  {n:'Мальчик со скейтбордом', cat:'Детские'},{n:'Бьюти-портрет с веснушками', cat:'Портреты'},
+  {n:'Мужчина на яхте', cat:'Путешествия'},{n:'Пара у камина в шале', cat:'Пара'},
+  {n:'Девушка в тренче под зонтом', cat:'Уличные'},{n:'Зимний каток с гирляндами', cat:'Зимние'},
+  {n:'Друзья за ужином под гирляндами', cat:'Пара'},{n:'Портрет в библиотеке', cat:'Портреты'},
+  {n:'Утренний свет в студии', cat:'Общие'}
 ];
 var VARIANTS = [
   'в осеннем городе','в зимнем парке','на закате у озера','в студии с боке','на крыше','у окна с неоном',
@@ -571,6 +589,25 @@ var SUBJ_TAG = {
 };
 
 var CATALOG = [];
+/* Премиум-градиент по категории + подзаголовок */
+function catGrad(cat){
+  var m={'Зимние':'g-winter','Детские':'g-kids','Авто':'g-auto','Женские':'g-women','Мужские':'g-men','Пара':'g-couple','Студийные':'g-studio','Студия':'g-studio','Путешествия':'g-travel','Домашние':'g-home','Уличные':'g-street','Спорт':'g-sport','Портреты':'g-portrait','На природе':'g-nature','Общие':'g-default','ТОРТ И СВЕЧИ':'g-birthday','День рождения':'g-birthday','Видео TikTok':'g-tiktok','TikTok':'g-tiktok','TIKTOK':'g-tiktok','РАЗНОЕ':'g-default'};
+  return m[cat]||'g-default';
+}
+function catIcon(cat, name){
+  var m={'Зимние':'❄️','Детские':'🧸','Авто':'🚗','Женские':'👩','Мужские':'👔','Пара':'💑','Студия':'📸','Студийные':'📸','Путешествия':'🧳','Домашние':'🏠','Уличные':'🚶','Спорт':'🏃','Портреты':'✨','На природе':'🌿','Общие':'🌟','ТОРТ И СВЕЧИ':'🎂','День рождения':'🎂','Видео TikTok':'🎬','TikTok':'🎬','TIKTOK':'🎬','РАЗНОЕ':'🎈'};
+  if(m[cat]) return m[cat];
+  var i=name?name.replace('№','').replace(/\d/g,'').charCodeAt(0)%4:0;
+  return ['✨','⭐','💫','🌟'][i];
+}
+function catSub(cat){
+  var m={'Зимние':'живой зимний снимок','День рождения':'праздник и торт','Видео TikTok':'ролик 9:16 для Shorts','Детские':'тёплое детское фото','Авто':'образ у автомобиля','Женские':'женский портрет','Мужские':'мужской портрет','Пара':'романтика вдвоём','Студия':'студийный портрет','Студийные':'студийный портрет','Путешествия':'кадр в дороге','Домашние':'уютная атмосфера','Уличные':'городской стиль','Спорт':'динамика и энергия','Портреты':'портрет как в журнале','На природе':'свет и воздух','Общие':'стиль NeuroBot','ТОРТ И СВЕЧИ':'праздник и торт','РАЗНОЕ':'идеи и настроение'};
+  return m[cat]||'стиль NeuroBot';
+}
+function catTag(cat){
+  var m={'Зимние':'ЗИМНЕЕ','День рождения':'ПРАЗДНИК','Видео TikTok':'TIKTOK','Детские':'ДЕТСКОЕ','Авто':'АВТО','Женские':'ДЛЯ ЖЕНЩИН','Мужские':'ДЛЯ МУЖЧИН','Пара':'ПАРА','Студия':'СТУДИЯ','Студийные':'СТУДИЯ','Путешествия':'ПУТЕШЕСТВИЕ','Домашние':'ДОМАШНЕЕ','Уличные':'УЛИЧНЫЙ','Спорт':'СПОРТ','Портреты':'ПОРТРЕТ','На природе':'ПРИРОДА','Общие':'СТИЛЬ','ТОРТ И СВЕЧИ':'ТОРТ И СВЕЧИ','РАЗНОЕ':'РАЗНОЕ'};
+  return m[cat]||'СТИЛЬ';
+}
 function buildCatalog(){
   if(CATALOG.length) return;
   var pops = ['1.2K','2.4K','3.5K','4.2K','5.1K','6.8K','7.3K','8.0K','8.6K','9.2K','9.8K'];
@@ -581,11 +618,12 @@ function buildCatalog(){
     // Базовый сюжет без опций — берёт фотографию (si+1) напрямую (максимум 24 фото).
     if(si>=24) return;
     var name0 = s.n;
+    var sCat = s.cat||'Общие';
     var prompt0 = (name0.indexOf('Зимнее селфи')===0)
       ? 'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'
-      : name0+', photorealistic, natural light, 85mm, '+QUALITY;
-    CATALOG.push({img:'/static/preview_'+(si+1)+'.jpg', name:name0, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ',
-                  catF: CAT_MAP[s.n]||'Общие', pop:pops[si%pops.length], prompt:prompt0,
+      : (name0.indexOf('ТikTok')>=0 || name0.indexOf('TikTok')>=0) ? name0+', вертикальное видео, '+QUALITY : name0+', photorealistic, natural light, 85mm, '+QUALITY;
+    CATALOG.push({icon:catIcon(sCat,name0), g:catGrad(sCat), sub:catSub(sCat), name:name0, cat:catTag(sCat),
+                  catF: sCat, pop:pops[si%pops.length], prompt:prompt0,
                   fav:false, id:'s'+si, subj:s.n});
     i++;
   });
@@ -599,8 +637,8 @@ function buildCatalog(){
           var n = s.n + ' / ' + v + ' №' + (si+1) + '-' + (order % 1000);
           var isFirst = (order < 24 + SUBJECTS.length * 1); // не используется
           var prompt = n + ', ' + li + ', ' + cam + ', ' + QUALITY;
-          var img = '/static/preview_' + ((order % 24) + 1) + '.jpg';
-          CATALOG.push({img:img, name:n, cat:SUBJ_TAG[s.n]||'ОБЩЕЕ', catF: CAT_MAP[s.n]||'Общие',
+          var sCat2 = s.cat||'Общие';
+          CATALOG.push({icon:catIcon(sCat2,n), g:catGrad(sCat2), sub:catSub(sCat2), name:n, cat:catTag(sCat2), catF: sCat2,
                         pop:pops[order%pops.length], prompt:prompt, fav:false, id:'s'+order, subj:s.n});
           order++;
         });
@@ -619,7 +657,7 @@ function buildCatalog(){
   THEMES.forEach(function(th){
     th.items.forEach(function(it, ti){
       var n = it + ' (стиль ' + (order % 1000) + ')';
-      CATALOG.push({img:'/static/preview_' + ((order % 24) + 1) + '.jpg', name:it, cat:th.cat,
+      CATALOG.push({icon:catIcon(th.cat,it), g:catGrad(th.cat), sub:catSub(th.cat), name:it, cat:catTag(th.cat),
                     catF:th.catF, pop:pops[order%pops.length], prompt:it+', photorealistic, '+QUALITY,
                     fav:false, id:'s'+order, subj:th.catF});
       order++;
@@ -654,12 +692,12 @@ function renderGrid(){
   var favs=getFavs();
   var slice=filtered.slice(0, shown);
   slice.forEach(function(t){
-    var c=document.createElement('div'); c.className='tr';
+    var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
     c.onclick=function(){ openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
-    c.innerHTML='<img src="'+t.img+'" alt="'+t.name+'" loading="lazy"/><div class="grad"></div>'+
+    c.innerHTML='<div class="cat">'+t.cat+'</div>'+
       '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
-      '<div class="cat">'+t.cat+'</div><div class="nm">'+t.name+'</div><div class="pop">✨ '+t.pop+'</div>';
+      '<div class="tc-ic">'+(t.icon||'✨')+'</div><div class="nm">'+t.name+'</div><div class="sub">'+(t.sub||'')+'</div>';
     g.appendChild(c);
   });
   document.getElementById('moreBtn').style.display = (slice.length < filtered.length) ? '' : 'none';
@@ -681,7 +719,7 @@ function randomStyle(){ if(!CATALOG.length)buildCatalog(); openModal(CATALOG[Mat
 
 
 /* ======== Модалка / запуск ======== */
-function openHero(i){ var h=HEROES[i]; launchMode='photo'; activeStyle=h; openModalSheet(h.prompt, h.img, 'Повторить этот стиль', 'Сгенерируй фото в этом стиле — можно добавить своё фото.'); }
+function openHero(i){ var h=HEROES[i]; launchMode='photo'; activeStyle=h; openModalSheet(h.prompt, null, 'Повторить этот стиль', 'Сгенерируй фото в этом стиле — можно добавить своё фото.'); }
 function openMode(mode){
   if(mode==='horo'){ post({action:'horo'},false); return; }
   if(mode==='build'){ tab('build'); return; }
@@ -699,12 +737,12 @@ function openMode(mode){
   openModalSheet(null,null,'📸 Фото и оживление','По своему снимку или по описанию', 'photo');
 }
 function openBirthday(){
-  openModalSheet('праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет', '/static/preview_5.jpg', '🎂 День рождения', 'Поздравительное фото с тортом и свечами', 'birthday');
+  openModalSheet('праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет', null, '🎂 День рождения', 'Поздравительное фото с тортом и свечами', 'birthday');
 }
 function openModal(t){
   launchMode = 'ephoto';
   activeStyle = t;
-  openModalSheet(t.prompt, t.img, t.name, 'Загрузите своё фото — получите себя в этом образе.');
+  openModalSheet(t.prompt, null, t.name, 'Загрузите своё фото — получите себя в этом образе.');
 }
 function openModalSheet(prompt, preview, title, desc, mode){
   launchMode = mode || (prompt ? 'ephoto' : 'photo');
@@ -843,9 +881,9 @@ function finishLoading(success){
     document.getElementById('loadingOverlay').classList.remove('open');
     if(success){
       var img=document.getElementById('resImg'); var mv=document.getElementById('mPreview');
-      var src = (mv && mv.src && mv.style.display!=='none') ? mv.src : (activeStyle && activeStyle.img ? activeStyle.img : '');
-      if(src) img.src=src;
-      img.style.display='block';
+      var src = (mv && mv.src) ? mv.src : '';
+      if(src){ img.src=src; img.style.display='block'; }
+      else { img.style.display='none'; }
       document.getElementById('resVideo').style.display='none';
       document.getElementById('resultOverlay').classList.add('open');
       if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
@@ -955,7 +993,7 @@ function clickAvatar(b64){
   var blob=dataURLtoBlob(b64); var f=new File([blob],'avatar.jpg',{type:'image/jpeg'});
   userPhotoFile=f; document.getElementById('file_input').files = (function(){try{var dt=new DataTransfer();dt.items.add(f);return dt.files;}catch(e){return null;}})();
   document.getElementById('modal').classList.remove('open'); document.getElementById('avModal').classList.remove('open');
-  openModal({img:'/static/preview_1.jpg', name:'Фото по моей аватарке', prompt:'стилизуй фото по моему стилю', desc:''});
+  openModal({name:'Фото по моей аватарке', prompt:'стилизуй фото по моему стилю', desc:''});
 }
 function openAvatars(){
   var grid=document.getElementById('avGrid'); grid.innerHTML='';
