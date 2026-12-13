@@ -748,18 +748,23 @@ function finishLoading(success){
   },500);
 }
 function post(payload, withFile){
-  var fd=new FormData();
-  fd.append('user_id', String(T_USER.id||0));
-  for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
   var f = withFile ? (userPhotoFile || buildPhotoFile) : null;
-  if(f) fd.append('photo', f);
-  document.getElementById('modal').classList.remove('open');
-  showLoading('🎨 Создаём ваше фото','Нейросеть NeuroBot в работе...');
-  startProgress();
-  fetch('/api/webapp_run',{method:'POST',body:fd})
-    .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
-    .then(function(res){ finishLoading(!!res.ok); })
-    .catch(function(){ finishLoading(false); });
+  var doPost = function(photo){
+    var fd=new FormData();
+    fd.append('user_id', String(T_USER.id||0));
+    for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
+    if(photo) fd.append('photo', photo);
+    document.getElementById('modal').classList.remove('open');
+    showLoading('🎨 Создаём ваше фото','Нейросеть NeuroBot в работе...');
+    startProgress();
+    fetch('/api/webapp_run',{method:'POST',body:fd})
+      .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
+      .then(function(res){ finishLoading(!!res.ok); })
+      .catch(function(){ finishLoading(false); });
+  };
+  if(f){
+    compressPhotoFilePromise(f,1600,0.88).then(function(cf){ doPost(cf); });
+  } else { doPost(null); }
 }
 function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
 function openInChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
@@ -895,6 +900,33 @@ function saveEmail(){
     .catch(function(){ alert('Ошибка сохранения'); });
 }
 function dataURLtoBlob(d){ var parts=d.split(','); var b=atob(parts[1]); var arr=new Uint8Array(b.length); for(var i=0;i<b.length;i++)arr[i]=b.charCodeAt(i); return new Blob([arr],{type:'image/jpeg'}); }
+/* Сжатие фото через <canvas>: максимум 1600px по длинной стороне, JPEG 0.88.
+   Защищает загрузку с камеры iPhone от 'Request Entity Too Large'. */
+function compressPhotoCanvas(source, maxSide, quality, done){
+  var img=new Image();
+  img.onload=function(){
+    var maxL=Math.max(img.width,img.height)||1;
+    var side=maxSide||1600;
+    var sc=maxL>side ? side/maxL : 1;
+    var nw=Math.max(1,Math.round(img.width*sc)), nh=Math.max(1,Math.round(img.height*sc));
+    var cv=document.createElement('canvas'); cv.width=nw; cv.height=nh;
+    var cx=cv.getContext('2d');
+    cx.fillStyle='#ffffff'; cx.fillRect(0,0,nw,nh);
+    cx.drawImage(img,0,0,nw,nh);
+    cv.toBlob(function(blob){
+      var name=(source&&source.name) ? source.name.replace(/\.[^.]+$/,'') : 'photo';
+      done(blob ? new File([blob],name+'.jpg',{type:'image/jpeg'}) : source);
+    },'image/jpeg',quality||0.88);
+  };
+  img.onerror=function(){ done(source); };
+  if(typeof source==='string') img.src=source; else img.src=URL.createObjectURL(source);
+}
+function compressPhotoFilePromise(f,maxSide,quality){
+  return new Promise(function(res){ if(!f){res(null);return;} compressPhotoCanvas(f,maxSide,quality,function(out){ res(out||f); }); });
+}
+function compressDataURLPromise(dataURL,maxSide,quality){
+  return new Promise(function(res){ compressPhotoCanvas(dataURL,maxSide,quality,function(out){ res(out||dataURLtoBlob(dataURL)); }); });
+}
 function copyRef(){
   var link=window.__refLink||document.getElementById('reflink2').textContent;
   if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
@@ -946,16 +978,17 @@ function sendEdit(){
   if(!editTool){ alert('Сначала выберите инструмент'); return; }
   if(!editorBefore){ alert('Загрузите фото для редактирования'); return; }
   var cmd=document.getElementById('editorCmd').value.trim();
-  var fd=new FormData();
-  fd.append('user_id',String(T_USER.id||0)); fd.append('tool',editTool); fd.append('format',editFmt);
-  fd.append('prompt',cmd);
-  var bb=dataURLtoBlob(editorBefore); fd.append('photo', new File([bb],'src.jpg',{type:'image/jpeg'}));
-  document.getElementById('buildCap').style.display='none';
-  showLoading('🎚 Применяем редактор','Нейросеть работает над фото...');
-  startProgress();
-  fetch('/api/webapp_edit_photo',{method:'POST',body:fd})
-    .then(function(r){ return r.json().catch(function(){return {};}); })
-    .then(function(){
+  compressDataURLPromise(editorBefore,1600,0.88).then(function(bb){
+    var fd=new FormData();
+    fd.append('user_id',String(T_USER.id||0)); fd.append('tool',editTool); fd.append('format',editFmt);
+    fd.append('prompt',cmd);
+    fd.append('photo', bb);
+    document.getElementById('buildCap').style.display='none';
+    showLoading('🎚 Применяем редактор','Нейросеть работает над фото...');
+    startProgress();
+    fetch('/api/webapp_edit_photo',{method:'POST',body:fd})
+      .then(function(r){ return r.json().catch(function(){return {};}); })
+      .then(function(){
       // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
       editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
       finishLoading(true);
@@ -965,6 +998,7 @@ function sendEdit(){
       document.getElementById('buildCap').style.display='';
     })
     .catch(function(){ finishLoading(false); document.getElementById('buildCap').style.display=''; });
+  });
 }
 function setupSlider(){
   var track=document.getElementById('baTrack'), after=document.getElementById('baAfter'), handle=document.getElementById('baHandle');

@@ -2593,7 +2593,7 @@ async def _start_yookassa_server():
     try:
         from aiohttp import web
         port = int(os.getenv("PORT") or os.getenv("TG_WEBHOOK_PORT") or "3000")
-        app = web.Application()
+        app = web.Application(client_max_size=25 * 1024 * 1024)
         app.router.add_get("/", _webapp_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
