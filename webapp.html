@@ -1492,20 +1492,15 @@ function setupSlider(){
   window.addEventListener('pointermove',function(e){ if(dragging) move(e.clientX); });
   window.addEventListener('pointerup',function(){ dragging=false; });
 }
-setupStars();
-buildCatalog();
-renderCatRows();
-loadProfile();
-
-// Сплэш с синей сферой — скрываем почти мгновенно (150мс), не блокируя интерфейс.
-setTimeout(function(){
-  var sp=document.getElementById('splash');
-  if(sp){ sp.classList.add('gone'); }
-}, 150);
-setTimeout(function(){
-  var sp=document.getElementById('splash');
-  if(sp){ sp.style.display='none'; }
-}, 420);
+// Сплэш гарантированно скрываем через 200мс — НЕ зависим от Telegram.WebApp/сети.
+setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 200);
+setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 460);
+try {
+  setupStars();
+  buildCatalog();
+  renderCatRows();
+  loadProfile();
+} catch(e){ console.error('NB init', e); }
 </script>
 </body>
 </html>

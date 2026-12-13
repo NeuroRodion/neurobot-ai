@@ -1102,18 +1102,18 @@ def tariffs_inline() -> InlineKeyboardMarkup:
 
 # ============================== ПРИВЕТСТВИЕ ==============================
 def build_start_message(user) -> str:
-    cd = format_access_countdown(user["user_id"])
     total_users = count_total_users()
-    admin_line = f"\n👥 Всего пользователей: **{total_users} чел.**\n" if is_admin(user["user_id"]) else ""
+    gens = int(user.get("gens_left") if user.get("gens_left") is not None else 1)
+    admin_line = f"\n👥 Всего пользователей: <b>{total_users} чел.</b>" if is_admin(user["user_id"]) else ""
     return (
-        "🤖 **NeuroBot AI** — фото-генератор реальных фотосессий!\n\n"
+        "🤖 <b>NeuroBot AI</b> — ИИ-студия фото и видео нового поколения!\n\n"
         "Все возможности — внутри приложения:\n"
-        "● 📸 1 200+ стилей и образов для фото\n"
-        "● 🎚 Профессиональный редактор кадров\n"
-        "● 👤 Твой профиль, тарифы и доступ\n\n"
-        f"⏳ Доступ: {access_text_for(user['user_id'])}\n"
-        f"🎁 Вам открыт бесплатный тест-драйв на 24 часа! +3 дня за каждого приглашённого друга\n"
-        "Нажми кнопку ниже, чтобы открыть приложение 🚀\n{admin_line}"
+        "● 📸 Генерация и оживление фото в 50+ стилях\n"
+        "● 🎬 Вертикальные видео 9:16 для TikTok и Shorts\n"
+        "● 🛍 Продающие карточки товаров и ИИ-редактор\n\n"
+        f"💎 Доступно генераций: <b>{gens} ✦</b>\n"
+        "🎁 Вам начислена <b>1 бесплатная генерация</b> на пробу (+2 ✦ за каждого приглашённого друга)\n\n"
+        f"Нажми кнопку ниже, чтобы открыть приложение 🚀{admin_line}"
     )
 
 
@@ -3766,17 +3766,11 @@ async def _tts_bytes(text: str, voice: str = "ru-RU-DmitryNeural") -> bytes | No
 
 
 async def _send_with_word_answer(message: Message, text: str):
-    """Прикрепляет к ответу 2 inline-кнопки: 🔊 Озвучить + 📄 В Word."""
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔊 Озвучить голосом", callback_data="tts:" + str(hash(text) % 10**9)),
-         InlineKeyboardButton(text="📄 В файл Word (.docx)", callback_data="word:" + str(hash(text) % 10**9))],
-    ])
-    # Сохраняем текст ответа во временном хранилище по ключу.
-    _TEXT_CACHE[str(hash(text) % 10**9)] = text
+    """Отправляет обычный чистый ответ без inline-кнопок (Озвучить/Word убраны)."""
     try:
-        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+        await message.answer(text, parse_mode="HTML")
     except Exception:
-        await message.answer(text, reply_markup=kb)
+        await message.answer(text)
 
 
 _TEXT_CACHE = {}
