@@ -759,12 +759,27 @@ function post(payload, withFile){
     startProgress();
     fetch('/api/webapp_run',{method:'POST',body:fd})
       .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
-      .then(function(res){ finishLoading(!!res.ok); })
+      .then(function(res){ if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); } else { finishLoading(!!res.ok); } })
       .catch(function(){ finishLoading(false); });
   };
   if(f){
     compressPhotoFilePromise(f,1600,0.88).then(function(cf){ doPost(cf); });
   } else { doPost(null); }
+}
+function pollJob(jobId){
+  var tries=0;
+  var timer=setInterval(function(){
+    tries++;
+    fetch('/api/webapp_status?job_id='+encodeURIComponent(jobId))
+      .then(function(r){ return r.json().catch(function(){return {status:'running'}; }); })
+      .then(function(j){
+        if(j.status==='running' || j.status==='pending' || j.status==='started'){ return; } // ждём
+        clearInterval(timer);
+        finishLoading(j.status==='done');
+      })
+      .catch(function(){ /* временная сеть: продолжаем опрашивать */ });
+    if(tries>120){ clearInterval(timer); finishLoading(false); }
+  },2000);
 }
 function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
 function openInChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
@@ -988,17 +1003,35 @@ function sendEdit(){
     startProgress();
     fetch('/api/webapp_edit_photo',{method:'POST',body:fd})
       .then(function(r){ return r.json().catch(function(){return {};}); })
-      .then(function(){
-      // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
-      editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
-      finishLoading(true);
-      var bw=document.getElementById('baWrap'); bw.style.display='block';
-      document.getElementById('baBefore').src=editorBefore; document.getElementById('baAfter').src=editorAfter;
-      setupSlider();
-      document.getElementById('buildCap').style.display='';
-    })
-    .catch(function(){ finishLoading(false); document.getElementById('buildCap').style.display=''; });
+      .then(function(j){ pollEditJob(j); })
+      .catch(function(){ finishLoading(false); document.getElementById('buildCap').style.display=''; });
   });
+}
+function pollEditJob(j){
+  if(j && j.job_id){
+    var tries=0;
+    var timer=setInterval(function(){
+      tries++;
+      fetch('/api/webapp_status?job_id='+encodeURIComponent(j.job_id))
+        .then(function(r){ return r.json().catch(function(){return {status:'running'}; }); })
+        .then(function(st){
+          if(st.status==='running' || st.status==='pending' || st.status==='started'){ return; }
+          clearInterval(timer);
+          showEditDone();
+        })
+        .catch(function(){});
+      if(tries>120){ clearInterval(timer); showEditDone(); }
+    },2000);
+  } else { showEditDone(); }
+}
+function showEditDone(){
+  // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
+  editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
+  finishLoading(true);
+  var bw=document.getElementById('baWrap'); bw.style.display='block';
+  document.getElementById('baBefore').src=editorBefore; document.getElementById('baAfter').src=editorAfter;
+  setupSlider();
+  document.getElementById('buildCap').style.display='';
 }
 function setupSlider(){
   var track=document.getElementById('baTrack'), after=document.getElementById('baAfter'), handle=document.getElementById('baHandle');

@@ -59,6 +59,10 @@ HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
 HF_FLUX_MODEL = os.getenv("HF_FLUX_MODEL", "black-forest-labs/FLUX.1-schnell").strip()
 HF_FACE_SPACE = os.getenv("HF_FACE_SPACE", "black-forest-labs/FLUX.1-dev").strip()
 
+# FAL.ai (надёжный перенос лица 100%: fal-ai/flux-pro/kontext). Необязательный.
+FAL_KEY = os.getenv("FAL_KEY", "").strip()
+FAL_FLUX_URL = os.getenv("FAL_FLUX_URL", "https://fal.run/fal-ai/flux-pro/kontext").strip()
+
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "tg_bot.db")
@@ -740,6 +744,34 @@ async def _del_file_after(path: str) -> None:
             os.remove(path)
     except Exception:
         pass
+
+
+# ============================== JOB SYSTEM (фоновые задачи Mini App) ==============================
+# PATCH: убирает зависание на 95% — генерация уезжает в фоновую задачу, а POST
+# сразу отвечает {"ok": true, "job_id": ...}, статус опрашивается по GET /api/webapp_status.
+_JOBS: dict = {}
+
+
+def _new_job_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _start_job(job_id: str, coro):
+    """Запускает фоновую задачу и обновляет статус в _JOBS.
+
+    coro — корутина, которая ВЫПОЛНЯЕТ всю тяжёлую работу (генерация, отправка в чат).
+    Задача завершает _JOBS[job_id] = {"status": "done" | "error"}.
+    """
+    async def _runner():
+        try:
+            await coro
+            _JOBS[job_id] = {"status": "done"}
+        except asyncio.CancelledError:
+            _JOBS[job_id] = {"status": "error", "reason": "cancelled"}
+        except Exception as exc:
+            logger.debug("job %s error: %s", job_id, exc)
+            _JOBS[job_id] = {"status": "error", "reason": str(exc)[:200]}
+    asyncio.create_task(_runner())
 
 
 @asynccontextmanager
@@ -2210,10 +2242,21 @@ async def _api_webapp_run(request):
             logger.warning("webapp_run no-access msg: %s", exc)
         return web.json_response({"ok": False, "needs_pay": True})
 
-    b = admin_user() or bot
+    job_id = _new_job_id()
+    _JOBS[job_id] = {"status": "running"}
+    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes))
+    return web.json_response({"ok": True, "job_id": job_id})
 
-    async def _chat(b):
-        pass
+
+async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes):  # type: ignore[no-untyped-def]
+    """Фоновая часть /api/webapp_run: генерирует результат и шлёт в чат.
+
+    Потому что AI/image-генерация может длиться десятки секунд — работаем в фоне,
+    чтобы не держать HTTP-запрос открытым (иначе webapp «зависает на 95%»).
+    """
+    from aiohttp import web  # noqa: F401
+    import io as _io  # noqa: F401
+    b = admin_user() or bot
 
     if action == "photo":
         p = prompt or "красивая детальная иллюстрация"
@@ -2227,9 +2270,8 @@ async def _api_webapp_run(request):
                 await b.send_message(user_id, "⚠️ Не удалось нарисовать. Попробуй описать проще.")
         except Exception as exc:
             logger.exception("webapp photo")
-        return web.json_response({"ok": True})
 
-    if action == "ephoto":
+    elif action == "ephoto":
         if photo_bytes:
             try:
                 await b.send_chat_action(chat_id=user_id, action="upload_photo")
@@ -2245,13 +2287,15 @@ async def _api_webapp_run(request):
                     await b.send_message(user_id, "🖼 **Обработка вашего фото:**\n\n" + (res or "Готово!"))
             except Exception as exc:
                 logger.exception("webapp ephoto")
-                await b.send_message(user_id, "⚠️ Не удалось обработать фото.")
+                try:
+                    await b.send_message(user_id, "⚠️ Не удалось обработать фото.")
+                except Exception:
+                    pass
         else:
             await b.send_message(user_id, "🖼 Пришли мне своё фото прямо в чат, и опиши, что сделать: "
                                           "(стиль, фильтр, фон, улучшение)")
-        return web.json_response({"ok": True})
 
-    if action == "copy_style":
+    elif action == "copy_style":
         # «Промпт из картинки»: загруженное фото — референс. Vision снимает описание
         # стиля/композиции/настроения, затем генерируем фотореалистичный образ.
         if photo_bytes:
@@ -2275,13 +2319,15 @@ async def _api_webapp_run(request):
                     await b.send_message(user_id, "🖼 **Стиль картинки:**\n\n" + (res or "Готово!"))
             except Exception as exc:
                 logger.exception("webapp copy_style")
-                await b.send_message(user_id, "⚠️ Не удалось повторить стиль по картинке.")
+                try:
+                    await b.send_message(user_id, "⚠️ Не удалось повторить стиль по картинке.")
+                except Exception:
+                    pass
         else:
             await b.send_message(user_id, "🖼 Загрузи картинку-референс, и я повторю её стиль "
                                           "в фотореалистичном образе.")
-        return web.json_response({"ok": True})
 
-    if action == "tiktok_video":
+    elif action == "tiktok_video":
         # Видео для TikTok / Shorts: сценарий 3 сцены → 3 фото 720x1280 →
         # субтитры + озвучка + ffmpeg zoompan → отправка в чат.
         try:
@@ -2300,9 +2346,8 @@ async def _api_webapp_run(request):
                 await b.send_message(user_id, "⚠️ Не удалось собрать видео.")
             except Exception:
                 pass
-        return web.json_response({"ok": True})
 
-    if action == "horo":
+    elif action == "horo":
         try:
             sign = get_zodiac(user_id)
             if not sign:
@@ -2313,9 +2358,6 @@ async def _api_webapp_run(request):
                 await b.send_message(user_id, f"🔮 **Гороскоп ({sign})**\n\n{text}", parse_mode="HTML")
         except Exception as exc:
             logger.exception("webapp horo")
-        return web.json_response({"ok": True})
-
-    return web.json_response({"ok": False, "error": "unknown"}, status=400)
 
 
 async def _api_webapp_bonus(request):
@@ -2416,6 +2458,16 @@ async def _api_webapp_edit_photo(request):
     # Формат кадра.
     size = {"3:4": (768, 1024), "9:16": (720, 1280), "1:1": (1024, 1024), "16:9": (1280, 720)}.get(fmt, (768, 1024))
 
+    job_id = _new_job_id()
+    _JOBS[job_id] = {"status": "running"}
+    _start_job(job_id, _run_edit_task(user_id, photo_bytes, style, size, action_word))
+    return web.json_response({"ok": True, "job_id": job_id})
+
+
+async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_word: str):  # type: ignore[no-untyped-def]
+    """Фоновая часть /api/webapp_edit_photo: перенос лица + отправка решения в чат."""
+    from aiohttp import web  # noqa: F401
+    b = admin_user() or bot
     try:
         await b.send_chat_action(chat_id=user_id, action="upload_photo")
         # 1) Перенос точного лица пользователя + редактирование.
@@ -2433,7 +2485,19 @@ async def _api_webapp_edit_photo(request):
             await b.send_message(user_id, "⚠️ Не удалось отредактировать фото.")
         except Exception:
             pass
-    return web.json_response({"ok": True})
+
+
+async def _api_webapp_status(request):
+    """GET /api/webapp_status?job_id=... — статус фоновой задачи: running/done/error."""
+    from aiohttp import web
+    job_id = (request.query.get("job_id") or request.query.get("id") or "").strip()
+    if not job_id:
+        return web.json_response({"ok": False, "error": "no_job"}, status=400)
+    st = _JOBS.get(job_id)
+    if st is None:
+        return web.json_response({"ok": True, "status": "done"})
+    return web.json_response({"ok": True, "status": st.get("status", "running"),
+                              "reason": st.get("reason", "")})
 
 
 def Image_wrap(data: bytes, size) -> bytes:
@@ -2600,6 +2664,7 @@ async def _start_yookassa_server():
         app.router.add_static("/static", _ASSETS_DIR)
         app.router.add_get("/static/{filename}", _static_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
+        app.router.add_get("/api/webapp_status", _api_webapp_status)
         app.router.add_post("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_profile", _api_webapp_profile)
@@ -2678,25 +2743,24 @@ def _guess_en_prompt(text: str) -> str:
 
 
 # ============================== ИДЕАЛЬНАЯ ГЕНЕРАЦИЯ ФОТО ==============================
-_QUALITY_SUFFIX = (
-    "photorealistic, 8k uhd, ultra-detailed, sharp focus, professional studio lighting, "
-    "natural skin texture, high dynamic range, no distortion, no artifacts, no watermark, "
-    "cinematic composition, shallow depth of field, high resolution, portrait"
-)
+# PATCH: НЕ забиваем запрос десятками шаблонных слов — переводому точно то, что
+# просил пользователь (пол, возраст, суть), плюс одна компактная пометка качества.
+_QUALITY_SUFFIX = "photorealistic, 8k, sharp focus"
 
 
 def _enhance_prompt(prompt: str) -> str:
-    """Умный усилитель промпта: добавляет профессиональные параметры кадра/качества."""
+    """Упрощённый усилитель промпта: сохраняет суть запроса, не раздувая текст.
+
+    Только добавляет короткую пометку качества, если её ещё нет, и оставляет
+    в неприкосновенности то, что попросил пользователь (пол, возраст, сюжет).
+    """
     p = (prompt or "").strip()
     if not p:
-        return _QUALITY_SUFFIX
-    # Убираем дублирующиеся слова качества, чтобы не засорять.
-    low = p.lower()
-    parts = [p]
-    for token in ["photorealistic", "8k", "ultra-detailed", "sharp focus", "highly detailed"]:
-        if token not in low:
-            parts.append(token)
-    return ", ".join(parts) + ", " + _QUALITY_SUFFIX
+        return "a person, " + _QUALITY_SUFFIX
+    # Не дублируем слова качества, если пользователь уже упомянул их.
+    if any(k in p.lower() for k in ("photorealistic", "8k", "ultra", "hd", "realistic", "high quality")):
+        return p
+    return p + ", " + _QUALITY_SUFFIX
 
 
 async def _translate_prompt_en(text: str) -> str:
@@ -2784,15 +2848,77 @@ async def _sharp_face_fallback(img: bytes) -> bytes:
         return img
 
 
+async def _fal_face_transfer(user_photo: bytes, style_prompt: str) -> bytes | None:
+    """100%-перенос лица через FAL.ai (fal-ai/flux-pro/kontext).
+
+    Если задан FAL_KEY — отправляем фото пользователя и style-промпт в FAL,
+    получаем уже готовое изображение с лицом пользователя. Возвращает JPEG или None.
+    """
+    if not FAL_KEY:
+        return None
+    import base64
+
+    def _b64(data: bytes) -> str:
+        import io as _io
+        # PIL-сжатие до приемлемого размера для загрузки в FAL.
+        try:
+            from PIL import Image
+            im = Image.open(_io.BytesIO(data)).convert("RGB")
+            im.thumbnail((1024, 1024), Image.LANCZOS)
+            buf = _io.BytesIO()
+            im.save(buf, "JPEG", quality=90)
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        except Exception:
+            return "data:image/jpeg;base64," + base64.b64encode(data).decode()
+
+    payload = {
+        "prompt": style_prompt,
+        "image_url": _b64(user_photo),
+        "num_images": 1,
+        "enable_safety_checker": False,
+        "output_format": "jpeg",
+    }
+    headers = {"Authorization": f"Key {FAL_KEY}", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            resp = await client.post(FAL_FLUX_URL, headers=headers, json=payload)
+            if resp.status_code != 200:
+                logger.warning("FAL face-transfer HTTP %s: %.120s", resp.status_code, resp.text[:120])
+                return None
+            data = resp.json()
+            # Обычный ответ FAL: {"images":[{"url": ...}], "images_url": ...}
+            img_url = None
+            for it in (data.get("images") or []):
+                u = it.get("url")
+                if u:
+                    img_url = u
+                    break
+            if not img_url:
+                img_url = data.get("images_url")
+            if img_url:
+                r2 = await client.get(img_url)
+                if r2.status_code == 200 and len(r2.content) > 5000:
+                    return r2.content
+            return None
+    except Exception as exc:
+        logger.warning("FAL face-transfer error: %s", exc)
+        return None
+
+
 async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes | None:
     """Перенос чёткого лица пользователя на стилизованное фото.
 
-    Пытается использовать HF Space через gradio_client; при сбое генерирует
-    фото в стиле + повышает резкость лица UnsharpMask.
+    Приоритет: FAL.ai (если задан FAL_KEY) → HF Space через gradio_client →
+    при сбое/недоступности — генерируем фото в стиле и повышаем резкость лица.
     """
     try:
         if not user_photo:
             return None
+        # 0) FAL.ai — самый точный перенос лица, если задан ключ.
+        if FAL_KEY:
+            fal_img = await _fal_face_transfer(user_photo, style_prompt)
+            if fal_img:
+                return fal_img
         # 1) Генерируем фотореалистичный образ по стилю.
         img = await _hf_flux_text2image(style_prompt) or await _generate_image_bytes(style_prompt)
         if not img:
