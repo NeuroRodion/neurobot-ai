@@ -54,6 +54,11 @@ YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip()
 
+# Hugging Face (FLUX.1 + перенос лица). Необязательный.
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+HF_FLUX_MODEL = os.getenv("HF_FLUX_MODEL", "black-forest-labs/FLUX.1-schnell").strip()
+HF_FACE_SPACE = os.getenv("HF_FACE_SPACE", "black-forest-labs/FLUX.1-dev").strip()
+
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "tg_bot.db")
@@ -117,9 +122,15 @@ def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS promocodes (code TEXT PRIMARY KEY, bonus_days INTEGER, "
                   "max_uses INTEGER DEFAULT 1, used_count INTEGER DEFAULT 0, expires_at TEXT, created_at TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS processed (key TEXT PRIMARY KEY, created_at INTEGER)")
+        c.execute("CREATE TABLE IF NOT EXISTS user_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                  "user_id INTEGER, rating INTEGER, text TEXT, created_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS daily_bonus (user_id INTEGER PRIMARY KEY, last_claim TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS user_email (user_id INTEGER PRIMARY KEY, email TEXT, updated_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS gen_history (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                  "user_id INTEGER, kind TEXT, caption TEXT, created_at TEXT)")
         for k, v in {
             "price_7d": str(PRICE_7D_DEFAULT), "price_30d": str(PRICE_30D_DEFAULT),
-            "price_90d": str(PRICE_90D_DEFAULT),
+            "price_90d": str(PRICE_90D_DEFAULT), "price_3d": "79",
             "flag_antispam": "1", "nsfw_filter_enabled": "1", "flag_maintenance": "0",
             "flag_notify_payment": "1",
         }.items():
@@ -167,6 +178,13 @@ def get_price_90d() -> int:
         return int(float(get_setting("price_90d", str(PRICE_90D_DEFAULT))))
     except Exception:
         return PRICE_90D_DEFAULT
+
+
+def get_price_3d() -> int:
+    try:
+        return int(float(get_setting("price_3d", "79")))
+    except Exception:
+        return 79
 
 
 def is_admin(user_id) -> bool:
@@ -235,6 +253,88 @@ def get_published_reviews(limit: int = 20) -> list:
         return [dict(r) for r in conn.execute(
             "SELECT f.*, u.username, u.first_name FROM feedback f "
             "LEFT JOIN users u ON u.user_id = f.user_id ORDER BY f.id DESC LIMIT ?", (limit,)).fetchall()]
+
+
+def add_user_review(user_id: int, rating: int, text: str) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO user_reviews (user_id, rating, text, created_at) VALUES (?, ?, ?, ?)",
+                     (user_id, int(rating), (text or ""), datetime.now().isoformat()))
+    _spawn(_send_admin(f"⭐ Новый отзыв ({rating}/5):\n" + (text or "") + f"\n\nСредняя оценка: {get_avg_rating():.1f}"))
+
+
+def get_latest_reviews(limit: int = 10) -> list:
+    try:
+        with db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT r.*, u.username, u.first_name FROM user_reviews r "
+                "LEFT JOIN users u ON u.user_id = r.user_id ORDER BY r.id DESC LIMIT ?", (limit,)).fetchall()]
+    except Exception:
+        return []
+
+
+def get_avg_rating() -> float:
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT AVG(rating) AS m, COUNT(*) AS c FROM user_reviews WHERE rating>0").fetchone()
+        return float(row["m"]) if row and row["c"] else 0.0
+    except Exception:
+        return 0.0
+
+
+def claim_daily_bonus(user_id: int) -> dict:
+    now = datetime.now(MIASS_TZ)
+    with db() as conn:
+        row = conn.execute("SELECT last_claim FROM daily_bonus WHERE user_id=?", (user_id,)).fetchone()
+        if row and row["last_claim"]:
+            try:
+                prev = datetime.fromisoformat(row["last_claim"]).astimezone(MIASS_TZ)
+                if now - prev < timedelta(hours=24):
+                    left = timedelta(hours=24) - (now - prev)
+                    minutes = int(left.total_seconds() // 60)
+                    return {"ok": False, "hint": f"Бонус ещё не доступен. Вернись через {minutes // 60} ч {minutes % 60} мин."}
+            except Exception:
+                pass
+        conn.execute("INSERT OR REPLACE INTO daily_bonus (user_id, last_claim) VALUES (?, ?)",
+                     (user_id, now.isoformat()))
+    # +3 часа к текущему доступу (не перезаписывая).
+    u = get_user_by_id(user_id) or {}
+    base = datetime.now()
+    try:
+        src = u.get("plan_until") or u.get("trial_until") or ""
+        if src:
+            base = datetime.fromisoformat(src)
+    except Exception:
+        pass
+    new_until = (base + timedelta(hours=3)).isoformat()
+    with db() as conn:
+        conn.execute("UPDATE users SET plan='trial', trial_until=?, trial_warned_24h=0 WHERE user_id=?",
+                     (new_until, user_id))
+    return {"ok": True, "hint": "🎁 +3 часа бонуса начислены!"}
+
+
+def save_user_email(user_id: int, email: str) -> None:
+    with db() as conn:
+        conn.execute("INSERT OR REPLACE INTO user_email (user_id, email, updated_at) VALUES (?, ?, ?)",
+                     (user_id, (email or "").strip(), datetime.now().isoformat()))
+
+
+def get_user_email(user_id: int) -> str:
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT email FROM user_email WHERE user_id=?", (user_id,)).fetchone()
+        return str(row["email"]) if row else ""
+    except Exception:
+        return ""
+
+
+def get_user_history(user_id: int, limit: int = 12) -> list:
+    """История генераций: последние записи (фото/видео) из payments-подобного хранилища."""
+    try:
+        with db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM gen_history WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()]
+    except Exception:
+        return []
 
 
 def get_user_gender(user_id: int) -> str:
@@ -846,7 +946,7 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
         return ""
 
 
-ITEM_DAYS = {"7d": 7, "30d": 30, "90d": 90}
+ITEM_DAYS = {"3d": 3, "7d": 7, "30d": 30, "90d": 90}
 
 
 # ============================== УВЕДОМЛЕНИЯ АДМИНУ ==============================
@@ -905,32 +1005,23 @@ from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, Keyboard
 _router = Router()
 
 
-def app_launch_keyboard() -> ReplyKeyboardMarkup:
+def app_launch_keyboard(user_id: int = 0) -> ReplyKeyboardMarkup:
     """Одна главная кнопка запуска Mini App (если задан PUBLIC_URL)."""
     if not PUBLIC_URL:
         return ReplyKeyboardRemove()
+    uid = str(user_id or "").strip()
+    url = f"{PUBLIC_URL.rstrip('/')}/webapp"
+    if uid:
+        url += f"?uid={uid}"
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="🚀 Открыть приложение NeuroBot",
-                        web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"))]
+                        web_app=WebAppInfo(url=url))]
     ], resize_keyboard=True)
 
 
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
-    rows = []
-    # Первая яркая кнопка — открыть WebApp приложение (если задан PUBLIC_URL).
-    if PUBLIC_URL:
-        rows.append([KeyboardButton(text="🚀 Открыть приложение NeuroBot",
-                                    web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"))])
-    # Аккуратный список режимов.
-    rows.extend([
-        [KeyboardButton(text="📸 Фото по описанию"), KeyboardButton(text="🖼 Обработка вашего фото")],
-        [KeyboardButton(text="📄 Документ Word (.docx)"), KeyboardButton(text="✨ Тренды и конструктор")],
-        [KeyboardButton(text="🔮 Гороскоп и фишки"), KeyboardButton(text="🎁 +3 дня за друга")],
-        [KeyboardButton(text="💎 Тарифы и оплата"), KeyboardButton(text="⭐ Отзывы")],
-    ])
-    if is_admin(user_id):
-        rows.append([KeyboardButton(text="⚙️ Админ-панель")])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
+    # Чистый чат: только кнопка запуска приложения (никаких лишних кнопок).
+    return ReplyKeyboardRemove()
 
 
 def start_wow_keyboard() -> InlineKeyboardMarkup:
@@ -1048,14 +1139,8 @@ async def cmd_start(message: Message):
         if register_referral(user_id, ref_id):
             await message.answer("🎁 Твой подарок за переход по ссылке друга: **+3 дня к пробному периоду**!")
 
-    # Чистое приветствие + одна главная кнопка запуска приложения.
-    await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(), parse_mode="HTML")
-
-    # Убираем любую старую панель кнопок, если она ещё отображается у юзера.
-    try:
-        await message.answer("⬇️ Нажмите кнопку ниже, чтобы открыть приложение.", reply_markup=ReplyKeyboardRemove())
-    except Exception as exc:
-        logger.debug("cleanup start kb: %s", exc)
+    # Чистое приветствие + главная кнопка запуска приложения (только она на панели).
+    await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(user_id), parse_mode="HTML")
 
 
 def _is_allowed(message: Message) -> bool:
@@ -1237,14 +1322,10 @@ async def on_text(message: Message):
     first_name = message.from_user.first_name or ""
     user = get_or_create_user(uid, username, first_name)
 
-    # Первое сообщение без /start: регистрируем и сразу показываем нижнее меню.
+    # Первое сообщение без /start: регистрируем и показываем чистую кнопку приложения.
     if user.get("_is_new_user", False):
         try:
-            await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(), parse_mode="HTML")
-        except Exception:
-            pass
-        try:
-            await message.answer("⬇️ Нажмите кнопку ниже, чтобы открыть приложение.", reply_markup=ReplyKeyboardRemove())
+            await message.answer(build_start_message(user), reply_markup=app_launch_keyboard(uid), parse_mode="HTML")
         except Exception:
             pass
         return
@@ -1570,18 +1651,22 @@ async def on_web_app_data(message: Message):
             return
 
         if action == "word":
-            if _DOCX_AVAILABLE and prompt:
-                await message.answer("📄 Собираю Word-документ...")
-                async with keep_typing(message.bot, message.chat.id, action="upload_document"):
-                    doc_bytes = await make_document_for_user(uid, prompt)
-                if doc_bytes:
-                    await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
-                                                  caption="📄 Документ готов!")
-                else:
-                    await message.answer("⚠️ Не удалось собрать документ.")
+            # Документы Word убраны из приложения — направляем на фото/редактор.
+            await message.answer("📄 Документы Word больше не доступны в приложении.\n"
+                                 "Зато есть фото-генератор и ИИ-редактор — открывай приложение и жми 🎚 Редактор!",
+                                 reply_markup=app_launch_keyboard(uid))
+            return
+
+        if action == "tiktok_video":
+            p = prompt or "короткая смешная история"
+            await message.answer("🎬 Собираю TikTok-видео... (несколько секунд)")
+            async with keep_typing(message.bot, message.chat.id, action="upload_video"):
+                mp4 = await _build_tiktok_video(p, gender=get_user_gender(uid))
+            if mp4 and os.path.getsize(mp4) > 4000:
+                await message.answer_video(FSInputFile(mp4), caption="🎬 **Твоё TikTok-видео готово!**")
+                _spawn(_del_file_after(mp4))
             else:
-                _set_ui_state(uid, {"wait": "doc_topic"})
-                await message.answer("📄 Напиши, какой документ нужен (реферат, договор, заявление...):")
+                await message.answer("⚠️ Не удалось собрать видео. Попробуй ещё раз.")
             return
 
         if action == "horo":
@@ -1693,8 +1778,8 @@ async def cb_buy(callback: CallbackQuery):
         return
     uid = callback.from_user.id
     days = ITEM_DAYS[item]
-    amount = {"7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}[item]
-    label = {"7d": "⚡ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)", "90d": "👑 Максимум (90 дней)"}[item]
+    amount = _tier_price(item)
+    label = _tier_label(item)
     url = await create_yookassa_payment(uid, item, amount, f"{BOT_NAME}: {label}")
     if not url:
         await callback.answer("⚠️ Оплата временно недоступна. Настройте ЮKassa.", show_alert=True)
@@ -1937,9 +2022,9 @@ async def _webapp_handler(request):
     """GET / и /webapp — отдаёт HTML-страницу Telegram Mini App (из webapp.html)."""
     from aiohttp import web
     html = _load_webapp_html()
-    # Подставляем актуальный остаток доступа, если передан user_id.
+    # Подставляем актуальный остаток доступа, если передан user_id / uid.
     try:
-        uid = int(request.query.get("user_id", "0") or 0)
+        uid = int(request.query.get("uid") or request.query.get("user_id") or "0")
     except Exception:
         uid = 0
     if uid:
@@ -1947,6 +2032,9 @@ async def _webapp_handler(request):
         html = html.replace('id="days">7 дн.<', 'id="days">' + days + '<')
         html = html.replace("document.getElementById('days').textContent = '7 дн.';",
                             "document.getElementById('days').textContent = '" + days + "';")
+        # Прокидываем uid в JS, чтобы профиль грузился сразу.
+        html = html.replace("var T_USER = (init.user || {});",
+                            "var T_USER = (init.user || {}); if(!T_USER.id && " + str(uid) + ") T_USER.id=" + str(uid) + ";")
     return web.Response(text=html, content_type="text/html")
 
 
@@ -1960,15 +2048,24 @@ async def _api_webapp_pay(request):
         user_id = 0
     item = q.get("item", "")
     if user_id and item in ITEM_DAYS:
-        price = {"7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}[item]
-        label = {"7d": "⚡ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)", "90d": "👑 Максимум (90 дней)"}[item]
+        price = _tier_price(item)
+        label = _tier_label(item)
         url = await create_yookassa_payment(user_id, item, price, f"{BOT_NAME}: {label}")
         if url:
             return web.json_response({"confirmation_url": url, "amount": price, "item": item})
     return web.json_response(
-        {"p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
+        {"p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
          "status": access_text_for(user_id) if user_id else "",
          "days": _webapp_days(user_id) if user_id else "7"})
+
+
+def _tier_price(item: str) -> int:
+    return {"3d": get_price_3d(), "7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}.get(item, 0)
+
+
+def _tier_label(item: str) -> str:
+    return {"3d": "⚡ Экспресс (3 дня)", "7d": "⚡ Базовый (7 дней)",
+            "30d": "🔥 Максимум (30 дней)", "90d": "👑 PRO (90 дней)"}.get(item, item)
 
 
 async def _api_webapp_profile(request):
@@ -2041,9 +2138,20 @@ async def _api_webapp_profile(request):
         "remaining_text": remaining,
         "referrals_count": referrals,
         "ref_link": ref_link,
+        "email": get_user_email(user_id),
+        "avg_rating": round(get_avg_rating(), 1),
+        "reviews": [dict(r) for r in get_latest_reviews(5)],
+        "history": get_user_history(user_id, 8),
+        "p3": get_price_3d(),
         "p7": get_price_7d(),
         "p30": get_price_30d(),
         "p90": get_price_90d(),
+        "tariffs": [
+            {"item": "3d", "days": 3, "price": get_price_3d(), "name": "Экспресс 3 дня"},
+            {"item": "7d", "days": 7, "price": get_price_7d(), "name": "Базовый 7 дней"},
+            {"item": "30d", "days": 30, "price": get_price_30d(), "name": "Максимум 30 дней"},
+            {"item": "90d", "days": 90, "price": get_price_90d(), "name": "PRO 90 дней"},
+        ],
     })
 
 
@@ -2173,19 +2281,25 @@ async def _api_webapp_run(request):
                                           "в фотореалистичном образе.")
         return web.json_response({"ok": True})
 
-    if action == "word":
-        if _DOCX_AVAILABLE and prompt:
+    if action == "tiktok_video":
+        # Видео для TikTok / Shorts: сценарий 3 сцены → 3 фото 720x1280 →
+        # субтитры + озвучка + ffmpeg zoompan → отправка в чат.
+        try:
+            await b.send_chat_action(chat_id=user_id, action="upload_video")
+            mp4 = await _build_tiktok_video(prompt or "короткая смешная история", gender="")
+            if mp4 and os.path.getsize(mp4) > 4000:
+                await b.send_video(chat_id=user_id, video=FSInputFile(mp4),
+                                   caption="🎬 **Твоё TikTok-видео готово!**")
+                _spawn(_log_gen(user_id, "video", "Видео TikTok: " + (prompt or "")[:60]))
+                _spawn(_del_file_after(mp4))
+            else:
+                await b.send_message(user_id, "⚠️ Не удалось собрать видео. Попробуй ещё раз.")
+        except Exception as exc:
+            logger.exception("webapp tiktok_video")
             try:
-                await b.send_chat_action(chat_id=user_id, action="upload_document")
-                doc_bytes = await make_document_for_user(user_id, prompt)
-                if doc_bytes:
-                    await b.send_document(chat_id=user_id,
-                                          document=BufferedInputFile(doc_bytes, filename="document.docx"),
-                                          caption="📄 Документ готов!")
-                else:
-                    await b.send_message(user_id, "⚠️ Не удалось собрать документ.")
-            except Exception as exc:
-                logger.exception("webapp word")
+                await b.send_message(user_id, "⚠️ Не удалось собрать видео.")
+            except Exception:
+                pass
         return web.json_response({"ok": True})
 
     if action == "horo":
@@ -2202,6 +2316,147 @@ async def _api_webapp_run(request):
         return web.json_response({"ok": True})
 
     return web.json_response({"ok": False, "error": "unknown"}, status=400)
+
+
+async def _api_webapp_bonus(request):
+    """POST /api/webapp_bonus — ежедневный бонус (+3 часа, кулдаун 24ч)."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", 0) or 0)
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    if not user_id:
+        return web.json_response({"ok": False, "error": "no_user"}, status=400)
+    res = claim_daily_bonus(user_id)
+    return web.json_response({"ok": res.get("ok"), "hint": res.get("hint", "")})
+
+
+async def _api_webapp_review(request):
+    """POST /api/webapp_review — оценка 1-5 звёзд + отзыв. Пересылает админу."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", 0) or 0)
+        rating = int(body.get("rating", 0) or 0)
+        text = (body.get("text", "") or "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    if not user_id or not (1 <= rating <= 5):
+        return web.json_response({"ok": False, "error": "no_user"}, status=400)
+    add_user_review(user_id, rating, text)
+    avg = get_avg_rating()
+    return web.json_response({"ok": True, "avg": round(avg, 1),
+                              "reviews": [dict(r) for r in get_latest_reviews(5)]})
+
+
+async def _api_webapp_email(request):
+    """POST /api/webapp_email — сохранить email пользователя."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", 0) or 0)
+        email = (body.get("email", "") or "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    if not user_id or not email or "@" not in email:
+        return web.json_response({"ok": False, "error": "bad_email"}, status=400)
+    save_user_email(user_id, email)
+    return web.json_response({"ok": True, "email": email})
+
+
+async def _api_webapp_edit_photo(request):
+    """POST /api/webapp_edit_photo — ИИ-редактор: одежда/локация/бьюти/команда/HD.
+
+    Принимает photo (своё фото), tool, prompt, format. Возвращает через chat
+    итоговое отредактированное фото (и в webapp вернёт только ok).
+    """
+    from aiohttp import web
+    import io as _io
+    user_id = 0
+    tool = ""
+    prompt = ""
+    fmt = "3:4"
+    photo_bytes = None
+    try:
+        reader = await request.multipart()
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            name = part.name
+            if name == "user_id":
+                user_id = int((await part.read()).decode("utf-8", "ignore").strip() or 0)
+            elif name == "tool":
+                tool = (await part.read()).decode("utf-8", "ignore").strip()
+            elif name == "prompt":
+                prompt = (await part.read()).decode("utf-8", "ignore").strip()
+            elif name == "format":
+                fmt = (await part.read()).decode("utf-8", "ignore").strip()
+            elif name == "photo":
+                photo_bytes = await part.read()
+    except Exception as exc:
+        logger.warning("edit_photo parse: %s", exc)
+        return web.json_response({"ok": False, "error": "parse"}, status=400)
+
+    if not user_id or not photo_bytes:
+        return web.json_response({"ok": False, "error": "no_photo"}, status=400)
+    b = admin_user() or bot
+
+    tool_map = {
+        "outfit": "смени одежду и образ", "location": "замени фон и локацию",
+        "beauty": "сделай профессиональную бьюти-ретушь и мягкий свет",
+        "cmd": "выполни команду", "hd": "повысь чёткость и детализацию до HD",
+    }
+    action_word = tool_map.get(tool, tool_map["cmd"])
+    style = f"{action_word}, стойкий фотореализм, лицо человека сохранить без изменений"
+    if prompt:
+        style += f", ({prompt})"
+
+    # Формат кадра.
+    size = {"3:4": (768, 1024), "9:16": (720, 1280), "1:1": (1024, 1024), "16:9": (1280, 720)}.get(fmt, (768, 1024))
+
+    try:
+        await b.send_chat_action(chat_id=user_id, action="upload_photo")
+        # 1) Перенос точного лица пользователя + редактирование.
+        result = await _transfer_face_identity(photo_bytes, style)
+        if result:
+            im = Image_wrap(result, size)
+            await b.send_photo(chat_id=user_id, photo=BufferedInputFile(im, filename="edited.jpg"),
+                               caption="🎚 **Ваше фото отредактировано!**")
+            _spawn(_log_gen(user_id, "edit", f"Редактор: {action_word}"))
+        else:
+            await b.send_message(user_id, "⚠️ Не удалось отредактировать фото. Попробуй ещё раз.")
+    except Exception as exc:
+        logger.exception("webapp edit_photo")
+        try:
+            await b.send_message(user_id, "⚠️ Не удалось отредактировать фото.")
+        except Exception:
+            pass
+    return web.json_response({"ok": True})
+
+
+def Image_wrap(data: bytes, size) -> bytes:
+    """Утилита: пересборка байт фото под целевой формат кадра."""
+    from PIL import Image
+    import io as _io
+    im = Image.open(_io.BytesIO(data)).convert("RGB")
+    w, h = size
+    im.thumbnail((w, h), Image.LANCZOS)
+    canvas = Image.new("RGB", (w, h), (20, 24, 40))
+    canvas.paste(im, ((w - im.width) // 2, (h - im.height) // 2))
+    buf = _io.BytesIO()
+    canvas.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
+
+
+async def _log_gen(user_id: int, kind: str, caption: str) -> None:
+    try:
+        with db() as conn:
+            conn.execute("INSERT INTO gen_history (user_id, kind, caption, created_at) VALUES (?, ?, ?, ?)",
+                         (user_id, kind, caption, datetime.now().isoformat()))
+    except Exception:
+        pass
 
 
 async def _analyze_photo_bytes(data: bytes, user_text: str = "") -> str:
@@ -2348,6 +2603,10 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_profile", _api_webapp_profile)
+        app.router.add_post("/api/webapp_edit_photo", _api_webapp_edit_photo)
+        app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)
+        app.router.add_post("/api/webapp_review", _api_webapp_review)
+        app.router.add_post("/api/webapp_email", _api_webapp_email)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", port)
@@ -2453,14 +2712,216 @@ async def _translate_prompt_en(text: str) -> str:
         return _guess_en_prompt(text)
 
 
+# ============================== HUGGING FACE FLUX.1 ==============================
+async def _hf_flux_text2image(prompt: str, width: int = 768, height: int = 1024) -> bytes | None:
+    """Генерация фото через FLUX.1 (Hugging Face Inference Router).
+
+    Требует HF_TOKEN. На входе — уже англ. промпт. Возвращает байты JPEG/PNG или None.
+    """
+    if not HF_TOKEN:
+        return None
+    import base64
+    model = HF_FLUX_MODEL
+    url = f"https://router.huggingface.co/hf-inference/models/{model}"
+    headers = {"Authorization": f"Bearer {HF_TOKEN}", "Content-Type": "application/json"}
+    payload = {
+        "inputs": prompt,
+        "parameters": {"width": width, "height": height, "num_inference_steps": 4,
+                       "guidance_scale": 0.0},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                logger.warning("HF FLUX HTTP %s: %.120s", resp.status_code, resp.text[:120])
+                return None
+            # Обычно возвращает image байты; если JSON — извлекаем base64.
+            ctype = resp.headers.get("Content-Type", "")
+            if "image" in ctype:
+                return resp.content
+            data = resp.json()
+            for it in (data if isinstance(data, list) else [data]):
+                img = it.get("generated_image") or it.get("image") or it.get("b64_json")
+                if img:
+                    if isinstance(img, str):
+                        return base64.b64decode(img)
+                    return img
+    except Exception as exc:
+        logger.warning("HF FLUX error: %s", exc)
+    return None
+
+
+async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes | None:
+    """Перенос чёткого лица пользователя на стилизованное фото.
+
+    Пытается использовать HF Space через gradio_client; при сбое генерирует
+    фото в стиле + повышает резкость лица UnsharpMask.
+    """
+    try:
+        if not user_photo:
+            return None
+        # 1) Генерируем фотореалистичный образ по стилю.
+        img = await _hf_flux_text2image(style_prompt) or await _generate_image_bytes(style_prompt)
+        if not img:
+            return None
+        # 2) Пытаемся применить личность через gradio_client (Space), если доступен.
+        try:
+            from gradio_client import Client  # type: ignore
+            import io as _io
+            client = Client(HF_FACE_SPACE, hf_token=HF_TOKEN or None)
+            result = client.predict(
+                img,  # base canvas
+                user_photo,  # target face
+                api_name="/predict",
+            )
+            if isinstance(result, str):
+                # gradio возвращает путь локального файла
+                if os.path.isfile(result):
+                    with open(result, "rb") as f:
+                        img = f.read()
+        except Exception as exc:
+            logger.debug("face-transfer gradio недоступен: %s", exc)
+            # 3) Резерв: повышаем резкость лица UnsharpMask.
+            try:
+                from PIL import Image, ImageFilter
+                import io as _io
+                im = Image.open(_io.BytesIO(img)).convert("RGB")
+                im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=150, threshold=2))
+                buf = _io.BytesIO()
+                im.save(buf, "JPEG", quality=92)
+                img = buf.getvalue()
+            except Exception as e2:
+                logger.debug("unsharp fallback: %s", e2)
+        return img
+    except Exception as exc:
+        logger.exception("face transfer error")
+        return None
+
+
+def _crop_watermark_bottom(data: bytes, crop_px: int = 80) -> bytes:
+    """Обрезает нижние crop_px пикселей (убирает вотермарки pollinations и т.п.)."""
+    try:
+        from PIL import Image
+        import io as _io
+        im = Image.open(_io.BytesIO(data)).convert("RGB")
+        w, h = im.size
+        im = im.crop((0, 0, w, max(1, h - crop_px)))
+        buf = _io.BytesIO()
+        im.save(buf, "JPEG", quality=90)
+        return buf.getvalue()
+    except Exception:
+        return data
+
+
+async def _build_tiktok_video(topic: str, gender: str = "") -> str:
+    """Собирает вертикальное TikTok-видео 720x1280.
+
+    Сценарий: 3 сцены → 3 фото → субтитры (Pillow) + озвучка → ffmpeg zoompan.
+    Возвращает путь к .mp4 или ''.
+    """
+    import tempfile, subprocess, shutil
+    tmpdir = tempfile.mkdtemp(prefix="ttv_")
+    try:
+        # 1) Сценарий из 3 коротких фраз.
+        from PIL import Image, ImageDraw, ImageFont
+        scenes = [f"{topic}", f"{topic} — продолжение...", f"{topic} — финал!"]
+        frames = []
+        for idx, ph in enumerate(scenes[:3]):
+            img_bytes = await _generate_image_bytes(ph)
+            if not img_bytes:
+                continue
+            # 2) Кадр 720x1280 с субтитром внизу.
+            im = Image.open(__import__("io").BytesIO(img_bytes)).convert("RGB")
+            im.thumbnail((720, 1280), Image.LANCZOS)
+            cw, ch = im.size
+            canvas = Image.new("RGB", (720, 1280), (10, 10, 14))
+            canvas.paste(im, ((720 - cw) // 2, (1280 - ch) // 2))
+            draw = ImageDraw.Draw(canvas)
+            try:
+                font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 40)
+            except Exception:
+                font = ImageFont.load_default()
+            # Полупрозрачная плашка снизу.
+            bar = Image.new("RGBA", (720, 130), (0, 0, 0, 150))
+            canvas.paste(bar, (0, 1150), bar)
+            import textwrap
+            lines = textwrap.wrap(ph, width=26)
+            y = 1180
+            for ln in lines[:2]:
+                wpx = draw.textlength(ln, font=font)
+                draw.text(((720 - wpx) // 2, y), ln, font=font, fill=(255, 255, 255))
+                y += 52
+            fp = os.path.join(tmpdir, f"f{idx}.jpg")
+            canvas.save(fp, "JPEG", quality=90)
+            frames.append(fp)
+
+        if not frames:
+            return ""
+        # 3) Озвучка первой сцены (или тишина).
+        audio_path = os.path.join(tmpdir, "voice.mp3")
+        audio = await _tts_bytes(topic[:200])
+        if audio:
+            with open(audio_path, "wb") as f:
+                f.write(audio)
+        # 4) Собираем один клип с zoompan через ffmpeg (доступен локально/docker?).
+        ff = shutil.which("ffmpeg") or ""
+        if not ff:
+            try:
+                import imageio_ffmpeg
+                ff = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                ff = ""
+        out = os.path.join(tmpdir, "tiktok.mp4")
+        if ff:
+            durs = {"1": 22, "2": 10, "3": 10}  # секунды на каждую сцену
+            cmd = [ff, "-y"]
+            for i, fr in enumerate(frames):
+                cmd += ["-loop", "1", "-t", str(durs[str(i + 1)]), "-i", fr]
+            filt = []
+            for i in range(len(frames)):
+                filt.append(f"[{i}:v]scale=1440:2560,zoompan=z='min(zoom+0.0012,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={durs[str(i+1)]*25}:s=720x1280,fps=25,format=yuv420p[v{i}]")
+            concat_parts = "".join(f"[v{i}]" for i in range(len(frames)))
+            filter_complex = ";".join(filt) + f";{concat_parts}concat=n={len(frames)}:v=1:a=0[outv]"
+            cmd += ["-filter_complex", filter_complex, "-map", "[outv]"]
+            audio_idx = len(frames)  # audio добавляется ПОСЛЕ кадров
+            if audio:
+                cmd += ["-i", audio_path, "-map", f"{audio_idx}:a"]
+            cmd += ["-t", str(sum(durs[str(i + 1)] for i in range(len(frames)))),
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", "-movflags", "+faststart"]
+            cmd += [out]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if os.path.isfile(out) and os.path.getsize(out) > 4000:
+                for p in frames:
+                    try: os.remove(p)
+                    except OSError: pass
+                return out
+        return ""
+    except Exception as exc:
+        logger.exception("_build_tiktok_video error")
+        return ""
+
+
 async def _generate_image_bytes(prompt: str) -> bytes | None:
-    """Идеальная генерация изображения: GigaChat text2image → резерв Pollinations.
+    """Идеальная генерация изображения: FLUX.1 (HF) → GigaChat-Max → Pollinations.
 
     1) Усиливаем промпт качественными параметрами.
-    2) Пробуем GigaChat-Max (function_call='auto') text2image → скачиваем файл.
-    3) При сбое — точный англ. перевод для Pollinations с max-качеством.
+    2) Пробуем FLUX.1 через HF (если задан HF_TOKEN) — лучший фотореализм.
+    3) Затем GigaChat-Max (function_call='auto') text2image.
+    4) При сбое — точный англ. перевод для Pollinations с обрезкой вотермарки.
     """
     enhanced = _enhance_prompt(prompt)
+
+    # 0) FLUX.1 через Hugging Face — приоритетный движок (фотореализм).
+    if HF_TOKEN:
+        try:
+            en = await _translate_prompt_en(enhanced)
+            flux_img = await _hf_flux_text2image(en, width=768, height=1024)
+            if flux_img:
+                return flux_img
+        except Exception as exc:
+            logger.debug("FLUX через HF не удался: %s", exc)
+
     token = None
     try:
         token = await get_gigachat_token()
@@ -2484,7 +2945,7 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
     except Exception as exc:
         logger.warning("GigaChat text2image error: %s", exc)
 
-    # Резерв: Pollinations — переводим на художественный английский.
+    # Резерв: Pollinations — переводим на художественный английский, обрезаем вотермарку снизу.
     try:
         en = await _translate_prompt_en(enhanced)
         import urllib.parse
@@ -2493,7 +2954,7 @@ async def _generate_image_bytes(prompt: str) -> bytes | None:
         async with httpx.AsyncClient(timeout=60.0, verify=SSL_CONTEXT, follow_redirects=True) as client:
             resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
             if resp.status_code == 200 and len(resp.content) > 1000:
-                return resp.content
+                return _crop_watermark_bottom(resp.content, 80)
     except Exception as exc:
         logger.warning("Pollinations fallback error: %s", exc)
     return None

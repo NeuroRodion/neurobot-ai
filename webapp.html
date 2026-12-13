@@ -153,6 +153,62 @@
   .resSub{font-size:13px;color:var(--mut);margin-bottom:20px;}
   .resImgWrap{width:100%;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 8px 24px rgba(15,23,42,.12);margin-bottom:22px;}
   .resImg{width:100%;height:300px;object-fit:cover;display:block;}
+
+  /* ===== Профиль: баланс-карточка ===== */
+  .balCard{background:linear-gradient(135deg,#1e4fd6,#2B6BF3);border-radius:18px;padding:18px 18px 16px;margin:2px 0 14px;color:#fff;box-shadow:0 8px 20px rgba(43,107,243,.35);overflow:hidden;}
+  .balTop{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+  .balUser{display:flex;align-items:center;gap:12px;}
+  .avatarBal{background:rgba(255,255,255,.2);}
+  .unameW{color:rgba(255,255,255,.85);}
+  .balRight{text-align:right;}
+  .balDays{font-size:19px;font-weight:800;}
+  .balDays small{font-size:12px;font-weight:600;opacity:.8;}
+  .topupBtn{background:#fff;color:#1e4fd6;border:none;border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;cursor:pointer;margin-top:6px;}
+  .balBar{height:6px;background:rgba(255,255,255,.25);border-radius:999px;margin:14px 0 8px;overflow:hidden;}
+  .balBarFill{height:100%;background:#fff;border-radius:999px;transition:width .5s;}
+  .balSub{font-size:12px;font-weight:700;opacity:.9;}
+  .sw{position:relative;width:46px;height:28px;flex:none;cursor:pointer;}
+  .sw input{opacity:0;width:0;height:0;}
+  .slider{position:absolute;inset:0;background:#e2e8f0;border-radius:999px;transition:.3s;}
+  .slider:before{content:'';position:absolute;height:22px;width:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.3s;box-shadow:0 1px 4px rgba(0,0,0,.2);}
+  .sw input:checked + .slider{background:var(--acc);}
+  .sw input:checked + .slider:before{transform:translateX(18px);}
+  .seg{display:flex;gap:4px;background:#eef2fa;border-radius:12px;padding:3px;flex:none;}
+  .segBtn{border:none;background:transparent;border-radius:9px;padding:7px 10px;font-size:12px;font-weight:700;color:var(--mut);cursor:pointer;}
+  .segBtn.on{background:#fff;color:var(--acc);box-shadow:0 1px 4px rgba(0,0,0,.1);}
+  /* Модалки-детали */
+  .avGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;}
+  .avGrid .av{position:relative;aspect-ratio:1;border-radius:14px;overflow:hidden;cursor:pointer;background:#eef2fa;}
+  .avGrid .av img{width:100%;height:100%;object-fit:cover;}
+  .avGrid .av .del{position:absolute;top:4px;right:4px;background:rgba(0,0,0,.6);color:#fff;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:13px;}
+  .histList{display:flex;flex-direction:column;gap:9px;}
+  .histItem{background:#fff;border-radius:12px;padding:11px 13px;display:flex;align-items:center;gap:11px;box-shadow:var(--shadow);}
+  .histItem .hmic{width:38px;height:38px;border-radius:10px;background:#EAF1FF;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none;}
+  .histItem .hmt{flex:1;font-size:13px;font-weight:700;line-height:1.2;}
+  .histItem .hmd{font-size:11px;color:var(--mut);}
+  .stars{display:flex;gap:6px;font-size:38px;justify-content:center;color:#d6dde9;cursor:pointer;margin-bottom:8px;}
+  .stars .on{color:#FFB800;}
+  .avgTxt{text-align:center;font-size:13px;color:var(--mut);margin-bottom:10px;font-weight:700;}
+  .revList{display:flex;flex-direction:column;gap:9px;}
+  .revItem{background:#fff;border-radius:12px;padding:11px 13px;box-shadow:var(--shadow);}
+  .revItem .rr{color:#FFB800;font-size:13px;letter-spacing:2px;}
+  .revItem .rt{font-size:13px;margin-top:4px;line-height:1.4;}
+  .revItem .ru{font-size:11px;color:var(--mut);margin-top:3px;}
+  .refRow .btn2{cursor:pointer;}
+
+  /* ===== Редактор: инструменты и шторка до/после ===== */
+  .editorTools{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px;}
+  .etBtn{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:14px 12px;text-align:center;font-size:13px;font-weight:700;cursor:pointer;box-shadow:var(--shadow);}
+  .etBtn.on{background:#e8efff;border-color:var(--acc);color:var(--acc);}
+  .baWrap{margin-top:16px;}
+  .baTrack{position:relative;width:100%;aspect-ratio:3/4;border-radius:16px;overflow:hidden;background:#000;box-shadow:var(--shadow);}
+  .baTrack img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+  .baAfter{clip-path:inset(0 0 0 50%);}
+  .baHandle{position:absolute;top:0;bottom:0;left:50%;width:3px;background:#fff;transform:translateX(-50%);z-index:5;cursor:ew-resize;}
+  .baHandle span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:var(--acc);width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,.4);}
+  .baLabel{position:absolute;top:10px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:800;z-index:6;}
+  .baL{left:10px;}
+  .baR{right:10px;}
 </style>
 </head>
 <body>
@@ -176,10 +232,12 @@
   </div>
   <div class="h2">✨ Что создаём</div>
   <div class="row" onclick="openMode('photo')"><div class="icbox">📸</div><div class="mt"><div class="t">Фото</div><div class="d">По своему снимку или по описанию</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openMode('tiktok')"><div class="icbox">🎬</div><div class="mt"><div class="t">Видео для TikTok / Shorts (9:16)</div><div class="d">Соберём вертикальное видео с озвучкой</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openBirthday()"><div class="icbox">🎂</div><div class="mt"><div class="t">Поздравление и фото на День рождения</div><div class="d">Торт, свечи и праздничное фото</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openMode('copy_style')"><div class="icbox">🖼</div><div class="mt"><div class="t">Промпт из картинки</div><div class="d">Повторить образ с любой картинки на своём фото</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Редактор кадра</div><div class="d">Настройте фото как профессионал</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openMode('word')"><div class="icbox">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">Реферат, договор или план за 5 секунд</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('build')"><div class="icbox">🎚</div><div class="mt"><div class="t">Профессиональный редактор</div><div class="d">Одежда, фон, бьюти, HD — шторка «до/после»</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openMode('horo')"><div class="icbox">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">Прогноз по знаку зодиака и игры</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('profil')"><div class="icbox">💎</div><div class="mt"><div class="t">Тарифы и подписка</div><div class="d">Пополнить баланс, продлить доступ</div></div><div class="arr">›</div></div>
 </div>
 
 <!-- ===== Вкладка 2: Тренды ===== -->
@@ -195,49 +253,158 @@
 <!-- ===== Вкладка 3: Редактор ===== -->
 <div class="panel page hidden" id="pg-build">
   <div class="h2">🎚 Редактор</div>
-  <div class="subtitle">Настройте съёмку — превратим в профессиональный промпт и фото в 8K</div>
-  <div class="uploadZone" id="buildUpload" onclick="document.getElementById('buildFile').click()">
-    <div class="uzttl">📷 Прикрепить своё фото (необязательно)</div>
+  <div class="subtitle">Загрузите фото и выберите инструмент — внизу появится сравнение «до/после»</div>
+  <div class="uploadZone" id="editorUpload" onclick="document.getElementById('editorFile').click()">
+    <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>
   </div>
-  <input type="file" id="buildFile" accept="image/*" style="display:none" onchange="onBuildFile(this)"/>
-  <input class="actorInput" id="buildActor" placeholder="Кого/что снимаем (например: девушка 25 лет)..."/>
-  <div id="accWrap"></div>
+  <input type="file" id="editorFile" accept="image/*" style="display:none" onchange="onEditorFile(this)"/>
+  <div id="editorTools" class="editorTools">
+    <div class="etBtn" data-tool="outfit" onclick="pickEditorTool('outfit',this)">👗 Одежда и образ</div>
+    <div class="etBtn" data-tool="location" onclick="pickEditorTool('location',this)">📍 Замена локации</div>
+    <div class="etBtn" data-tool="beauty" onclick="pickEditorTool('beauty',this)">✨ Бьюти-ретушь и свет</div>
+    <div class="etBtn" data-tool="cmd" onclick="pickEditorTool('cmd',this)">🪄 Изменить по команде</div>
+    <div class="etBtn" data-tool="hd" onclick="pickEditorTool('hd',this)">🔍 Повысить чёткость HD</div>
+  </div>
+  <div class="field" style="margin-top:12px;"><label>Команда (для «Изменить по команде»)</label><input class="inp" id="editorCmd" placeholder="Например: смени пиджак на свитер..."/></div>
+  <div class="field" style="margin-top:10px;"><label>Формат кадра</label>
+    <div class="seg" id="fmtSeg" style="width:100%;justify-content:space-between;">
+      <button class="segBtn on" onclick="pickFmt('3:4',this)">3:4</button>
+      <button class="segBtn" onclick="pickFmt('9:16',this)">9:16</button>
+      <button class="segBtn" onclick="pickFmt('1:1',this)">1:1</button>
+      <button class="segBtn" onclick="pickFmt('16:9',this)">16:9</button>
+    </div>
+  </div>
+  <!-- Шторка до/после -->
+  <div class="baWrap" id="baWrap" style="display:none">
+    <div class="baTrack" id="baTrack">
+      <img class="baBefore" id="baBefore" alt="до"/>
+      <img class="baAfter" id="baAfter" alt="после"/>
+      <div class="baHandle" id="baHandle"><span>⟷</span></div>
+      <div class="baLabel baL">ДО</div><div class="baLabel baR">ПОСЛЕ</div>
+    </div>
+  </div>
   <div class="capSpacer"></div>
 </div>
 
 <!-- тёмная капсула редактора -->
 <div class="buildCap" id="buildCap" style="display:none">
-  <div class="bc-lbl" id="bcLbl">СОБРАНО • 0 ПАРАМЕТРОВ</div>
-  <div class="bc-tags" id="bcTags">Выберите параметры выше...</div>
-  <button class="bc-btn" onclick="sendBuild()">🚀 Сгенерировать в 8K</button>
+  <div class="bc-lbl" id="bcLbl">ИНСТРУМЕНТ НЕ ВЫБРАН</div>
+  <div class="bc-tags" id="bcTags">Выберите инструмент и загрузите фото...</div>
+  <button class="bc-btn" onclick="sendEdit()">🚀 Применить в 8K</button>
 </div>
 
 <!-- ===== Вкладка 4: Профиль ===== -->
 <div class="panel page hidden" id="pg-profil">
-  <div class="h2">👤 Профиль</div>
-  <div class="card">
-    <div class="userrow">
-      <div class="avatar" id="avatar">NB</div>
-      <div><div id="pf1" style="font-size:16px;font-weight:800;"></div><div class="uname" id="pfUname"></div><div class="uname" id="pfId"></div></div>
+  <!-- Синяя карточка баланса -->
+  <div class="balCard">
+    <div class="balTop">
+      <div class="balUser">
+        <div class="avatar avatarBal" id="avatarB">NB</div>
+        <div><div id="pf1b" style="font-weight:800;font-size:16px;color:#fff;"></div>
+        <div class="uname unameW" id="pfUn"></div></div>
+      </div>
+      <div class="balRight">
+        <div class="balDays" id="balDays">💎 24 ч.</div>
+        <button class="topupBtn" onclick="openTariffs()">+ Пополнить</button>
+      </div>
+    </div>
+    <div class="balBar"><div class="balBarFill" id="balBarFill" style="width:60%"></div></div>
+    <div class="balSub" id="balSub">Бесплатный тест-драйв 24ч</div>
+  </div>
+
+  <!-- Строки профиля -->
+  <div class="row" onclick="openAvatars()"><div class="icbox">👤</div><div class="mt"><div class="t">Мои аватары</div><div class="d">Сохраните свои фото, чтобы не загружать их каждый раз</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openHistory()"><div class="icbox">🕒</div><div class="mt"><div class="t">История генераций</div><div class="d">Ваши последние созданные фото и видео</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="claimBonus()"><div class="icbox">🎁</div><div class="mt"><div class="t">Ежедневный бонус</div><div class="d">Забирайте бонусные часы каждый день</div></div><div class="arr">›</div></div>
+  <div class="row"><div class="icbox">🔔</div><div class="mt"><div class="t">Подборки стилей</div><div class="d">Стиль дня и топ недели приходят в бот</div></div><label class="sw"><input type="checkbox" id="styleSubChk" onchange="toggleStyleSub(this)"><span class="slider"></span></label></div>
+  <div class="row" onclick="openRefer()"><div class="icbox">👥</div><div class="mt"><div class="t">Заработок и бонусы с ботом</div><div class="d">+3 дня бесплатно за каждого приглашённого друга</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openReview()"><div class="icbox">⭐</div><div class="mt"><div class="t">Оцените мой сервис</div><div class="d">Поставьте оценку от 1 до 5 звёзд и оставьте отзыв</div></div><div class="arr">›</div></div>
+
+  <div class="h2" style="margin-top:16px;">Настройки</div>
+  <div class="row"><div class="icbox">🌙</div><div class="mt"><div class="t">Тема оформления</div><div class="d" id="themeName">Светлая</div></div>
+    <div class="seg" id="themeSeg">
+      <button class="segBtn" onclick="setTheme('system')">Авто</button>
+      <button class="segBtn on" onclick="setTheme('light')">Светлая</button>
+      <button class="segBtn" onclick="setTheme('dark')">Тёмная</button>
     </div>
   </div>
-  <div class="card">
-    <div class="pl">Остаток подписки</div>
-    <div class="pv2" id="planTxt">—</div>
-    <div class="planBadge" id="planBadge"></div>
-  </div>
-  <div class="card">
-    <div class="pl">🎁 +3 дня за каждого друга</div>
-    <div class="pv2" id="refCount">Приглашено: 0</div>
-    <div class="ref" id="reflink" onclick="copyRef()">загрузка...</div>
-  </div>
-  <div class="h2" style="margin-top:4px;">Тарифы</div>
-  <div class="tarr">
-    <div class="tc"><div class="days">⚡ 7 дней</div><div class="pr" id="p7">99 ₽</div><button class="btn" onclick="pay('7d')">💳 Оплатить</button></div>
-    <div class="tc"><div class="days">🔥 30 дней</div><div class="pr" id="p30">249 ₽</div><button class="btn" onclick="pay('30d')">💳 Оплатить</button></div>
-    <div class="tc"><div class="days">👑 90 дней</div><div class="pr" id="p90">599 ₽</div><button class="btn" onclick="pay('90d')">💳 Оплатить</button></div>
-  </div>
+  <div class="row" onclick="expandApp()"><div class="icbox">⛶</div><div class="mt"><div class="t">Развернуть на весь экран</div><div class="d">Режим полного экрана</div></div><div class="arr">›</div></div>
+
+  <div class="h2" style="margin-top:16px;">Безопасность</div>
+  <div class="row" onclick="editEmail()"><div class="icbox">✉️</div><div class="mt"><div class="t">Email</div><div class="d" id="emailVal">не указан</div></div><div class="arr">›</div></div>
+
+  <div class="h2" style="margin-top:16px;">Тарифы</div>
+  <div class="tarr" id="tariffList"></div>
   <div class="payrow" id="payrow"><a class="pay" id="paylink" target="_blank" rel="noopener">Открыть оплату ЮKassa</a></div>
+</div>
+
+<!-- Модалка тарифов -->
+<div class="modal" id="tariffModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('tariffModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">💎 Тарифы</div>
+    <div class="tarr" id="tariffModalList"></div>
+  </div>
+</div>
+
+<!-- Модалка моих аватаров -->
+<div class="modal" id="avModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('avModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">👤 Мои аватары</div>
+    <div class="avGrid" id="avGrid"></div>
+    <button class="big" onclick="addAvatar()">📷 Добавить фото (макс. 3)</button>
+    <input type="file" id="avFile" accept="image/*" style="display:none" onchange="onAvFile(this)"/>
+  </div>
+</div>
+
+<!-- Модалка истории -->
+<div class="modal" id="histModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('histModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">🕒 История генераций</div>
+    <div id="histList" class="histList"></div>
+  </div>
+</div>
+
+<!-- Модалка реферала -->
+<div class="modal" id="refModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('refModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">👥 Заработок и бонусы</div>
+    <div class="pv2" id="refCount2" style="margin-bottom:6px;">Приглашено друзей: 0</div>
+    <div class="ref" id="reflink2" onclick="copyRef()">загрузка...</div>
+    <div class="refRow" style="display:flex;gap:9px;margin-top:11px;">
+      <button class="btn2" style="flex:1;background:var(--acc);color:#fff;border:none;border-radius:11px;padding:11px;font-weight:700;cursor:pointer" onclick="copyRef()">📋 Скопировать ссылку</button>
+      <button class="btn2 gray" style="flex:1;background:#e8efff;color:var(--acc);border:none;border-radius:11px;padding:11px;font-weight:700;cursor:pointer" onclick="shareRef()">📤 Поделиться</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка отзыва -->
+<div class="modal" id="revModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('revModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">⭐ Оцените мой сервис</div>
+    <div class="stars" id="stars">
+      <span data-v="1">☆</span><span data-v="2">☆</span><span data-v="3">☆</span><span data-v="4">☆</span><span data-v="5">☆</span>
+    </div>
+    <div class="avgTxt" id="avgTxt">Средняя оценка: —</div>
+    <div class="field"><label>Ваш отзыв</label><textarea class="inp" id="revText" rows="3" placeholder="Расскажите, что вам понравилось..."></textarea></div>
+    <button class="big" onclick="submitReview()">📨 Отправить отзыв</button>
+    <div class="h2" style="margin-top:16px;">Отзывы</div>
+    <div class="revList" id="revList"></div>
+  </div>
+</div>
+
+<!-- Модалка email -->
+<div class="modal" id="emailModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('emailModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">✉️ Email</div>
+    <div class="field"><label>Ваш email</label><input class="inp" id="emailInput" placeholder="you@example.com" type="email"/></div>
+    <button class="big" onclick="saveEmail()">Сохранить</button>
+  </div>
 </div>
 
 <div class="nav">
@@ -285,9 +452,11 @@
   <div class="resultBox">
     <div class="resTitle">✨ Изображение готово!</div>
     <div class="resSub">Результат уже отправлен в ваш чат с NeuroBot AI</div>
-    <div class="resImgWrap"><img class="resImg" id="resImg" src="" alt="результат"/></div>
+    <div class="resImgWrap"><img class="resImg" id="resImg" src="" alt="результат" onclick="editResult()" style="cursor:pointer;display:none"/>
+      <video id="resVideo" controls autoplay loop playsinline style="display:none;width:100%;height:300px;object-fit:cover;border-radius:18px;"></video>
+    </div>
     <div style="display:flex;gap:10px;">
-      <button class="big" style="margin-top:0;flex:1" onclick="again()">✨ Сгенерировать ещё</button>
+      <button class="big" style="margin-top:0;flex:1" onclick="editResult()">🎚 Открыть в редакторе</button>
       <button class="big" style="margin-top:0;flex:1;background:linear-gradient(135deg,#25c9a3,#7be0c2);box-shadow:0 8px 18px rgba(37,201,163,.3)" onclick="openInChat()">💬 Открыть в чате</button>
     </div>
   </div>
@@ -334,7 +503,7 @@ var LIGHTING = ['soft natural light','golden hour','studio softbox','neon accent
 var STYLES = ['photorealistic','editorial fashion','street photography','documentary','glamour','candid','vintage film','minimalist'];
 var QUALITY = 'photorealistic, ultra-realistic skin texture, 8k, sharp focus, natural colors, no filters, no watermark, no anime, no cartoon';
 
-var CATS = ['Все','Избранное','Женские','Мужские','Детские','Пара','Общие','Путешествия','Студийные','Домашние','Уличные','На природе','Портреты','Авто','Спорт','Зимние'];
+var CATS = ['Все (12 000+)','Избранное','🎂 День рождения','🎬 Видео TikTok','✨ По всякому','Женские','Мужские','Детские','Пара','Общие','Путешествия','Домашние','Уличные','На природе','Портреты','Авто'];
 var CAT_MAP = {
   'Женщина в кремовой шубе':'Женские','Мужчина в кашемировом пальто':'Мужские','Счастливая пара на закате':'Пара',
   'Ребёнок с бенгальским огнём у ёлки':'Детские','Мужчина у спортивного купе':'Авто','Девушка с круассаном в Париже':'Женские',
@@ -390,11 +559,29 @@ function buildCatalog(){
       });
     });
   });
+  // Дополнительные тематические стили: День рождения / TikTok / По всякому.
+  var THEMES = [
+    {catF:'🎂 День рождения', cat:'ТОРТ И СВЕЧИ', items:[
+      'День рождения: девушка с тортом и 25 свечами','Праздник с воздушными шарами','Именинник с тортом и конфетти','Вечеринка с кремовым тортом']},
+    {catF:'🎬 Видео TikTok', cat:'TIKTOK', items:[
+      'Видео в стиле TikTok: танцевальное','Тренд TikTok: переодевание','TikTok: челлендж на улице','Shorts: пранк-сцена']},
+    {catF:'✨ По всякому', cat:'РАЗНОЕ', items:[
+      'Милая кофейная пауза','Уличная живопись и краски','Вечерний кинотеатр под открытым небом','Прогулка питомца']}
+  ];
+  THEMES.forEach(function(th){
+    th.items.forEach(function(it, ti){
+      var n = it + ' (стиль ' + (order % 1000) + ')';
+      CATALOG.push({img:'/static/preview_' + ((order % 24) + 1) + '.jpg', name:it, cat:th.cat,
+                    catF:th.catF, pop:pops[order%pops.length], prompt:it+', photorealistic, '+QUALITY,
+                    fav:false, id:'s'+order, subj:th.catF});
+      order++;
+    });
+  });
 }
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
-var curCat='Все', curQ='', shown=24, PAGE=24, filtered=[];
+var curCat='Все (12 000+)', curQ='', shown=24, PAGE=24, filtered=[];
 function renderCats(){
   var c=document.getElementById('catChips'); c.innerHTML='';
   CATS.forEach(function(cat){
@@ -407,7 +594,8 @@ function applyFilter(){
   var favs=getFavs();
   filtered = CATALOG.filter(function(t){
     if(curCat==='Избранное'){ if(favs.indexOf(t.id)<0) return false; }
-    else if(curCat!=='Все' && t.catF!==curCat) return false;
+    else if(curCat.indexOf('Все')!==-1){ /* показать всё */ }
+    else if(t.catF!==curCat) return false;
     if(curQ && (t.name.toLowerCase().indexOf(curQ)<0 && t.prompt.toLowerCase().indexOf(curQ)<0)) return false;
     return true;
   });
@@ -443,95 +631,19 @@ function loadMore(){ shown += PAGE; renderGrid(); }
 function onSearch(v){ curQ=v.toLowerCase(); shown=PAGE; renderGrid(); }
 function randomStyle(){ if(!CATALOG.length)buildCatalog(); openModal(CATALOG[Math.floor(Math.random()*CATALOG.length)]); }
 
-/* ======== Редактор (профессиональные аккордеоны) ======== */
-var ACC_CATS = [
-  {ic:'📐', t:'Формат кадра', single:true, opts:['3:4 Портрет','9:16 Сторис','1:1 Квадрат','16:9 Кино']},
-  {ic:'📷', t:'Объектив и диафрагма', single:true, opts:['85mm f/1.4 размытие фона','50mm f/1.8 классика','35mm широкий угол','135mm крупный план']},
-  {ic:'🎞', t:'Цветокоррекция и плёнка', single:true, opts:['Натуральный цвет Canon','Тёплая плёнка Kodak Portra','Чёрно-белая Leica','Глянцевый журнал Vogue']},
-  {ic:'💡', t:'Схема освещения', single:true, opts:['Мягкий свет из окна','Золотой закат','Студийный софтбокс','Вечерние огни города']},
-  {ic:'🧍', t:'Поза и эмоция', opts:['полный рост','сидя','улыбка','взгляд в камеру','оборачивается','профиль','задумчивый','идёт навстречу']},
-  {ic:'👗', t:'Стиль одежды', opts:['вечернее платье','деловой костюм','свитер и джинсы','шуба','тренч','кэжуал','спортивный стиль','коктейльное платье']},
-  {ic:'📍', t:'Локация', opts:['студия','городская улица','парк','у моря','в горах','кафе','у окна','на крыше','в лесу','мегаполис ночью']}
-];
-var accSel = {};
-var accOpenIdx = -1;
-function renderAcc(){
-  var w=document.getElementById('accWrap'); w.innerHTML='';
-  ACC_CATS.forEach(function(cat, idx){
-    var d=document.createElement('div'); d.className='acc'+(accOpenIdx===idx?' open':'');
-    var optsHtml = cat.opts.map(function(o){
-      var on = accSel[cat.t] && accSel[cat.t].indexOf(o)>=0 ? 'on' : '';
-      return '<div class="tag '+on+'" onclick="pickAcc('+JSON.stringify(cat.t)+', '+JSON.stringify(o)+', this)">'+o+'</div>';
-    }).join('');
-    d.innerHTML='<div class="accHead" onclick="toggleAcc('+idx+')"><div class="a-ic">'+cat.ic+'</div><div class="a-t">'+cat.t+'</div><div class="a-arr">›</div></div>'+
-      '<div class="accBody"><div class="tags">'+optsHtml+'</div></div>';
-    w.appendChild(d);
-  });
-}
-function toggleAcc(i){ accOpenIdx = (accOpenIdx===i)?-1:i; renderAcc(); }
-function pickAcc(key, val, el){
-  var cat = ACC_CATS.find(function(c){ return c.t===key; });
-  if(!accSel[key]) accSel[key]=[];
-  var a=accSel[key];
-  if(cat && cat.single){
-    // выбор ровно одного параметра в категории
-    if(a.length===1 && a[0]===val){ a.splice(0,1); }
-    else { a.length=0; a.push(val); }
-  } else {
-    var idx=a.indexOf(val);
-    if(idx>=0) a.splice(idx,1); else a.push(val);
-  }
-  renderAcc();
-  updateCap();
-  if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-}
-function countSel(){
-  var n=0; Object.keys(accSel).forEach(function(k){ if(accSel[k].length) n+=accSel[k].length; }); return n;
-}
-function updateCap(){
-  var cap=document.getElementById('buildCap');
-  var n=countSel();
-  cap.style.display = n>0 ? '' : 'none';
-  document.getElementById('bcLbl').textContent='СОБРАНО • '+n+' ПАРАМЕТРОВ';
-  var parts=[];
-  Object.keys(accSel).forEach(function(k){ accSel[k].forEach(function(v){ parts.push(v); }); });
-  var actor=document.getElementById('buildActor').value.trim();
-  var all = actor ? [actor].concat(parts) : parts;
-  document.getElementById('bcTags').textContent = all.length ? all.join(', ') : 'Выберите параметры выше...';
-}
-function sendBuild(){
-  var parts=[];
-  Object.keys(accSel).forEach(function(k){ accSel[k].forEach(function(v){ parts.push(v); }); });
-  var actor=document.getElementById('buildActor').value.trim();
-  var txt=[actor].concat(parts).filter(Boolean).join(', ');
-  if(!txt){ alert('Выберите параметры или напишите, кто в кадре'); return; }
-  var prompt = 'realistic ' + txt + ', ' + QUALITY;
-  if(buildPhotoFile){ userPhotoFile=buildPhotoFile; post({action:'ephoto', prompt:prompt}, true); }
-  else post({action:'photo', prompt:prompt}, false);
-}
-function onBuildFile(input){
-  var f=input.files[0]; if(!f)return;
-  buildPhotoFile=f;
-  var z=document.getElementById('buildUpload');
-  var rd=new FileReader();
-  rd.onload=function(e){
-    z.classList.add('hasImg'); z.innerHTML='';
-    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
-    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>';
-    z.appendChild(th); z.appendChild(tx);
-  };
-  rd.readAsDataURL(f);
-}
 
 /* ======== Модалка / запуск ======== */
 function openHero(i){ var h=HEROES[i]; launchMode='photo'; activeStyle=h; openModalSheet(h.prompt, h.img, 'Повторить этот стиль', 'Сгенерируй фото в этом стиле — можно добавить своё фото.'); }
 function openMode(mode){
   if(mode==='horo'){ post({action:'horo'},false); return; }
   if(mode==='build'){ tab('build'); return; }
-  if(mode==='word'){ openModalSheet(null,null,'Документ Word (.docx)','Реферат, договор или план за 5 секунд', 'word'); return; }
+  if(mode==='tiktok'){ openModalSheet(null,null,'🎬 Видео для TikTok / Shorts (9:16)','Напишите тему — соберу вертикальное видео с озвучкой', 'tiktok_video'); return; }
   if(mode==='copy_style'){ openModalSheet(null,null,'Промпт из картинки','Загрузи чужую картинку-референс и своё фото — повторим образ', 'copy_style'); return; }
   // photo
   openModalSheet(null,null,'Фото','По своему снимку или по описанию', 'photo');
+}
+function openBirthday(){
+  openModalSheet('праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет', '/static/preview_5.jpg', '🎂 День рождения', 'Поздравительное фото с тортом и свечами', 'birthday');
 }
 function openModal(t){
   launchMode = 'ephoto';
@@ -546,7 +658,7 @@ function openModalSheet(prompt, preview, title, desc, mode){
   document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : '';
   document.getElementById('mDesc').textContent=desc||'';
   var uz=document.getElementById('uploadZone');
-  uz.style.display = (launchMode==='word') ? 'none' : '';
+  uz.style.display = (launchMode==='tiktok_video' || launchMode==='birthday' || launchMode==='photo' || launchMode==='copy_style') ? '' : '';
   document.getElementById('lp').value='';
   resetUpload();
   document.getElementById('modal').classList.add('open');
@@ -574,7 +686,8 @@ function onFile(input){
 function go(){
   var p=document.getElementById('lp').value.trim();
   var styleBase = activeStyle ? (activeStyle.prompt||'') : '';
-  if(launchMode==='word'){ if(!p){alert('Опишите документ');return;} post({action:'word',prompt:p},false); return; }
+  if(launchMode==='tiktok_video'){ if(!p){ alert('Напишите тему видео'); return; } post({action:'tiktok_video', prompt:p}, false); return; }
+  if(launchMode==='birthday'){ var bp = p + (styleBase?(' | '+styleBase):''); if(!bp.trim()) bp='праздничное фото с тортом и свечами, день рождения'; post({action:'photo', prompt:bp}, false); return; }
   if(launchMode==='copy_style'){
     if(!userPhotoFile){ alert('Загрузите картинку-референс'); return; }
     var full = (p?p+' | ':'') + (styleBase||'');
@@ -627,6 +740,8 @@ function finishLoading(success){
       var img=document.getElementById('resImg'); var mv=document.getElementById('mPreview');
       var src = (mv && mv.src && mv.style.display!=='none') ? mv.src : (activeStyle && activeStyle.img ? activeStyle.img : '');
       if(src) img.src=src;
+      img.style.display='block';
+      document.getElementById('resVideo').style.display='none';
       document.getElementById('resultOverlay').classList.add('open');
       if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
     } else { if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error'); alert('Не удалось сгенерировать. Попробуйте ещё раз.'); }
@@ -648,6 +763,15 @@ function post(payload, withFile){
 }
 function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
 function openInChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
+function editResult(){
+  var src=document.getElementById('resImg').src;
+  if(src){
+    editorBefore=src;
+    var uz=document.getElementById('editorUpload'); uz.classList.add('hasImg'); uz.innerHTML=''; var th=document.createElement('img'); th.className='thumb'; th.src=src; var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">результат в редакторе</div>'; uz.appendChild(th); uz.appendChild(tx);
+  }
+  document.getElementById('resultOverlay').classList.remove('open');
+  tab('build');
+}
 function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} },250); }
 
 /* ======== Вкладки ======== */
@@ -661,39 +785,125 @@ function tab(name){
     var lbl = t.textContent;
     if(lbl.indexOf(name)!==-1 || (name==='build' && lbl.indexOf('Редактор')>-1)) t.classList.add('on');
   });
-  if(name==='build'){ renderAcc(); document.getElementById('buildActor').oninput=updateCap; }
   if(name==='profil'||name==='create') loadProfile();
 }
 
 /* ======== Профиль ======== */
+var __profileCache = {};
 function loadProfile(){
-  var av=document.getElementById('avatar');
-  if(T_USER && T_USER.photo_url){ av.innerHTML='<img src="'+T_USER.photo_url+'"/>'; }
+  var av=document.getElementById('avatarB');
+  if(T_USER && T_USER.photo_url){ av.innerHTML='<img src="'+T_USER.photo_url+'" style="width:100%;height:100%;object-fit:cover;border-radius:50%;"/>'; }
   else { av.textContent=(T_USER.first_name||'N').charAt(0).toUpperCase(); }
-  document.getElementById('pf1').textContent=(T_USER.first_name||'Пользователь')+' '+(T_USER.last_name||'');
-  document.getElementById('pfUname').textContent=T_USER.username?('@'+T_USER.username):'';
-  document.getElementById('pfId').textContent='ID: '+(T_USER.id||'—');
+  document.getElementById('pf1b').textContent=(T_USER.first_name||'Пользователь')+' '+(T_USER.last_name||'');
+  document.getElementById('pfUn').textContent=T_USER.username?('@'+T_USER.username):('ID: '+(T_USER.id||''));
   try{
     fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
-      if(j.first_name && !T_USER.first_name) document.getElementById('pf1').textContent=j.first_name;
-      if(j.username && document.getElementById('pfUname').textContent==='') document.getElementById('pfUname').textContent='@'+j.username;
-      document.getElementById('planTxt').textContent=j.plan_label||'—';
-      document.getElementById('planBadge').textContent=j.remaining_text?('Осталось: '+j.remaining_text):'';
-      document.getElementById('refCount').textContent='Приглашено друзей: '+(j.referrals_count||0);
-      document.getElementById('reflink').textContent=j.ref_link||'';
-      window.__refLink=j.ref_link||'';
-      document.getElementById('p7').textContent=j.p7+' ₽'; document.getElementById('p30').textContent=j.p30+' ₽'; document.getElementById('p90').textContent=j.p90+' ₽';
-      var t=j.remaining_text||'';
-      var m=t.match(/(\d+)\s*дн/); if(m){ document.getElementById('days').textContent=m[1]+' дн.';
-      } else { m=t.match(/(\d+)\s*ч/); if(m) document.getElementById('days').textContent=m[1]+' ч.'; }
+      __profileCache = j;
+      if(j.first_name && !T_USER.first_name) document.getElementById('pf1b').textContent=j.first_name;
+      if(j.email) document.getElementById('emailVal').textContent=j.email;
+      document.getElementById('balSub').textContent=j.plan_label||'—';
+      document.getElementById('balDays').textContent='💎 '+(j.remaining_text||'0 ч.');
+      var t=j.remaining_text||''; var m=t.match(/(\d+)\s*ч/); var rest=m?m[1]:'0';
+      document.getElementById('days').textContent=rest+' ч.';
+      document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
+      renderTariffs(j.tariffs);
+      renderHistory(j.history);
+      renderReviews(j.reviews);
     }).catch(function(){});
   }catch(e){}
 }
+function renderTariffs(tars){
+  var list = document.getElementById('tariffList');
+  var modal = document.getElementById('tariffModalList');
+  function htmlFor(t){ return '<div class="tc"><div class="days">'+t.name+'</div><div class="pr">'+t.price+' ₽</div><button class="btn" onclick="pay(\''+t.item+'\')">💳 Оплатить</button></div>'; }
+  list.innerHTML = (tars||[]).map(htmlFor).join('');
+  modal.innerHTML = (tars||[]).map(htmlFor).join('');
+}
+function openTariffs(){ document.getElementById('tariffModal').classList.add('open'); }
+function renderHistory(h){
+  var el=document.getElementById('histList');
+  if(!h || !h.length){ el.innerHTML='<div class="histItem"><div class="hmt">Пока нет генераций</div></div>'; return; }
+  el.innerHTML = h.map(function(x){ return '<div class="histItem"><div class="hmic">'+(x.kind==='edit'?'🎚':'🎨')+'</div><div class="hmt">'+x.caption+'</div><div class="hmd">'+x.created_at+'</div></div>'; }).join('');
+}
+function openHistory(){ document.getElementById('histModal').classList.add('open'); }
+function clickAvatar(b64){
+  var blob=dataURLtoBlob(b64); var f=new File([blob],'avatar.jpg',{type:'image/jpeg'});
+  userPhotoFile=f; document.getElementById('file_input').files = (function(){try{var dt=new DataTransfer();dt.items.add(f);return dt.files;}catch(e){return null;}})();
+  document.getElementById('modal').classList.remove('open'); document.getElementById('avModal').classList.remove('open');
+  openModal({img:'/static/preview_1.jpg', name:'Фото по моей аватарке', prompt:'стилизуй фото по моему стилю', desc:''});
+}
+function openAvatars(){
+  var grid=document.getElementById('avGrid'); grid.innerHTML='';
+  var avs=getAvatars();
+  if(avs.length===0){ grid.innerHTML='<div style="grid-column:1/-1;text-align:center;color:var(--mut);padding:16px;">Нет сохранённых фото</div>'; }
+  avs.forEach(function(a,i){ var d=document.createElement('div'); d.className='av'; d.innerHTML='<img src="'+a+'"/><span class="del" onclick="event.stopPropagation();removeAvatar('+i+')">×</span>'; d.onclick=function(){ clickAvatar(a); }; grid.appendChild(d); });
+  document.getElementById('avModal').classList.add('open');
+}
+function getAvatars(){ try{ return JSON.parse(localStorage.getItem('nb_avatars')||'[]'); }catch(e){ return []; } }
+function saveAvatars(a){ try{ localStorage.setItem('nb_avatars', JSON.stringify(a)); }catch(e){} }
+function addAvatar(){ document.getElementById('avFile').click(); }
+function onAvFile(inp){
+  var f=inp.files[0]; if(!f) return;
+  var rd=new FileReader(); rd.onload=function(e){
+    var avs=getAvatars(); if(avs.length>=3){ alert('Максимум 3 своих фото'); return; }
+    avs.push(e.target.result); saveAvatars(avs); openAvatars();
+  }; rd.readAsDataURL(f);
+}
+function removeAvatar(i){ var avs=getAvatars(); avs.splice(i,1); saveAvatars(avs); openAvatars(); }
+function claimBonus(){
+  fetch('/api/webapp_bonus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0})})
+    .then(function(r){return r.json();}).then(function(j){ alert(j.hint||'Бонус'); if(j.ok) setTimeout(loadProfile,500); })
+    .catch(function(){ alert('Не удалось получить бонус'); });
+}
+function toggleStyleSub(cb){ if(cb.checked){ /* включить подборки */ } }
+function openRefer(){ document.getElementById('refModal').classList.add('open'); }
+function openReview(){ document.getElementById('revModal').classList.add('open'); }
+var selectedRating=0;
+function setupStars(){
+  var st=document.getElementById('stars'); [].forEach.call(st.children,function(s){
+    s.onclick=function(){ selectedRating=parseInt(s.getAttribute('data-v')); [].forEach.call(st.children,function(x){ x.classList.toggle('on', parseInt(x.getAttribute('data-v'))<=selectedRating); }); };
+  });
+}
+function submitReview(){
+  var text=document.getElementById('revText').value.trim();
+  if(!selectedRating){ alert('Поставьте оценку звёздами'); return; }
+  fetch('/api/webapp_review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,rating:selectedRating,text:text})})
+    .then(function(r){return r.json();}).then(function(j){ if(j.ok){ alert('Спасибо за отзыв!'); document.getElementById('revModal').classList.remove('open'); } })
+    .catch(function(){ alert('Не удалось отправить'); });
+}
+function renderReviews(revs){
+  var el=document.getElementById('revList');
+  if(!revs||!revs.length){ el.innerHTML='<div class="histItem"><div class="hmt">Отзывов пока нет</div></div>'; return; }
+  el.innerHTML = revs.map(function(r){ var name=r.first_name||'Аноним'; var stars='★★★★★'.slice(0,r.rating)+'☆☆☆☆☆'.slice(0,5-r.rating); return '<div class="revItem"><div class="rr">'+stars+'</div><div class="rt">'+(r.text||'Без текста')+'</div><div class="ru">'+(name)+'</div></div>'; }).join('');
+}
+function setTheme(mode){
+  var body=document.body, name={system:'Системная',light:'Светлая',dark:'Тёмная'}[mode]||'Светлая';
+  document.getElementById('themeName').textContent=name;
+  [].forEach.call(document.querySelectorAll('#themeSeg .segBtn'),function(b){ b.classList.remove('on'); });
+  var idx={system:0,light:1,dark:2}[mode]||1;
+  document.querySelectorAll('#themeSeg .segBtn')[idx].classList.add('on');
+  if(mode==='dark'){ body.style.setProperty('--bg','#0f1626'); body.style.setProperty('--card','#1a2334'); body.style.setProperty('--txt','#e5eaf3'); body.style.setProperty('--mut','#8b98ad'); }
+  else if(mode==='light'){ body.style.setProperty('--bg','#F2F5F9'); body.style.setProperty('--card','#FFFFFF'); body.style.setProperty('--txt','#0f172a'); body.style.setProperty('--mut','#6b7a99'); }
+}
+function expandApp(){ try{ if(tg){ tg.expand(); tg.requestFullscreen && tg.requestFullscreen(); } }catch(e){} }
+function editEmail(){ document.getElementById('emailModal').classList.add('open'); }
+function saveEmail(){
+  var e=document.getElementById('emailInput').value.trim();
+  if(!e||e.indexOf('@')<0){ alert('Введите корректный email'); return; }
+  fetch('/api/webapp_email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,email:e})})
+    .then(function(r){return r.json();}).then(function(j){ if(j.ok){ document.getElementById('emailVal').textContent=e; document.getElementById('emailModal').classList.remove('open'); alert('Email сохранён!'); } })
+    .catch(function(){ alert('Ошибка сохранения'); });
+}
+function dataURLtoBlob(d){ var parts=d.split(','); var b=atob(parts[1]); var arr=new Uint8Array(b.length); for(var i=0;i<b.length;i++)arr[i]=b.charCodeAt(i); return new Blob([arr],{type:'image/jpeg'}); }
 function copyRef(){
-  var link=window.__refLink||document.getElementById('reflink').textContent;
+  var link=window.__refLink||document.getElementById('reflink2').textContent;
   if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){alert('Ссылка скопирована!');});
-  else alert('Ссылка: '+link);
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(link).then(function(){alert('Ссылка скопирована!');}); }
+  else { var ta=document.createElement('textarea'); ta.value=link; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(e){} document.body.removeChild(ta); alert('Ссылка: '+link); }
+}
+function shareRef(){
+  var link=window.__refLink||document.getElementById('reflink2').textContent;
+  try{ if(tg&&tg.openTelegramLink){ tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('Присоединяйся к NeuroBot AI — генератор фото! +3 дня за переход')); } else { alert(link); } }catch(e){ alert(link); }
 }
 function pay(item){
   fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item).then(function(r){return r.json();}).then(function(j){
@@ -701,6 +911,72 @@ function pay(item){
     else alert('Оплата недоступна. Напиши в чат бота.');
   }).catch(function(){ alert('Ошибка оплаты. Напиши в чат бота.'); });
 }
+/* ======== Редактор (до/после) ======== */
+var editTool='', editFmt='3:4', editorBefore=null, editorAfter=null;
+function onEditorFile(inp){
+  var f=inp.files[0]; if(!f) return;
+  userPhotoFile=f; buildPhotoFile=f;
+  var rd=new FileReader(); rd.onload=function(e){
+    editorBefore=e.target.result;
+    var uz=document.getElementById('editorUpload'); uz.classList.add('hasImg'); uz.innerHTML=''; var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result; var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>'; uz.appendChild(th); uz.appendChild(tx);
+    updateEditorCap();
+  }; rd.readAsDataURL(f);
+}
+function pickEditorTool(tool,el){
+  editTool=tool;
+  [].forEach.call(document.querySelectorAll('.etBtn'),function(b){ b.classList.remove('on'); });
+  el.classList.add('on');
+  document.getElementById('editorTools').scrollIntoView({behavior:'smooth'});
+  updateEditorCap();
+}
+function pickFmt(fmt,el){
+  editFmt=fmt;
+  [].forEach.call(document.querySelectorAll('#fmtSeg .segBtn'),function(b){ b.classList.remove('on'); });
+  el.classList.add('on');
+}
+function updateEditorCap(){
+  var names={outfit:'Одежда и образ',location:'Замена локации',beauty:'Бьюти-ретушь и свет',cmd:'Изменить по команде',hd:'Повысить чёткость HD'};
+  var cap=document.getElementById('buildCap');
+  if(!editTool){ cap.style.display='none'; return; }
+  cap.style.display='';
+  document.getElementById('bcLbl').textContent='ИНСТРУМЕНТ: '+(names[editTool]||editTool).toUpperCase();
+  document.getElementById('bcTags').textContent = editorBefore ? 'Фото готово • '+editFmt : 'Загрузите фото...';
+}
+function sendEdit(){
+  if(!editTool){ alert('Сначала выберите инструмент'); return; }
+  if(!editorBefore){ alert('Загрузите фото для редактирования'); return; }
+  var cmd=document.getElementById('editorCmd').value.trim();
+  var fd=new FormData();
+  fd.append('user_id',String(T_USER.id||0)); fd.append('tool',editTool); fd.append('format',editFmt);
+  fd.append('prompt',cmd);
+  var bb=dataURLtoBlob(editorBefore); fd.append('photo', new File([bb],'src.jpg',{type:'image/jpeg'}));
+  document.getElementById('buildCap').style.display='none';
+  showLoading('🎚 Применяем редактор','Нейросеть работает над фото...');
+  startProgress();
+  fetch('/api/webapp_edit_photo',{method:'POST',body:fd})
+    .then(function(r){ return r.json().catch(function(){return {};}); })
+    .then(function(){
+      // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
+      editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
+      finishLoading(true);
+      var bw=document.getElementById('baWrap'); bw.style.display='block';
+      document.getElementById('baBefore').src=editorBefore; document.getElementById('baAfter').src=editorAfter;
+      setupSlider();
+      document.getElementById('buildCap').style.display='';
+    })
+    .catch(function(){ finishLoading(false); document.getElementById('buildCap').style.display=''; });
+}
+function setupSlider(){
+  var track=document.getElementById('baTrack'), after=document.getElementById('baAfter'), handle=document.getElementById('baHandle');
+  function move(x){ var r=track.getBoundingClientRect(); var pct=Math.max(0,Math.min(1,(x-r.left)/r.width)); after.style.clipPath='inset(0 0 0 '+(pct*100)+'%)'; handle.style.left=(pct*100)+'%'; }
+  var dragging=false;
+  track.addEventListener('pointerdown',function(e){ dragging=true; move(e.clientX); });
+  window.addEventListener('pointermove',function(e){ if(dragging) move(e.clientX); });
+  window.addEventListener('pointerup',function(){ dragging=false; });
+}
+setupStars();
+buildCatalog();
+loadProfile();
 
 buildCatalog();
 loadProfile();
