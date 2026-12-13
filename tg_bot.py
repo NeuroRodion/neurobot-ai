@@ -900,7 +900,7 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, BotCommand,
                            InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
-                           ContentType, ReplyKeyboardRemove)
+                           ContentType, ReplyKeyboardRemove, WebAppInfo, MenuButtonWebApp)
 
 _router = Router()
 
