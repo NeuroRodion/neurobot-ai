@@ -906,12 +906,18 @@ _router = Router()
 
 
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
-    rows = [
-        [KeyboardButton(text="📄 Документ Word"), KeyboardButton(text="🔮 Гороскоп")],
-        [KeyboardButton(text="🎭 Фишки и игры"), KeyboardButton(text="🎁 +3 дня бесплатно")],
-        [KeyboardButton(text="⏳ Мой доступ"), KeyboardButton(text="💎 Тарифы и подписка")],
-        [KeyboardButton(text="⭐ Отзывы")],
-    ]
+    rows = []
+    # Первая яркая кнопка — открыть WebApp приложение (если задан PUBLIC_URL).
+    if PUBLIC_URL:
+        rows.append([KeyboardButton(text="🚀 Открыть приложение NeuroBot",
+                                    web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"))])
+    # Аккуратный список режимов.
+    rows.extend([
+        [KeyboardButton(text="📸 Фото по описанию"), KeyboardButton(text="🖼 Обработка вашего фото")],
+        [KeyboardButton(text="📄 Документ Word (.docx)"), KeyboardButton(text="✨ Тренды и конструктор")],
+        [KeyboardButton(text="🔮 Гороскоп и фишки"), KeyboardButton(text="🎁 +3 дня за друга")],
+        [KeyboardButton(text="💎 Тарифы и оплата"), KeyboardButton(text="⭐ Отзывы")],
+    ])
     if is_admin(user_id):
         rows.append([KeyboardButton(text="⚙️ Админ-панель")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
@@ -1067,7 +1073,7 @@ async def set_gender(message: Message):
 
 
 # Главное меню: Документ Word
-@_router.message(F.text == "📄 Документ Word")
+@_router.message(F.text.in_(["📄 Документ Word (.docx)", "📄 Документ Word"]))
 async def word_button(message: Message):
     uid = message.from_user.id
     if not _is_allowed(message):
@@ -1080,7 +1086,7 @@ async def word_button(message: Message):
 
 
 # Рефералка
-@_router.message(F.text == "🎁 +3 дня бесплатно")
+@_router.message(F.text.in_(["🎁 +3 дня за друга", "🎁 +3 дня бесплатно"]))
 async def refer_button(message: Message):
     uid = message.from_user.id
     bot_me = await message.bot.me()
@@ -1088,21 +1094,66 @@ async def refer_button(message: Message):
     await message.answer(get_refer_text(uid, username), parse_mode="HTML")
 
 
-# Мой доступ
-@_router.message(F.text == "⏳ Мой доступ")
+# Мой доступ и тарифы
+@_router.message(F.text.in_(["💎 Тарифы и оплата", "⏳ Мой доступ", "💎 Тарифы и подписка"]))
 async def my_access(message: Message):
     uid = message.from_user.id
-    text = f"👤 **Ваш профиль в {BOT_NAME}**\n" + access_text_for(uid) + \
-           f"\n\nИспользовано сегодня: легко увидеть в чате."
-    await message.answer(text, parse_mode="HTML", reply_markup=main_keyboard(uid))
-
-
-# Тарифы
-@_router.message(F.text == "💎 Тарифы и подписка")
-async def tariffs_button(message: Message):
-    uid = message.from_user.id
     user = get_user_by_id(uid) or {}
-    await message.answer(get_tariffs_text(user), reply_markup=tariffs_inline(), parse_mode="HTML")
+    text = f"👤 **Ваш профиль в {BOT_NAME}**\n" + access_text_for(uid) + \
+           "\n\n💳 **Тарифы и оплата:**\n" + get_tariffs_text(user)
+    await message.answer(text, parse_mode="HTML", reply_markup=tariffs_inline(), )
+
+
+# Фото по описанию
+@_router.message(F.text == "📸 Фото по описанию")
+async def photo_desc_button(message: Message):
+    uid = message.from_user.id
+    if not _is_allowed(message):
+        return
+    if not _check_access(message):
+        return
+    _set_ui_state(uid, {"wait": "draw_prompt"})
+    await message.answer("📸 **Фото по описанию**\nНапиши, что нарисовать — получишь картинку или аватарку "
+                         "(пример: «космонавт на Луне, неон»):", parse_mode="HTML")
+
+
+# Обработка вашего фото
+@_router.message(F.text == "🖼 Обработка вашего фото")
+async def ephoto_button(message: Message):
+    uid = message.from_user.id
+    if not _is_allowed(message):
+        return
+    if not _check_access(message):
+        return
+    _set_ui_state(uid, {"wait": "ephoto_prompt"})
+    await message.answer("🖼 **Обработка вашего фото**\nПришли своё фото, а в подписи напиши, что сделать: "
+                         "сменить фон, применить стиль, улучшить, сделать аватарку и т.п.", parse_mode="HTML")
+
+
+# Тренды и конструктор
+@_router.message(F.text == "✨ Тренды и конструктор")
+async def trends_button(message: Message):
+    uid = message.from_user.id
+    if not _is_allowed(message):
+        return
+    await message.answer("✨ **Тренды и готовые стили** — выбери идею в 1 тап:",
+                         reply_markup=trends_inline())
+
+
+# Гороскоп и фишки
+@_router.message(F.text == "🔮 Гороскоп и фишки")
+async def horo_fishki_button(message: Message):
+    uid = message.from_user.id
+    if not _is_allowed(message):
+        return
+    if not get_zodiac(uid):
+        await message.answer("🔮 Выбери свой знак зодиака, а фишки — в меню:", reply_markup=zodiac_keyboard())
+    else:
+        sign = get_zodiac(uid)
+        async with keep_typing(message.bot, message.chat.id):
+            text = await _generate_horoscope(sign)
+        await message.answer(f"🔮 **Гороскоп ({sign})**\n\n{text}",
+                             reply_markup=horoscope_inline(sign), parse_mode="HTML")
 
 
 # Отзывы
@@ -1265,6 +1316,22 @@ async def on_text(message: Message):
                              reply_markup=horoscope_inline(text), parse_mode="HTML")
         return
 
+    # Ожидание промпта для картинки.
+    if wait == "draw_prompt":
+        _set_ui_state(uid, None)
+        await message.answer("🎨 Рисую, пару секунд...")
+        async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
+            img = await _gigachat_draw(text) or await _pollinations_draw(text)
+        if img:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
+            ])
+            await message.answer_photo(BufferedInputFile(img, filename="art.jpg"),
+                                       caption="🎨 Готово!", reply_markup=kb)
+        else:
+            await message.answer("⚠️ Не удалось нарисовать. Попробуй описать проще.")
+        return
+
     # Ожидание отзыва (+1 день за первый отзыв).
     if wait == "review_text":
         if len(text) < 10:
@@ -1282,24 +1349,6 @@ async def on_text(message: Message):
             grant_subscription(uid, 1)
             bonus_txt = "\n\n🎁 **+1 день** добавлен за первый отзыв!"
         await message.answer("✅ Спасибо! Ваш отзыв опубликован" + bonus_txt, reply_markup=main_keyboard(uid))
-        return
-
-    # Говорящий видеокружок (ввод фразы).
-    if wait == "game_video_text":
-        _set_ui_state(uid, None)
-        await message.answer("🎬 Собираю смешной ИИ-ролик... (3 сцены, может занять ~30 сек)")
-        async with keep_typing(message.bot, message.chat.id, action="upload_video"):
-            path = await generate_funny_ai_video(text, get_user_gender(uid))
-        if path:
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📤 Отправить другу", callback_data="share")]
-            ])
-            await message.answer_video(FSInputFile(path),
-                                       caption=f"🎬 ИИ-ролик по запросу: {text[:80]}",
-                                       reply_markup=kb)
-            _spawn(_del_file_after(path))
-        else:
-            await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй с другой темой.")
         return
 
     # Прожарка.
@@ -1421,12 +1470,6 @@ async def on_text(message: Message):
             await message.answer("⚠️ Не удалось собрать документ.")
         return
 
-    # Сделать ИИ-ролик прямо в чате: «сделай ролик/видео/сгенерируй видео/сними ролик».
-    video_topic = _detect_video_req(text)
-    if video_topic is not None:
-        await _run_video_for_topic(message, uid, video_topic)
-        return
-
     # Рисование картинок прямо в чате: «нарисуй...» и т.п.
     draw_prompt = _detect_draw(text)
     if draw_prompt:
@@ -1448,6 +1491,91 @@ async def on_text(message: Message):
     async with keep_typing(message.bot, message.chat.id):
         reply = await ask_gigachat(uid, text)
     await _send_with_word_answer(message, reply)
+
+
+# ============================== MINI APP: ДАННЫЕ ИЗ ВЕБА ==============================
+@_router.message(F.web_app_data)
+async def on_web_app_data(message: Message):
+    """Принимает данные из Mini App (sendData) и запускает нужную генерацию."""
+    if not _is_allowed(message):
+        return
+    uid = message.from_user.id
+    username = message.from_user.username or ""
+    first_name = message.from_user.first_name or ""
+    get_or_create_user(uid, username, first_name)
+    raw = ""
+    try:
+        raw = (message.web_app_data.data or "") if message.web_app_data else ""
+    except Exception:
+        pass
+    payload = {}
+    try:
+        payload = json.loads(raw) if raw else {}
+    except Exception:
+        payload = {"action": "", "prompt": raw}
+    action = (payload.get("action", "") or "").strip()
+    prompt = (payload.get("prompt", "") or "").strip()
+
+    if not _check_access(message) and not is_admin(uid):
+        try:
+            await message.answer("⏳ **Пробный период закончился.** Выбери тариф, чтобы продолжить:",
+                                 reply_markup=tariffs_inline())
+        except Exception:
+            pass
+        return
+
+    try:
+        if action == "photo":
+            p = prompt or "красивая детальная иллюстрация"
+            await message.answer("🎨 Рисую по запросу, пару секунд...")
+            async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
+                img = await _gigachat_draw(p) or await _pollinations_draw(p)
+            if img:
+                kb = InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
+                ])
+                await message.answer_photo(BufferedInputFile(img, filename="art.jpg"),
+                                           caption="🎨 Готово!", reply_markup=kb)
+            else:
+                await message.answer("⚠️ Не удалось нарисовать. Попробуй описать проще.")
+            return
+
+        if action == "ephoto":
+            await message.answer("🖼 Пришли своё фото прямо в чат и опиши, что сделать "
+                                 "(стиль, фильтр, фон, аватарка):")
+            return
+
+        if action == "word":
+            if _DOCX_AVAILABLE and prompt:
+                await message.answer("📄 Собираю Word-документ...")
+                async with keep_typing(message.bot, message.chat.id, action="upload_document"):
+                    doc_bytes = await make_document_for_user(uid, prompt)
+                if doc_bytes:
+                    await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
+                                                  caption="📄 Документ готов!")
+                else:
+                    await message.answer("⚠️ Не удалось собрать документ.")
+            else:
+                _set_ui_state(uid, {"wait": "doc_topic"})
+                await message.answer("📄 Напиши, какой документ нужен (реферат, договор, заявление...):")
+            return
+
+        if action == "horo":
+            if not get_zodiac(uid):
+                await message.answer("🔮 Выбери свой знак зодиака:", reply_markup=zodiac_keyboard())
+            else:
+                sign = get_zodiac(uid)
+                async with keep_typing(message.bot, message.chat.id):
+                    text = await _generate_horoscope(sign)
+                await message.answer(f"🔮 **Гороскоп ({sign})**\n\n{text}",
+                                     reply_markup=horoscope_inline(sign), parse_mode="HTML")
+            return
+
+        await message.answer("😊 Не понимаю команду из приложения. Напиши запрос текстом или через меню.",
+                             reply_markup=main_keyboard(uid))
+    except Exception as exc:
+        logger.exception("web_app_data обработчик: ошибка")
+        await message.answer("⚠️ Что-то пошло не так. Попробуй ещё раз.")
 
 
 # ============================== ФОТО ==============================
@@ -1741,6 +1869,477 @@ async def _run_broadcast(text: str):
         logger.error("broadcast: %s", exc)
 
 
+# ============================== MINI APP (aiohttp) ==============================
+_WEBAPP_PAGE = r"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
+<title>NeuroBot AI</title>
+<style>
+  :root{--bg:#f4f7fb;--card:#fff;--acc:#2f6bff;--accd:#1e4fd6;--txt:#121b2e;--mut:#71809a;--bd:#e7edf6;--ok:#22c55e;}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+  body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:96px;}
+  .bar{padding:16px 14px 8px;}
+  .top{display:flex;align-items:center;gap:10px;}
+  .logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#2f6bff,#5b8cff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;}
+  .ttl{font-size:17px;font-weight:800;line-height:1.1;}
+  .sub{font-size:11.5px;color:var(--mut);}
+  .wallet{margin-left:auto;background:linear-gradient(135deg,#2f6bff,#4f7dff);border:none;color:#fff;font-size:13px;font-weight:700;padding:9px 13px;border-radius:20px;cursor:pointer;box-shadow:0 4px 12px rgba(47,107,255,.3);}
+  .h2{font-size:16px;font-weight:800;margin:18px 2px 10px;display:flex;align-items:center;justify-content:space-between;}
+  .h2 small{color:var(--mut);font-size:11.5px;font-weight:500;}
+  .panel{padding:0 14px;}
+  .row{background:var(--card);border:1px solid var(--bd);border-radius:16px;display:flex;align-items:center;gap:13px;padding:13px 14px;margin-bottom:10px;cursor:pointer;}
+  .row:active{transform:scale(.985);}
+  .ic{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#fff;flex:none;}
+  .ic.c1{background:linear-gradient(135deg,#2f6bff,#5b8cff);} .ic.c2{background:linear-gradient(135deg,#ff7a59,#ffb25c);}
+  .ic.c3{background:linear-gradient(135deg,#a65bff,#7bd0ff);} .ic.c4{background:linear-gradient(135deg,#2fc98a,#7be0c2);}
+  .ic.c5{background:linear-gradient(135deg,#ff5f8f,#ffb25c);}
+  .mt{flex:1} .t{font-weight:700;font-size:14.5px;} .d{color:var(--mut);font-size:12px;line-height:1.3;}
+  .arr{color:#bdc8da;font-size:18px;flex:none;}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;}
+  .tr{background:var(--card);border:1px solid var(--bd);border-radius:18px;overflow:hidden;cursor:pointer;}
+  .tr:active{transform:scale(.96);}
+  .pv{height:108px;display:flex;align-items:flex-end;color:#fff;font-size:12px;font-weight:700;padding:9px;}
+  .lk{margin-left:auto;background:rgba(0,0,0,.25);border-radius:20px;padding:2px 8px;}
+  .tr .nm{font-size:13px;font-weight:700;padding:9px 11px 2px;}
+  .tr .tg{color:var(--mut);font-size:11px;padding:0 11px 11px;}
+  .g1{background:linear-gradient(135deg,#7b2ff7,#b16bff);} .g2{background:linear-gradient(135deg,#20c6e9,#2f6bff);}
+  .g3{background:linear-gradient(135deg,#f7a52f,#ff5f8f);} .g4{background:linear-gradient(135deg,#ff5f8f,#ff8a5c);}
+  .g5{background:linear-gradient(135deg,#2f9e6e,#20c6e9);} .g6{background:linear-gradient(135deg,#37405e,#2f6bff);}
+  .steps{display:flex;flex-direction:column;gap:11px;}
+  .st{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:12px 14px;}
+  .q{font-size:12.5px;font-weight:800;color:var(--acc);margin-bottom:8px;}
+  .tags{display:flex;flex-wrap:wrap;gap:7px;}
+  .tag{background:#eef2fa;border:1px solid transparent;border-radius:20px;font-size:12.5px;padding:7px 12px;cursor:pointer;}
+  .tag.on{background:#e8efff;border-color:var(--acc);color:var(--acc);font-weight:700;}
+  .build{background:var(--card);border:1px dashed #c9d6ec;border-radius:14px;color:#31405f;font-size:13px;line-height:1.5;margin-top:12px;padding:12px;min-height:40px;}
+  .big{width:100%;margin-top:13px;background:linear-gradient(135deg,var(--acc),var(--accd));border:none;border-radius:15px;color:#fff;font-size:15px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 6px 16px rgba(47,107,255,.3);}
+  .big:active{transform:scale(.98);} .big:disabled{opacity:.5;}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:15px;margin-bottom:11px;}
+  .pl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.3px;margin-bottom:5px;}
+  .pv2{font-size:17px;font-weight:800;}
+  .ref{background:#eef4ff;border:1px solid #cdddfe;border-radius:12px;color:var(--acc);font-size:13px;font-weight:700;padding:11px;margin-top:11px;cursor:pointer;word-break:break-all;}
+  .tarr{display:flex;flex-direction:column;gap:10px;}
+  .tc{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:13px 14px;display:flex;align-items:center;gap:12px;cursor:pointer;}
+  .tc .days{font-size:15px;font-weight:800;} .tc .pr{font-size:14px;color:var(--acc);font-weight:800;margin-left:auto;}
+  .tc .btn{margin-left:auto;background:var(--acc);color:#fff;border:none;border-radius:11px;padding:9px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .payrow{display:none;align-items:center;gap:12px;margin-top:12px;}
+  .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:12px;color:var(--acc);font-size:12.5px;font-weight:700;padding:10px;cursor:pointer;word-break:break-all;}
+  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
+  .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:5px 0;}
+  .tab span{display:block;font-size:18px;margin-bottom:2px;}
+  .tab.on{color:var(--acc);}
+  .hidden{display:none!important;}
+  .promptBox{display:flex;flex-direction:column;gap:9px;}
+  .inp{background:#fff;border:1px solid var(--bd);border-radius:13px;font-size:14px;padding:13px;outline:none;}
+  .inp:focus{border-color:var(--acc);}
+  .sendRow{margin-top:12px;}
+  .filePill{background:#eef2fa;border:1px dashed #b9cbe8;border-radius:13px;color:#5560a0;font-size:13px;padding:13px;text-align:center;cursor:pointer;margin-top:8px;}
+  .backlink{color:var(--acc);font-size:13px;font-weight:600;cursor:pointer;display:inline-block;margin-bottom:8px;}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="top">
+    <div class="logo">NB</div>
+    <div><div class="ttl">NeuroBot AI</div><div class="sub">генератор фото и стилей</div></div>
+    <button class="wallet" onclick="tab('profil')">💎 <span id="days">7 дн.</span></button>
+  </div>
+</div>
+
+<!-- Создать -->
+<div class="panel page" id="pg-create">
+  <div class="h2">Что создаём?</div>
+  <div class="row" onclick="openGen('photo')"><div class="ic c1">📸</div><div class="mt"><div class="t">Фото по описанию</div><div class="d">студийные фотосессии, аватарки и арты</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('ephoto')"><div class="ic c2">🖼</div><div class="mt"><div class="t">Обработка вашего фото</div><div class="d">загрузи фото — применим стиль или задачу</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('build')"><div class="ic c3">🧩</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">собери идеальный кадр по тапам</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('word')"><div class="ic c4">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">реферат, договор или заявление за 5 сек</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('horo')"><div class="ic c5">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">прогноз, прожарка и совместимость</div></div><div class="arr">›</div></div>
+</div>
+
+<!-- Тренды -->
+<div class="panel page hidden" id="pg-trends">
+  <div class="h2">Идеи и тренды <small>в один тап</small></div>
+  <div class="grid">
+    <div class="tr" onclick="trendLaunch('photo','Половинки лиц: одна половина real-фото, вторая — аниме, одна личность, лицо большая детализация')"><div class="pv g1">⚡<span class="lk">4.2K</span></div><div class="nm">Половинки лиц (До/После)</div><div class="tg">фото и арт</div></div>
+    <div class="tr" onclick="trendLaunch('photo','Селфи в зимнем заснеженном лесу, тёплый свитер, мягкий вечерний свет')"><div class="pv g2">⚡<span class="lk">7K</span></div><div class="nm">Селфи в зимнем лесу</div><div class="tg">фото и арт</div></div>
+    <div class="tr" onclick="trendLaunch('photo','Коллаж Y2K в стиле гламур, блёстки, ретро-техно эстетика')"><div class="pv g3">⚡<span class="lk">3.5K</span></div><div class="nm">Коллаж Y2K</div><div class="tg">тренды</div></div>
+    <div class="tr" onclick="trendLaunch('photo','Киберпанк-портрет, неоновый дождь, хром, футуризм')"><div class="pv g4">⚡<span class="lk">5.1K</span></div><div class="nm">Киберпанк-портрет</div><div class="tg">тренды</div></div>
+    <div class="tr" onclick="trendLaunch('photo','Аниме-аватарка, яркие волосы, большие глаза, кавай, студийный портрет')"><div class="pv g5">⚡<span class="lk">6.8K</span></div><div class="nm">Аниме-аватарка</div><div class="tg">фото и арт</div></div>
+    <div class="tr" onclick="trendLaunch('photo','Шуба и студийный портрет, глянец, мягкий свет, гламур')"><div class="pv g6">⚡<span class="lk">2.9K</span></div><div class="nm">Шуба и студийный портрет</div><div class="tg">тренды</div></div>
+  </div>
+</div>
+
+<!-- Конструктор -->
+<div class="panel page hidden" id="pg-build">
+  <div class="h2">Конструктор промптов <small>собери кадр по тапам</small></div>
+  <div class="steps">
+    <div class="st"><div class="q">1. Стиль</div><div class="tags">
+      <div class="tag" onclick="pick('style','Фотореализм',this)">Фотореализм</div>
+      <div class="tag" onclick="pick('style','Аниме',this)">Аниме</div>
+      <div class="tag" onclick="pick('style','Киберпанк',this)">Киберпанк</div>
+      <div class="tag" onclick="pick('style','3D Pixar',this)">3D Pixar</div>
+      <div class="tag" onclick="pick('style','Гламур Y2K',this)">Гламур Y2K</div>
+    </div></div>
+    <div class="st"><div class="q">2. Локация</div><div class="tags">
+      <div class="tag" onclick="pick('loc','Зимний лес',this)">Зимний лес</div>
+      <div class="tag" onclick="pick('loc','Ночной город',this)">Ночной город</div>
+      <div class="tag" onclick="pick('loc','Студия',this)">Студия</div>
+      <div class="tag" onclick="pick('loc','Космос',this)">Космос</div>
+    </div></div>
+    <div class="st"><div class="q">3. Свет</div><div class="tags">
+      <div class="tag" onclick="pick('light','Неон',this)">Неон</div>
+      <div class="tag" onclick="pick('light','Закат',this)">Закат</div>
+      <div class="tag" onclick="pick('light','Мягкий студийный',this)">Мягкий студийный</div>
+    </div></div>
+  </div>
+  <div class="build" id="build">🧩 Собери стиль, локацию и свет — получится готовый промпт</div>
+  <button class="big" id="buildBtn" onclick="sendBuild()">🚀 Сгенерировать</button>
+</div>
+
+<!-- Профиль и Тарифы -->
+<div class="panel page hidden" id="pg-profil">
+  <div class="h2">Профиль и Тарифы</div>
+  <div class="card">
+    <div class="pl">Остаток подписки</div>
+    <div class="pv2" id="planTxt">—</div>
+    <div class="ref" onclick="copyRef()">👥 Реферальная ссылка · <span id="reflink">+3 дня за друга</span></div>
+  </div>
+  <div class="tarr">
+    <div class="tc"><div class="days">⚡ 7 дней</div><div class="pr" id="p7">99 ₽</div><button class="btn" onclick="pay('7d')">💳 Оплатить</button></div>
+    <div class="tc"><div class="days">🔥 30 дней</div><div class="pr" id="p30">249 ₽</div><button class="btn" onclick="pay('30d')">💳 Оплатить</button></div>
+    <div class="tc"><div class="days">👑 90 дней</div><div class="pr" id="p90">599 ₽</div><button class="btn" onclick="pay('90d')">💳 Оплатить</button></div>
+  </div>
+  <div class="payrow" id="payrow"><a class="pay" id="paylink" target="_blank" rel="noopener">Открыть оплату ЮKassa</a></div>
+</div>
+
+<div class="nav">
+  <div class="tab on" onclick="tab('create')"><span>✨</span>Создать</div>
+  <div class="tab" onclick="tab('trends')"><span>🔥</span>Тренды</div>
+  <div class="tab" onclick="tab('build')"><span>🧩</span>Конструктор</div>
+  <div class="tab" onclick="tab('profil')"><span>👤</span>Профиль</div>
+</div>
+
+<div class="panel page hidden" id="pg-launch">
+  <span class="backlink" onclick="closeLaunch()">← Назад</span>
+  <div class="promptBox">
+    <input class="inp" id="lp" style="display:none" placeholder="Опиши запрос..."/>
+    <div class="filePill" id="filePill" style="display:none" onclick="document.getElementById('file_input').click();">
+      📷 Загрузить фото (JPG/PNG)
+    </div>
+    <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile()"/>
+    <div class="filePill" id="file_nm"></div>
+    <button class="big" id="goBtn" onclick="go()">🚀 Создать в боте</button>
+  </div>
+</div>
+
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+var tg = window.Telegram && window.Telegram.WebApp;
+if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#f4f7fb'); tg.setBackgroundColor('#f4f7fb'); }
+var init = (tg && tg.initDataUnsafe) || {};
+var T_USER = (init.user || {});
+var launchMode='photo';
+
+function post(payload, withFile){
+  var fd = new FormData();
+  fd.append('user_id', String(T_USER.id || 0));
+  for(var k in payload){ if(payload[k]!=null) fd.append(k, payload[k]); }
+  var fi=document.getElementById('file_input');
+  if(withFile && fi.files.length) fd.append('photo', fi.files[0]);
+  fetch('/api/webapp_run', {method:'POST', body: fd}).then(function(){ closeMe(); }).catch(function(){ closeMe(); });
+}
+function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 350); }
+
+function openGen(act){
+  if(act==='build'){ tab('build'); return; }
+  if(act==='horo'){ post({action:'horo', prompt:''}); return; }
+  launchMode=act;
+  document.getElementById('pg-launch').classList.remove('hidden');
+  document.getElementById('pg-create').classList.add('hidden');
+  var needFile = (act==='ephoto');
+  document.getElementById('lp').style.display = needFile ? 'none' : '';
+  document.getElementById('filePill').style.display = needFile ? '' : 'none';
+  document.getElementById('lp').placeholder = act==='word' ? 'Опиши документ...' : 'Опиши картинку...';
+  document.getElementById('goBtn').textContent = '🚀 Создать в боте';
+}
+function closeLaunch(){
+  document.getElementById('pg-launch').classList.add('hidden');
+  document.getElementById('pg-create').classList.remove('hidden');
+}
+function onFile(){
+  var fi=document.getElementById('file_input');
+  document.getElementById('file_nm').textContent = fi.files.length ? ('✅ '+fi.files[0].name) : 'выбери фото';
+}
+function go(){
+  var p=document.getElementById('lp').value.trim();
+  if(launchMode==='ephoto'){
+    var fi=document.getElementById('file_input');
+    if(fi.files.length) post({action:'ephoto', prompt:p}, true);
+    else alert('Загрузи фото сначала');
+    return;
+  }
+  if(launchMode==='photo') { if(!p){ alert('Опиши картинку'); return; } post({action:'photo', prompt:p}); }
+  if(launchMode==='word')  { if(!p){ alert('Опиши документ'); return; } post({action:'word', prompt:p}); }
+}
+function trendLaunch(act,prompt){
+  launchMode=act;
+  document.getElementById('pg-launch').classList.remove('hidden');
+  document.getElementById('pg-trends').classList.add('hidden');
+  document.getElementById('lp').style.display='';
+  document.getElementById('filePill').style.display='none';
+  document.getElementById('lp').value=prompt;
+  document.getElementById('goBtn').textContent='🚀 Создать в боте';
+}
+
+function pick(key,val,el){
+  var p=el.parentNode;
+  [].forEach.call(p.children,function(n){ n.classList.remove('on'); });
+  el.classList.add('on');
+  var parts=[];
+  document.querySelectorAll('.st').forEach(function(st){
+    var on=st.querySelector('.tag.on'); if(on) parts.push(on.textContent);
+  });
+  document.getElementById('build').textContent='🧩 '+parts.join(', ')+', высокая детализация';
+}
+function sendBuild(){
+  var txt=document.getElementById('build').textContent.replace(/^🧩 /,'');
+  if(txt.indexOf('Собери')===0){ alert('Выбери стиль, локацию и свет'); return; }
+  post({action:'photo', prompt:txt});
+}
+
+function tab(name){
+  var map={create:'pg-create',trends:'pg-trends',build:'pg-build',profil:'pg-profil'};
+  [].forEach.call(document.querySelectorAll('.page'),function(p){p.classList.add('hidden');});
+  document.getElementById(map[name]).classList.remove('hidden');
+  [].forEach.call(document.querySelectorAll('.tab'),function(t){t.classList.remove('on');});
+  document.querySelectorAll('.nav .tab').forEach(function(t){
+    if(t.textContent.indexOf(name)!==-1) t.classList.add('on');
+  });
+  if(name==='profil') loadProfile();
+}
+var cd=7;
+document.getElementById('days').textContent=cd+' дн.';
+
+function loadProfile(){
+  var base = T_USER.username ? 'https://t.me/'+T_USER.username : '';
+  if(base) document.getElementById('reflink').textContent=base;
+  try{
+    fetch('/api/webapp_pay?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
+      if(j.p7) document.getElementById('p7').textContent=j.p7+' ₽';
+      if(j.p30) document.getElementById('p30').textContent=j.p30+' ₽';
+      if(j.p90) document.getElementById('p90').textContent=j.p90+' ₽';
+      if(j.days){ document.getElementById('days').textContent=j.days+' дн.'; cd=j.days; }
+      if(j.status) document.getElementById('planTxt').textContent=j.status;
+    }).catch(function(){});
+  }catch(e){}
+}
+function copyRef(){ try{ tg.HapticFeedback && tg.HapticFeedback.impactOccurred('light');}catch(e){} }
+function pay(item){
+  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item)
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(j.confirmation_url){
+        var lk=document.getElementById('paylink');
+        lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽)';
+        document.getElementById('payrow').style.display='flex';
+      } else { alert('Оплата недоступна. Напиши в чат бота.'); }
+    }).catch(function(){ alert('Ошибка. Напиши в чат бота.'); });
+}
+</script>
+</body>
+</html>
+"""
+
+
+def _webapp_days(user_id: int) -> str:
+    cd = format_access_countdown(user_id or 0)
+    if cd.get("active"):
+        left = cd["text"]
+        # Извлекаем дни из текста "N дн. ..." если есть.
+        try:
+            d = int(left.split(" ")[0])
+            return str(d)
+        except Exception:
+            return left
+    return "7"
+
+
+async def _webapp_handler(request):
+    """GET /webapp — отдаёт HTML-страницу Telegram Mini App."""
+    from aiohttp import web
+    return web.Response(text=_WEBAPP_PAGE, content_type="text/html")
+
+
+async def _api_webapp_pay(request):
+    """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены."""
+    from aiohttp import web
+    q = request.query
+    try:
+        user_id = int(q.get("user_id", "0") or 0)
+    except Exception:
+        user_id = 0
+    item = q.get("item", "")
+    if user_id and item in ITEM_DAYS:
+        price = {"7d": get_price_7d(), "30d": get_price_30d(), "90d": get_price_90d()}[item]
+        label = {"7d": "⚡ Мини (7 дней)", "30d": "🔥 Оптимальный (30 дней)", "90d": "👑 Максимум (90 дней)"}[item]
+        url = await create_yookassa_payment(user_id, item, price, f"{BOT_NAME}: {label}")
+        if url:
+            return web.json_response({"confirmation_url": url, "amount": price, "item": item})
+    return web.json_response(
+        {"p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
+         "status": access_text_for(user_id) if user_id else "",
+         "days": _webapp_days(user_id) if user_id else "7"})
+
+
+async def _api_webapp_run(request):
+    """Выполняет задачу из Mini App: картинка, обработка фото, документ Word, гороскоп.
+
+    Поддерживает и JSON, и multipart/form-data (для загрузки фото).
+    Проверяет активный доступ; при его отсутствии присылает в чат кнопку оплаты тарифа.
+    """
+    from aiohttp import web
+    import io as _io
+    user_id = 0
+    action = ""
+    prompt = ""
+    photo_bytes = None
+    try:
+        ctype = request.headers.get("Content-Type", "")
+        if "application/json" in ctype:
+            body = await request.json()
+            user_id = int(body.get("user_id", 0) or 0)
+            action = (body.get("action", "") or "").strip()
+            prompt = (body.get("prompt", "") or "").strip()
+        else:
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                name = part.name
+                if name == "user_id":
+                    user_id = int((await part.read()).decode("utf-8", "ignore").strip() or 0)
+                elif name == "action":
+                    action = (await part.read()).decode("utf-8", "ignore").strip()
+                elif name == "prompt":
+                    prompt = (await part.read()).decode("utf-8", "ignore").strip()
+                elif name == "photo":
+                    photo_bytes = await part.read()
+    except Exception as exc:
+        logger.warning("webapp_run parse: %s", exc)
+        return web.json_response({"ok": False, "error": "parse"}, status=400)
+
+    if not user_id or not action:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+
+    # Доступ.
+    user = get_user_by_id(user_id) or {}
+    has = is_admin(user_id) or format_access_countdown(user_id).get("active")
+    if not has:
+        # Пробный период закончился — шлём кнопку оплаты тарифа в чат.
+        try:
+            ui = user.get("username") or user.get("first_name") or ""
+            get_or_create_user(user_id, ui or "", ui or "")
+            await bot.send_message(user_id, "⏳ **Пробный период закончился.**\nВыбери тариф, чтобы продолжить:",
+                                   reply_markup=tariffs_inline())
+        except Exception as exc:
+            logger.warning("webapp_run no-access msg: %s", exc)
+        return web.json_response({"ok": False, "needs_pay": True})
+
+    b = admin_user() or bot
+
+    async def _chat(b):
+        pass
+
+    if action == "photo":
+        p = prompt or "красивая детальная иллюстрация"
+        try:
+            await b.send_chat_action(chat_id=user_id, action="upload_photo")
+            img = await _gigachat_draw(p) or await _pollinations_draw(p)
+            if img:
+                await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="art.jpg"),
+                                   caption="🎨 Готово!\n**Запрос:** " + p)
+            else:
+                await b.send_message(user_id, "⚠️ Не удалось нарисовать. Попробуй описать проще.")
+        except Exception as exc:
+            logger.exception("webapp photo")
+        return web.json_response({"ok": True})
+
+    if action == "ephoto":
+        if photo_bytes:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="typing")
+                res = await _analyze_photo_bytes(photo_bytes, prompt or "обработай это фото")
+                await b.send_message(user_id, "🖼 **Обработка вашего фото:**\n\n" + (res or "Готово!"))
+            except Exception as exc:
+                logger.exception("webapp ephoto")
+                await b.send_message(user_id, "⚠️ Не удалось обработать фото.")
+        else:
+            await b.send_message(user_id, "🖼 Пришли мне своё фото прямо в чат, и опиши, что сделать: "
+                                          "(стиль, фильтр, фон, улучшение)")
+        return web.json_response({"ok": True})
+
+    if action == "word":
+        if _DOCX_AVAILABLE and prompt:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="upload_document")
+                doc_bytes = await make_document_for_user(user_id, prompt)
+                if doc_bytes:
+                    await b.send_document(chat_id=user_id,
+                                          document=BufferedInputFile(doc_bytes, filename="document.docx"),
+                                          caption="📄 Документ готов!")
+                else:
+                    await b.send_message(user_id, "⚠️ Не удалось собрать документ.")
+            except Exception as exc:
+                logger.exception("webapp word")
+        return web.json_response({"ok": True})
+
+    if action == "horo":
+        try:
+            sign = get_zodiac(user_id)
+            if not sign:
+                await b.send_message(user_id, "🔮 Выбери свой знак зодиака в чате (/horoscope).")
+            else:
+                await b.send_chat_action(chat_id=user_id, action="typing")
+                text = await _generate_horoscope(sign)
+                await b.send_message(user_id, f"🔮 **Гороскоп ({sign})**\n\n{text}", parse_mode="HTML")
+        except Exception as exc:
+            logger.exception("webapp horo")
+        return web.json_response({"ok": True})
+
+    return web.json_response({"ok": False, "error": "unknown"}, status=400)
+
+
+async def _analyze_photo_bytes(data: bytes, user_text: str = "") -> str:
+    """Обрабатывает байты фото через GigaChat (async, для webapp_run)."""
+    try:
+        if not data:
+            return "не удалось получить изображение"
+        if len(data) > 10 * 1024 * 1024:
+            return "изображение слишком большое (более 10 МБ)"
+        file_id = await gigachat_upload_file(data, "photo.jpg", "image/jpeg")
+        if not file_id:
+            return "не удалось загрузить изображение в обработчик"
+        user_prompt = (user_text.strip() or
+                       "Обработай это фото: определи стиль/задачу и опиши результат кратко.")
+        msg = {"role": "user", "content": user_prompt, "attachments": [file_id]}
+        try:
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — ИИ-редактор фото, выполняешь задачу пользователя."}, msg],
+                timeout=60.0, model="GigaChat-Pro")
+        except Exception:
+            reply = await gigachat_chat(
+                [{"role": "system", "content": "Ты — ИИ-редактор фото, выполняешь задачу пользователя."}, msg],
+                timeout=60.0, model="GigaChat-Max")
+        _spawn(gigachat_delete_file(file_id))
+        return reply or "не удалось обработать изображение"
+    except Exception as exc:
+        logger.error("Обработка фото (webapp) не удалась: %s", exc)
+        return "не удалось обработать изображение"
+
+
 # ============================== ЮKASSA WEBHOOK (aiohttp) ==============================
 async def _yookassa_webhook(request):
     try:
@@ -1782,6 +2381,10 @@ async def _start_yookassa_server():
         from aiohttp import web
         app = web.Application()
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
+        app.router.add_get("/webapp", _webapp_handler)
+        app.router.add_post("/api/webapp_run", _api_webapp_run)
+        app.router.add_post("/api/webapp_pay", _api_webapp_pay)
+        app.router.add_get("/api/webapp_pay", _api_webapp_pay)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("TG_WEBHOOK_PORT", "8081")))
@@ -1811,41 +2414,6 @@ def _detect_draw(text: str) -> str:
             rest = text.strip()[len(t):].strip(" .:,;")
             return rest or text
     return ""
-
-
-_VIDEO_TRIGGERS = ("сделай ролик", "сделай видео", "сгенерируй видео", "сними ролик",
-                   "создай ролик", "создай видео")
-
-
-def _detect_video_req(text: str):
-    """Возвращает тему ИИ-ролика если текст начинается с триггера, иначе None."""
-    low = (text or "").strip().lower()
-    for t in _VIDEO_TRIGGERS:
-        if low.startswith(t):
-            rest = text.strip()[len(t):].strip(" .:,;")
-            return rest or "интересная смешная история"
-    return None
-
-
-async def _run_video_for_topic(message: Message, uid: int, topic: str) -> None:
-    """Запускает генерацию ИИ-ролика по теме и отправляет результат."""
-    try:
-        await message.answer(f"🎬 Собираю смешной ИИ-ролик: «{topic[:80]}»... (~30 сек)")
-        async with keep_typing(message.bot, message.chat.id, action="upload_video"):
-            path = await generate_funny_ai_video(topic, get_user_gender(uid))
-        if path:
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📤 Отправить другу", callback_data="share")]
-            ])
-            await message.answer_video(FSInputFile(path),
-                                       caption=f"🎬 ИИ-ролик по запросу: {topic[:80]}",
-                                       reply_markup=kb)
-            _spawn(_del_file_after(path))
-        else:
-            await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй с другой темой.")
-    except Exception as exc:
-        logger.exception("ИИ-ролик (чат): ошибка")
-        await message.answer("⚠️ Не удалось создать ИИ-ролик. Попробуй позже.")
 
 
 async def _gigachat_draw(prompt: str) -> bytes | None:
@@ -1909,35 +2477,7 @@ def _guess_en_prompt(text: str) -> str:
     return ", ".join(out) + ", highly detailed"
 
 
-# --- Говорящий ИИ-видеокружочек (send_video_note) ---
-async def _synthesize_speech_mp3(text: str, gender: str = "") -> str:
-    """Генерирует русский .mp3 (путь к временному файлу) без блокируемого edge_tts.
-
-    Порядок движков:
-      1. SaluteSpeech (Сбер) — официальный синтез с токеном из GIGACHAT_CREDENTIALS.
-      2. gTTS (lang='ru') — мгновенная безотказная генерация, работает с серверов
-         Амстердама без блокировок.
-      3. edge_tts — только третьим резервом.
-    Возвращает путь к .mp3 или ''.
-    """
-    import tempfile
-    text = (text or "").strip()
-    if not text:
-        return ""
-    audio_bytes = await _speech_bytes(text)
-    if not audio_bytes:
-        return ""
-    path = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False).name
-    path = path.replace("\\", "/")
-    try:
-        with open(path, "wb") as f:
-            f.write(audio_bytes)
-        return path if os.path.getsize(path) > 500 else ""
-    except Exception as exc:
-        logger.warning("запись mp3 не удалась: %s", exc)
-        return ""
-
-
+# --- Синтез речи (для озвучки ответов и гороскопа) ---
 async def _speech_bytes(text: str) -> bytes:
     """Пробует SaluteSpeech, затем gTTS, затем edge_tts. Возвращает байты аудио или None."""
     # 1) SaluteSpeech (Сбер) — если заданы ключи.
@@ -2033,376 +2573,6 @@ async def _tts_bytes(text: str, voice: str = "ru-RU-DmitryNeural") -> bytes | No
     """Обёртка для обратной совместимости: возвращает байты аудио через новый движок."""
     data = await _speech_bytes(text)
     return data if data else None
-
-
-async def generate_ai_video_note(text: str, gender: str = "") -> str:
-    """Озвучивает текст edge_tts + Pillow рендер 384x384 -> MP4 H.264 с аудио.
-
-    Возвращает путь к .mp4 (квадратный, видеокружочек) или "".
-    Работает и в Docker (python:3.11-slim): ffmpeg берём из imageio_ffmpeg,
-    шрифт с кириллицей ищем безопасно, рендер/сборка в фоновом потоке.
-    """
-    import tempfile
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-        # Синтез речи: SaluteSpeech → gTTS → edge_tts (gTTS надёжен из Амстердама).
-        audio_path = await _synthesize_speech_mp3(text, gender)
-        if not audio_path:
-            audio_path = await _synthesize_speech_mp3(text, "female" if gender != "female" else "male")
-        if not audio_path:
-            raise RuntimeError("не удалось синтезировать речь (SaluteSpeech/gTTS/edge_tts)")
-
-        # Безопасный шрифт с кириллицей (в Linux отсутствуют arial.ttf).
-        f_logo = _load_safe_font(26)
-        f_text = _load_safe_font(22)
-
-        SZ = 384
-        img = Image.new("RGB", (SZ, SZ), (14, 10, 40))
-        draw = ImageDraw.Draw(img)
-        # Неоновое ИИ-кольцо
-        for r in (360, 344, 328, 312):
-            draw.ellipse([SZ//2-r//2, SZ//2-r//2, SZ//2+r//2, SZ//2+r//2],
-                         outline=(0, 191, 255) if r % 2 == 0 else (255, 0, 191), width=3)
-        # Логотип
-        tw = draw.textlength("NeuroBot AI", font=f_logo)
-        draw.text((SZ//2 - tw//2, 30), "NeuroBot AI", font=f_logo, fill=(0, 255, 255))
-        # Текст по центру с переносом
-        words = (text or "").split()
-        lines, cur = [], ""
-        for w in words:
-            t = (cur + " " + w).strip()
-            if draw.textlength(t, font=f_text) <= SZ - 60:
-                cur = t
-            else:
-                if cur: lines.append(cur)
-                cur = w
-        if cur: lines.append(cur)
-        y = SZ // 2 - (len(lines) * 30) // 2
-        for ln in lines[:6]:
-            draw.text((SZ//2 - draw.textlength(ln, font=f_text)//2, y), ln[:35],
-                      font=f_text, fill=(255, 255, 255))
-            y += 30
-        frame_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name.replace("\\", "/")
-        img.save(frame_path)
-
-        video_path = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False).name.replace("\\", "/")
-        await _ffmpeg_video(frame_path, audio_path, video_path)
-        for p in (frame_path, audio_path):
-            try: os.remove(p)
-            except OSError: pass
-        if os.path.getsize(video_path) > 1000:
-            return video_path
-        raise RuntimeError("результат ffmpeg пуст")
-    except Exception as exc:
-        logger.exception("generate_ai_video_note error")
-        # Краткая техническая причина владельцу (без ловли повторных ошибок).
-        _spawn(_send_admin(f"⚠️ Ошибка видеокружочка: {type(exc).__name__}: {exc}"))
-        return ""
-
-
-# ============================== ИИ-РОЛИК (720x1280, 3 сцены) ==============================
-async def _generate_video_script(topic: str) -> list:
-    """Сценарий из 3 смешных сцен через GigaChat (JSON). Возвращает список dict'ов."""
-    MAX_TOPIC = 200
-    prompt = (
-        f"Придумай смешной, динамичный сценарий для короткого ИИ-ролика на тему: «{topic[:MAX_TOPIC]}». "
-        "Верни СТРОГО JSON-массив из 3 объектов без пояснений и без markdown:\n"
-        '[{"narration": "короткая смешная фраза 1-2 предложения на русском", '
-        '"image_prompt_en": "vibrant cinematic funny illustration prompt in English"}]'
-    )
-    try:
-        out = await gigachat_chat([
-            {"role": "system", "content": "Ты — сценарист смешных вертикальных ИИ-роликов и промпт-инженер."},
-            {"role": "user", "content": prompt}], timeout=40.0)
-    except Exception as exc:
-        logger.warning("сценарий не получен: %s", exc)
-        out = ""
-    scenes = _parse_scenes(out, topic)
-    return scenes
-
-
-def _parse_scenes(raw: str, topic: str) -> list:
-    """Парсит JSON сценарий; при неудаче — безопасный fallback на 1 простую сцену."""
-    import json as _json
-    fallback = [{
-        "narration": f"Вот история про «{topic[:60]}»! Смотри, как это смешно.",
-        "image_prompt_en": f"vibrant funny cartoon scene about {topic[:40]}, cinematic, highly detailed",
-    }]
-    if not raw:
-        return fallback
-    text = raw.strip()
-    # Обрезаем возможные markdown-обёртки ```json ... ```
-    m = re.search(r"\[.*\]", text, re.S)
-    if m:
-        text = m.group(0)
-    try:
-        data = _json.loads(text)
-        scenes = []
-        for it in data[:3]:
-            if isinstance(it, dict):
-                nar = str(it.get("narration") or "").strip()
-                img = str(it.get("image_prompt_en") or "").strip()
-                if nar and img:
-                    scenes.append({"narration": nar, "image_prompt_en": img})
-        if scenes:
-            return scenes[:3]
-    except Exception as exc:
-        logger.warning("JSON сценария не распарсился: %s", exc)
-    # Если получили 1 сцену — дополняем ещё двумя похожими.
-    if len(fallback) < 3:
-        base = fallback[0]
-        for i in range(1, 3):
-            fallback.append({
-                "narration": f"А дальше — ещё смешнее! {base['narration'][:40]}",
-                "image_prompt_en": base["image_prompt_en"] + f", scene {i+1}, different angle",
-            })
-    return fallback[:3]
-
-
-def _draw_frame(img_bytes: bytes, caption: str, out_path: str, font_path: str) -> str:
-    """Накладывает субтитры (плашка + текст) на кадр 720x1280 и сохраняет PNG."""
-    from PIL import Image, ImageDraw
-    img = Image.open(__import__("io").BytesIO(img_bytes)).convert("RGB")
-    # Приводим к вертикали 720x1280 (обрезка по центру).
-    target_w, target_h = 720, 1280
-    img.thumbnail((target_w, target_h), Image.LANCZOS)
-    if img.width < target_w or img.height < target_h:
-        # Дополняем до нужного размера.
-        canvas = Image.new("RGB", (target_w, target_h), (0, 0, 0))
-        canvas.paste(img, ((target_w - img.width) // 2, (target_h - img.height) // 2))
-        img = canvas
-    else:
-        left = (img.width - target_w) // 2
-        top = (img.height - target_h) // 2
-        img = img.crop((left, top, left + target_w, top + target_h))
-    draw = ImageDraw.Draw(img, "RGBA")
-    # Чёрная полупрозрачная плашка внизу.
-    bar_h = 170
-    overlay = Image.new("RGBA", (target_w, bar_h), (0, 0, 0, 150))
-    img.paste(overlay, (0, target_h - bar_h), overlay)
-    draw = ImageDraw.Draw(img)
-    # Текст реплики.
-    from PIL import ImageFont as _IF
-    try:
-        font = _IF.truetype(font_path, 40) if font_path else _IF.load_default()
-    except Exception:
-        font = _IF.load_default()
-    import textwrap
-    lines = textwrap.wrap(caption, width=34)
-    y = target_h - bar_h + 18
-    for ln in lines[:3]:
-        w = draw.textlength(ln, font=font)
-        draw.text(((target_w - w) // 2, y), ln, font=font, fill=(255, 255, 255))
-        y += 52
-    img.save(out_path, "PNG")
-    return out_path
-
-
-async def _combine_scene_video(image_png: str, audio_path: str, out_mp4: str) -> bool:
-    """Один кадр + аудио -> короткий MP4 720x1280 с лёгким наездом камеры (zoompan/scale+crop)."""
-    import subprocess
-    ffmpeg_bin = _find_ffmpeg()
-
-    def _run():
-        cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", image_png, "-i", audio_path,
-               "-vf", "scale=1440:2560,zoompan=z='min(zoom+0.0015,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=25*1:s=720x1280,format=yuv420p,fps=25",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-               "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p",
-               "-movflags", "+faststart", "-t", str(max(5, _mp3_duration(audio_path))), out_mp4]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        if r.returncode != 0:
-            raise RuntimeError(f"scene ffmpeg: {r.stderr[-400:]}")
-
-    await asyncio.to_thread(_run)
-    return bool(os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 4000)
-
-
-def _mp3_duration(path: str) -> float:
-    """Приблизительная длительность mp3 (битрейт 64k, ~0.4 сек на КБ)."""
-    try:
-        size = os.path.getsize(path)
-        return max(2.0, round(size / 8000, 1))  # ~ по 64kbps
-    except Exception:
-        return 4.0
-
-
-async def generate_funny_ai_video(topic: str, gender: str = "") -> str:
-    """Полный ИИ-ролик 720x1280: сценарий → 3 картинки → озвучка+субтитры → единый MP4."""
-    import tempfile
-    tmpdir = tempfile.mkdtemp(prefix="rg_")
-    try:
-        scenes = await _generate_video_script(topic)
-        font_path = _find_font_path()
-        scene_videos = []
-        for i, scene in enumerate(scenes[:3]):
-            nar = scene.get("narration", "")
-            img_prompt = scene.get("image_prompt_en", "")
-            # 1) ИИ-картинка 720x1280 (генератор вертикального размера).
-            img_bytes = await _gigachat_draw(img_prompt or topic) or await _pollinations_draw(img_prompt or topic)
-            if not img_bytes:
-                continue
-            img_png = os.path.join(tmpdir, f"scene_{i}.png").replace("\\", "/")
-            _draw_frame(img_bytes, nar, img_png, font_path)
-            # 2) Озвучка реплики.
-            audio_path = await _synthesize_speech_mp3(nar, gender)
-            if not audio_path:
-                audio_path = _silence_mp3(os.path.join(tmpdir, f"scene_{i}.mp3"))
-            # 3) Короткий трейлер-клип с наездом камеры.
-            clip = os.path.join(tmpdir, f"scene_{i}.mp4").replace("\\", "/")
-            if await _combine_scene_video(img_png, audio_path, clip):
-                scene_videos.append(clip)
-            for p in (audio_path, img_png):
-                try:
-                    if p and os.path.exists(p): os.remove(p)
-                except OSError: pass
-        if not scene_videos:
-            return ""
-        # 4) Склеиваем сцены в единый ролик.
-        final = os.path.join(tmpdir, "final.mp4").replace("\\", "/")
-        if not await _concat_videos(scene_videos, final):
-            return ""
-        return final
-    except Exception:
-        logger.exception("generate_funny_ai_video error")
-        return ""
-
-
-def _silence_mp3(path: str) -> str:
-    """Запасной аудиофайл (тишина ~3 сек), если синтез речи не удался."""
-    try:
-        import wave, struct
-        import subprocess
-        wav = path.replace(".mp3", ".wav")
-        rate = 44100
-        seconds = 3
-        n = rate * seconds
-        with wave.open(wav, "wb") as w:
-            w.setparams((1, 2, rate, n, "NONE", "not compressed"))
-            for _ in range(0, n, 8000):
-                w.writeframes(b"\x00\x00" * 8000)
-        out = path.replace("\\", "/")
-        ff = _find_ffmpeg()
-        subprocess.run([ff, "-y", "-i", wav, "-ar", "44100", "-ac", "1",
-                        "-c:a", "libmp3lame", "-q:a", "7", out],
-                       capture_output=True, text=True, timeout=30)
-        try: os.remove(wav)
-        except OSError: pass
-        return out if os.path.exists(out) else ""
-    except Exception:
-        return ""
-
-
-async def _concat_videos(clips: list, out: str) -> bool:
-    """Склеивает список MP4 через concat demuxer (ffmpeg)."""
-    import subprocess, tempfile
-    if len(clips) == 1:
-        ff = _find_ffmpeg()
-        subprocess.run([ff, "-y", "-i", clips[0], "-c", "copy",
-                        "-movflags", "+faststart", out], capture_output=True, timeout=60)
-        return bool(os.path.exists(out) and os.path.getsize(out) > 4000)
-    listfile = tempfile.NamedTemporaryFile(suffix=".txt", delete=False, mode="w", encoding="utf-8").name
-    with open(listfile, "w", encoding="utf-8") as f:
-        for c in clips:
-            f.write(f"file '{c.replace(chr(92), '/')}'\n")
-    ff = _find_ffmpeg()
-
-    def _run():
-        cmd = [ff, "-y", "-f", "concat", "-safe", "0", "-i", listfile,
-               "-c", "copy", "-movflags", "+faststart", out]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-        if r.returncode != 0:
-            raise RuntimeError(f"concat: {r.stderr[-400:]}")
-
-    try:
-        await asyncio.to_thread(_run)
-        ok = bool(os.path.exists(out) and os.path.getsize(out) > 4000)
-    except Exception:
-        ok = False
-    try:
-        os.remove(listfile)
-    except OSError:
-        pass
-    return ok
-
-
-def _find_font_path() -> str:
-    """Возвращает путь к шрифту с кириллицей или ''."""
-    for c in [
-        "bot_font.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-    ]:
-        p = c if os.path.isabs(c) else os.path.join(os.path.dirname(os.path.abspath(__file__)), c)
-        if os.path.exists(p):
-            return p
-    return ""
-
-
-def _find_ffmpeg() -> str:
-    """Возвращает путь к ffmpeg: через imageio_ffmpeg (обычно в Docker его нет) или shutil.which."""
-    import shutil
-    try:
-        import imageio_ffmpeg
-        p = imageio_ffmpeg.get_ffmpeg_exe()
-        if p and os.path.exists(p):
-            return p
-    except Exception as exc:
-        logger.debug("imageio_ffmpeg недоступен: %s", exc)
-    p = shutil.which("ffmpeg")
-    if p:
-        return p
-    return "ffmpeg"
-
-
-def _load_safe_font(size: int):
-    """Возвращает безопасный шрифт Pillow с кириллицей.
-
-    Перебирает известные пути в try/except; если ни один не открылся —
-    гарантированно возвращает встроенный шрифт Pillow (load_default), который
-    никогда не падает с 'cannot open resource'.
-    """
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "arial.ttf",
-    ]
-    from PIL import ImageFont
-    for c in candidates:
-        try:
-            return ImageFont.truetype(c, size)
-        except Exception:
-            continue
-    # Встроенный шрифт Pillow — никогда не падает.
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
-
-
-async def _ffmpeg_video(frame_path: str, audio_path: str, out: str) -> None:
-    """Собирает MP4 из PNG+MP3 через ffmpeg (путь из imageio_ffmpeg) в отдельном потоке."""
-    import subprocess
-    ffmpeg_bin = _find_ffmpeg()
-    cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", frame_path, "-i", audio_path,
-           "-vf", "scale=384:384,format=yuv420p",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
-           "-c:a", "aac", "-shortest", "-pix_fmt", "yuv420p",
-           "-movflags", "+faststart", out]
-
-    def _run():
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if r.returncode != 0:
-                raise RuntimeError(f"ffmpeg rc={r.returncode}: {r.stderr[-700:]}")
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"ffmpeg timeout: {exc}")
-
-    await asyncio.to_thread(_run)
 
 
 async def _send_with_word_answer(message: Message, text: str):
@@ -2520,12 +2690,63 @@ async def horoscope_cycle():
 # ============================== ФИШКИ И ИГРЫ ==============================
 def games_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎬 Сделать ИИ-ролик", callback_data="game:video")],
         [InlineKeyboardButton(text="🔥 Дружеская прожарка", callback_data="game:roast")],
         [InlineKeyboardButton(text="💞 Совместимость имён", callback_data="game:compat")],
         [InlineKeyboardButton(text="🧠 Объясни на пальцах и играх", callback_data="game:explain")],
         [InlineKeyboardButton(text="⬅️ Назад в меню", callback_data="main_menu")],
     ])
+
+
+def trends_inline() -> InlineKeyboardMarkup:
+    """Готовые стили и тренды в 1 тап (картинка/документ Word)."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⚡ Половинки лиц (До/После)",
+                              callback_data="trend:photo:Половинки лиц: одна real-фото, вторая аниме, одна личность")],
+        [InlineKeyboardButton(text="⚡ Селфи в зимнем лесу",
+                              callback_data="trend:photo:Селфи в зимнем лесу, тёплый свитер, мягкий свет")],
+        [InlineKeyboardButton(text="⚡ Коллаж Y2K",
+                              callback_data="trend:photo:Коллаж Y2K в стиле гламур, блёстки, ретро")],
+        [InlineKeyboardButton(text="⚡ Киберпанк-портрет",
+                              callback_data="trend:photo:Киберпанк-портрет, неон, хром, футуризм")],
+        [InlineKeyboardButton(text="⚡ Аниме-аватарка",
+                              callback_data="trend:photo:Аниме-аватарка, яркие волосы, кавай")],
+        [InlineKeyboardButton(text="⚡ Шуба и студийный портрет",
+                              callback_data="trend:photo:Шуба и студийный портрет, глянец, гламур")],
+        [InlineKeyboardButton(text="📄 Реферат / Договор Word", callback_data="trend:word:")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="main_menu")],
+    ])
+
+
+@_router.callback_query(F.data.startswith("trend:"))
+async def cb_trend(call: CallbackQuery):
+    """Тренд-стиль в 1 тап: trend:<type>:<prompt>."""
+    try:
+        _kind, _type, prompt = call.data.split(":", 2)
+    except ValueError:
+        await call.answer()
+        return
+    uid = call.from_user.id
+    prompt = prompt.strip()
+    if _type == "photo":
+        await call.message.answer("🎨 Рисую, пару секунд...")
+        async with keep_typing(call.message.bot, call.message.chat.id, action="upload_photo"):
+            img = await _gigachat_draw(prompt) or await _pollinations_draw(prompt)
+        if img:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
+            ])
+            await call.message.answer_photo(BufferedInputFile(img, filename="art.jpg"),
+                                            caption="🎨 Готово!", reply_markup=kb)
+        else:
+            await call.message.answer("⚠️ Не удалось нарисовать. Попробуй другую идею.")
+        await call.answer()
+        return
+    if _type == "word":
+        _set_ui_state(uid, {"wait": "doc_topic"})
+        await call.message.answer("📄 Напиши, какой документ нужен (реферат, договор, заявление, резюме...):")
+        await call.answer()
+        return
+    await call.answer()
 
 
 async def _roast(name: str) -> str:
@@ -2746,14 +2967,6 @@ async def cb_horo_share(call: CallbackQuery):
 
 
 # --- Фишки и игры inline ---
-@_router.callback_query(F.data == "game:video")
-async def cb_game_video(call: CallbackQuery):
-    uid = call.from_user.id
-    _set_ui_state(uid, {"wait": "game_video_text"})
-    await call.message.answer("🎬 Напиши тему — я сниму смешной ИИ-ролик на ~30 сек из 3 сцен (например: «Дед Мороз орёт на весь дом»):")
-    await call.answer()
-
-
 @_router.callback_query(F.data == "game:roast")
 async def cb_game_roast(call: CallbackQuery):
     uid = call.from_user.id
@@ -2805,11 +3018,21 @@ async def main():
             BotCommand(command="start", description="🚀 Главное меню"),
             BotCommand(command="word", description="📄 Создать документ Word"),
             BotCommand(command="horoscope", description="🔮 Гороскоп на сегодня"),
-            BotCommand(command="games", description="🎭 Фишки и видеокружочки"),
+            BotCommand(command="games", description="🎭 Фишки и игры"),
             BotCommand(command="access", description="⏳ Мой доступ и тарифы"),
         ])
     except Exception as exc:
         logger.warning("Не удалось установить команды бота: %s", exc)
+
+    # Постоянная синяя кнопка WebApp слева от поля ввода.
+    if PUBLIC_URL:
+        try:
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+                text="Открыть NeuroBot",
+                web_app=WebAppInfo(url=f"{PUBLIC_URL.rstrip('/')}/webapp"),
+            ))
+        except Exception as exc:
+            logger.warning("Не удалось установить menu_button WebApp: %s", exc)
 
     # Запускаем ЮKassa-сервер, watcher доступа и цикл гороскопов в фоне.
     _spawn(_start_yookassa_server())
