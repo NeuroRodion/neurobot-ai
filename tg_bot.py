@@ -59,8 +59,8 @@ _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.pat
     os.path.dirname(os.path.abspath(__file__)), "tg_bot.db")
 DB_PATH = os.getenv("TG_DB_PATH", "").strip() or _TG_DB_DEFAULT
 
-# Триал
-TRIAL_DAYS = 7
+# Триал: бесплатный тест-драйв ровно на 24 часа (1 день).
+TRIAL_DAYS = 1
 TRIAL_DAILY_LIMIT = 30
 
 # Рефералка: +3 дня новому другу
@@ -983,7 +983,7 @@ def build_start_message(user) -> str:
         f"⏳ Доступ: {access_text_for(user['user_id'])}\n"
         f"Тарифы: ⚡ 7 дней — {get_price_7d()} ₽ · 🔥 30 дней — {get_price_30d()} ₽ · "
         f"👑 90 дней — {get_price_90d()} ₽\n"
-        f"🎁 7 дней бесплатно + 3 дня за каждого друга!\n{admin_line}"
+        f"🎁 Вам открыт бесплатный тест-драйв на 24 часа! +3 дня за каждого приглашённого друга\n{admin_line}"
     )
 
 
@@ -1078,7 +1078,7 @@ async def word_button(message: Message):
     uid = message.from_user.id
     if not _is_allowed(message):
         return
-    if not _check_access(message):
+    if not await _require_access(message):
         return
     _set_ui_state(uid, {"wait": "doc_topic"})
     await message.answer("📄 **Документ Word**\nОпиши, какой документ нужен: реферат, договор, заявление, "
@@ -1110,7 +1110,7 @@ async def photo_desc_button(message: Message):
     uid = message.from_user.id
     if not _is_allowed(message):
         return
-    if not _check_access(message):
+    if not await _require_access(message):
         return
     _set_ui_state(uid, {"wait": "draw_prompt"})
     await message.answer("📸 **Фото по описанию**\nНапиши, что нарисовать — получишь картинку или аватарку "
@@ -1123,7 +1123,7 @@ async def ephoto_button(message: Message):
     uid = message.from_user.id
     if not _is_allowed(message):
         return
-    if not _check_access(message):
+    if not await _require_access(message):
         return
     _set_ui_state(uid, {"wait": "ephoto_prompt"})
     await message.answer("🖼 **Обработка вашего фото**\nПришли своё фото, а в подписи напиши, что сделать: "
@@ -1196,10 +1196,30 @@ def _check_access(message: Message) -> bool:
     if cd.get("active"):
         return True
     user = get_user_by_id(uid) or {}
-    # Новым с активным триалом разрешаем.
+    # Новым с активным триалом разрешаем (пока не истёк).
     if user.get("plan") == "trial" and user.get("trial_until"):
+        try:
+            end = datetime.fromisoformat(user["trial_until"]).astimezone(MIASS_TZ)
+            if end > datetime.now(MIASS_TZ):
+                return True
+        except Exception:
+            pass
+    # Триал исчерпан / подписка завершилась — доступ закрыт.
+    return False
+
+
+async def _require_access(message: Message) -> bool:
+    """Проверяет доступ. Если закрыт — шлёт кнопку оплаты тарифов и возвращает False."""
+    if _check_access(message):
         return True
-    return True  # на время триала всё открыто
+    try:
+        uid = message.from_user.id
+        get_or_create_user(uid, (message.from_user.username or ""), (message.from_user.first_name or ""))
+        await message.answer("⏳ **Ваш бесплатный тест-драйв завершён.**\n"
+                             "Чтобы продолжить, выбери тариф:", reply_markup=tariffs_inline())
+    except Exception as exc:
+        logger.debug("require_access: %s", exc)
+    return False
 
 
 # Обработка ожидающего текста (документ Word, отзыв, промокод, бан и т.п.)
