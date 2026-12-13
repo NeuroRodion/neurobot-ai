@@ -1890,306 +1890,60 @@ async def _run_broadcast(text: str):
 
 
 # ============================== MINI APP (aiohttp) ==============================
-_WEBAPP_PAGE = r"""<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
-<title>NeuroBot AI</title>
-<style>
-  :root{--bg:#f4f7fb;--card:#fff;--acc:#2f6bff;--accd:#1e4fd6;--txt:#121b2e;--mut:#71809a;--bd:#e7edf6;--ok:#22c55e;}
-  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
-  body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:96px;}
-  .bar{padding:16px 14px 8px;}
-  .top{display:flex;align-items:center;gap:10px;}
-  .logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#2f6bff,#5b8cff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;}
-  .ttl{font-size:17px;font-weight:800;line-height:1.1;}
-  .sub{font-size:11.5px;color:var(--mut);}
-  .wallet{margin-left:auto;background:linear-gradient(135deg,#2f6bff,#4f7dff);border:none;color:#fff;font-size:13px;font-weight:700;padding:9px 13px;border-radius:20px;cursor:pointer;box-shadow:0 4px 12px rgba(47,107,255,.3);}
-  .h2{font-size:16px;font-weight:800;margin:18px 2px 10px;display:flex;align-items:center;justify-content:space-between;}
-  .h2 small{color:var(--mut);font-size:11.5px;font-weight:500;}
-  .panel{padding:0 14px;}
-  .row{background:var(--card);border:1px solid var(--bd);border-radius:16px;display:flex;align-items:center;gap:13px;padding:13px 14px;margin-bottom:10px;cursor:pointer;}
-  .row:active{transform:scale(.985);}
-  .ic{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#fff;flex:none;}
-  .ic.c1{background:linear-gradient(135deg,#2f6bff,#5b8cff);} .ic.c2{background:linear-gradient(135deg,#ff7a59,#ffb25c);}
-  .ic.c3{background:linear-gradient(135deg,#a65bff,#7bd0ff);} .ic.c4{background:linear-gradient(135deg,#2fc98a,#7be0c2);}
-  .ic.c5{background:linear-gradient(135deg,#ff5f8f,#ffb25c);}
-  .mt{flex:1} .t{font-weight:700;font-size:14.5px;} .d{color:var(--mut);font-size:12px;line-height:1.3;}
-  .arr{color:#bdc8da;font-size:18px;flex:none;}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;}
-  .tr{background:var(--card);border:1px solid var(--bd);border-radius:18px;overflow:hidden;cursor:pointer;}
-  .tr:active{transform:scale(.96);}
-  .pv{height:108px;display:flex;align-items:flex-end;color:#fff;font-size:12px;font-weight:700;padding:9px;}
-  .lk{margin-left:auto;background:rgba(0,0,0,.25);border-radius:20px;padding:2px 8px;}
-  .tr .nm{font-size:13px;font-weight:700;padding:9px 11px 2px;}
-  .tr .tg{color:var(--mut);font-size:11px;padding:0 11px 11px;}
-  .g1{background:linear-gradient(135deg,#7b2ff7,#b16bff);} .g2{background:linear-gradient(135deg,#20c6e9,#2f6bff);}
-  .g3{background:linear-gradient(135deg,#f7a52f,#ff5f8f);} .g4{background:linear-gradient(135deg,#ff5f8f,#ff8a5c);}
-  .g5{background:linear-gradient(135deg,#2f9e6e,#20c6e9);} .g6{background:linear-gradient(135deg,#37405e,#2f6bff);}
-  .steps{display:flex;flex-direction:column;gap:11px;}
-  .st{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:12px 14px;}
-  .q{font-size:12.5px;font-weight:800;color:var(--acc);margin-bottom:8px;}
-  .tags{display:flex;flex-wrap:wrap;gap:7px;}
-  .tag{background:#eef2fa;border:1px solid transparent;border-radius:20px;font-size:12.5px;padding:7px 12px;cursor:pointer;}
-  .tag.on{background:#e8efff;border-color:var(--acc);color:var(--acc);font-weight:700;}
-  .build{background:var(--card);border:1px dashed #c9d6ec;border-radius:14px;color:#31405f;font-size:13px;line-height:1.5;margin-top:12px;padding:12px;min-height:40px;}
-  .big{width:100%;margin-top:13px;background:linear-gradient(135deg,var(--acc),var(--accd));border:none;border-radius:15px;color:#fff;font-size:15px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 6px 16px rgba(47,107,255,.3);}
-  .big:active{transform:scale(.98);} .big:disabled{opacity:.5;}
-  .card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:15px;margin-bottom:11px;}
-  .pl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.3px;margin-bottom:5px;}
-  .pv2{font-size:17px;font-weight:800;}
-  .ref{background:#eef4ff;border:1px solid #cdddfe;border-radius:12px;color:var(--acc);font-size:13px;font-weight:700;padding:11px;margin-top:11px;cursor:pointer;word-break:break-all;}
-  .tarr{display:flex;flex-direction:column;gap:10px;}
-  .tc{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:13px 14px;display:flex;align-items:center;gap:12px;cursor:pointer;}
-  .tc .days{font-size:15px;font-weight:800;} .tc .pr{font-size:14px;color:var(--acc);font-weight:800;margin-left:auto;}
-  .tc .btn{margin-left:auto;background:var(--acc);color:#fff;border:none;border-radius:11px;padding:9px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
-  .payrow{display:none;align-items:center;gap:12px;margin-top:12px;}
-  .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:12px;color:var(--acc);font-size:12.5px;font-weight:700;padding:10px;cursor:pointer;word-break:break-all;}
-  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
-  .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:5px 0;}
-  .tab span{display:block;font-size:18px;margin-bottom:2px;}
-  .tab.on{color:var(--acc);}
-  .hidden{display:none!important;}
-  .promptBox{display:flex;flex-direction:column;gap:9px;}
-  .inp{background:#fff;border:1px solid var(--bd);border-radius:13px;font-size:14px;padding:13px;outline:none;}
-  .inp:focus{border-color:var(--acc);}
-  .sendRow{margin-top:12px;}
-  .filePill{background:#eef2fa;border:1px dashed #b9cbe8;border-radius:13px;color:#5560a0;font-size:13px;padding:13px;text-align:center;cursor:pointer;margin-top:8px;}
-  .backlink{color:var(--acc);font-size:13px;font-weight:600;cursor:pointer;display:inline-block;margin-bottom:8px;}
-</style>
-</head>
-<body>
-<div class="bar">
-  <div class="top">
-    <div class="logo">NB</div>
-    <div><div class="ttl">NeuroBot AI</div><div class="sub">генератор фото и стилей</div></div>
-    <button class="wallet" onclick="tab('profil')">💎 <span id="days">7 дн.</span></button>
-  </div>
-</div>
+_WEBAPP_DIR = os.path.dirname(os.path.abspath(__file__))
+_WEBAPP_FILE = os.path.join(_WEBAPP_DIR, "webapp.html")
+_ASSETS_DIR = os.path.join(_WEBAPP_DIR, "webapp_assets")
 
-<!-- Создать -->
-<div class="panel page" id="pg-create">
-  <div class="h2">Что создаём?</div>
-  <div class="row" onclick="openGen('photo')"><div class="ic c1">📸</div><div class="mt"><div class="t">Фото по описанию</div><div class="d">студийные фотосессии, аватарки и арты</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openGen('ephoto')"><div class="ic c2">🖼</div><div class="mt"><div class="t">Обработка вашего фото</div><div class="d">загрузи фото — применим стиль или задачу</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openGen('build')"><div class="ic c3">🧩</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">собери идеальный кадр по тапам</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openGen('word')"><div class="ic c4">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">реферат, договор или заявление за 5 сек</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="openGen('horo')"><div class="ic c5">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">прогноз, прожарка и совместимость</div></div><div class="arr">›</div></div>
-</div>
+_webapp_html_cache = None
 
-<!-- Тренды -->
-<div class="panel page hidden" id="pg-trends">
-  <div class="h2">Идеи и тренды <small>в один тап</small></div>
-  <div class="grid">
-    <div class="tr" onclick="trendLaunch('photo','Половинки лиц: одна половина real-фото, вторая — аниме, одна личность, лицо большая детализация')"><div class="pv g1">⚡<span class="lk">4.2K</span></div><div class="nm">Половинки лиц (До/После)</div><div class="tg">фото и арт</div></div>
-    <div class="tr" onclick="trendLaunch('photo','Селфи в зимнем заснеженном лесу, тёплый свитер, мягкий вечерний свет')"><div class="pv g2">⚡<span class="lk">7K</span></div><div class="nm">Селфи в зимнем лесу</div><div class="tg">фото и арт</div></div>
-    <div class="tr" onclick="trendLaunch('photo','Коллаж Y2K в стиле гламур, блёстки, ретро-техно эстетика')"><div class="pv g3">⚡<span class="lk">3.5K</span></div><div class="nm">Коллаж Y2K</div><div class="tg">тренды</div></div>
-    <div class="tr" onclick="trendLaunch('photo','Киберпанк-портрет, неоновый дождь, хром, футуризм')"><div class="pv g4">⚡<span class="lk">5.1K</span></div><div class="nm">Киберпанк-портрет</div><div class="tg">тренды</div></div>
-    <div class="tr" onclick="trendLaunch('photo','Аниме-аватарка, яркие волосы, большие глаза, кавай, студийный портрет')"><div class="pv g5">⚡<span class="lk">6.8K</span></div><div class="nm">Аниме-аватарка</div><div class="tg">фото и арт</div></div>
-    <div class="tr" onclick="trendLaunch('photo','Шуба и студийный портрет, глянец, мягкий свет, гламур')"><div class="pv g6">⚡<span class="lk">2.9K</span></div><div class="nm">Шуба и студийный портрет</div><div class="tg">тренды</div></div>
-  </div>
-</div>
 
-<!-- Конструктор -->
-<div class="panel page hidden" id="pg-build">
-  <div class="h2">Конструктор промптов <small>собери кадр по тапам</small></div>
-  <div class="steps">
-    <div class="st"><div class="q">1. Стиль</div><div class="tags">
-      <div class="tag" onclick="pick('style','Фотореализм',this)">Фотореализм</div>
-      <div class="tag" onclick="pick('style','Аниме',this)">Аниме</div>
-      <div class="tag" onclick="pick('style','Киберпанк',this)">Киберпанк</div>
-      <div class="tag" onclick="pick('style','3D Pixar',this)">3D Pixar</div>
-      <div class="tag" onclick="pick('style','Гламур Y2K',this)">Гламур Y2K</div>
-    </div></div>
-    <div class="st"><div class="q">2. Локация</div><div class="tags">
-      <div class="tag" onclick="pick('loc','Зимний лес',this)">Зимний лес</div>
-      <div class="tag" onclick="pick('loc','Ночной город',this)">Ночной город</div>
-      <div class="tag" onclick="pick('loc','Студия',this)">Студия</div>
-      <div class="tag" onclick="pick('loc','Космос',this)">Космос</div>
-    </div></div>
-    <div class="st"><div class="q">3. Свет</div><div class="tags">
-      <div class="tag" onclick="pick('light','Неон',this)">Неон</div>
-      <div class="tag" onclick="pick('light','Закат',this)">Закат</div>
-      <div class="tag" onclick="pick('light','Мягкий студийный',this)">Мягкий студийный</div>
-    </div></div>
-  </div>
-  <div class="build" id="build">🧩 Собери стиль, локацию и свет — получится готовый промпт</div>
-  <button class="big" id="buildBtn" onclick="sendBuild()">🚀 Сгенерировать</button>
-</div>
+def _load_webapp_html() -> str:
+    """Читает webapp.html из файла проекта (с кэшем по mtime)."""
+    global _webapp_html_cache
+    try:
+        with open(_WEBAPP_FILE, "r", encoding="utf-8") as f:
+            html = f.read()
+        _webapp_html_cache = html
+        return html
+    except Exception as exc:
+        logger.warning("webapp.html не прочитан: %s", exc)
+        return _webapp_html_cache or "<h1>Mini App недоступно</h1>"
 
-<!-- Профиль и Тарифы -->
-<div class="panel page hidden" id="pg-profil">
-  <div class="h2">Профиль и Тарифы</div>
-  <div class="card">
-    <div class="pl">Остаток подписки</div>
-    <div class="pv2" id="planTxt">—</div>
-    <div class="ref" onclick="copyRef()">👥 Реферальная ссылка · <span id="reflink">+3 дня за друга</span></div>
-  </div>
-  <div class="tarr">
-    <div class="tc"><div class="days">⚡ 7 дней</div><div class="pr" id="p7">99 ₽</div><button class="btn" onclick="pay('7d')">💳 Оплатить</button></div>
-    <div class="tc"><div class="days">🔥 30 дней</div><div class="pr" id="p30">249 ₽</div><button class="btn" onclick="pay('30d')">💳 Оплатить</button></div>
-    <div class="tc"><div class="days">👑 90 дней</div><div class="pr" id="p90">599 ₽</div><button class="btn" onclick="pay('90d')">💳 Оплатить</button></div>
-  </div>
-  <div class="payrow" id="payrow"><a class="pay" id="paylink" target="_blank" rel="noopener">Открыть оплату ЮKassa</a></div>
-</div>
-
-<div class="nav">
-  <div class="tab on" onclick="tab('create')"><span>✨</span>Создать</div>
-  <div class="tab" onclick="tab('trends')"><span>🔥</span>Тренды</div>
-  <div class="tab" onclick="tab('build')"><span>🧩</span>Конструктор</div>
-  <div class="tab" onclick="tab('profil')"><span>👤</span>Профиль</div>
-</div>
-
-<div class="panel page hidden" id="pg-launch">
-  <span class="backlink" onclick="closeLaunch()">← Назад</span>
-  <div class="promptBox">
-    <input class="inp" id="lp" style="display:none" placeholder="Опиши запрос..."/>
-    <div class="filePill" id="filePill" style="display:none" onclick="document.getElementById('file_input').click();">
-      📷 Загрузить фото (JPG/PNG)
-    </div>
-    <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile()"/>
-    <div class="filePill" id="file_nm"></div>
-    <button class="big" id="goBtn" onclick="go()">🚀 Создать в боте</button>
-  </div>
-</div>
-
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script>
-var tg = window.Telegram && window.Telegram.WebApp;
-if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#f4f7fb'); tg.setBackgroundColor('#f4f7fb'); }
-var init = (tg && tg.initDataUnsafe) || {};
-var T_USER = (init.user || {});
-var launchMode='photo';
-
-function post(payload, withFile){
-  var fd = new FormData();
-  fd.append('user_id', String(T_USER.id || 0));
-  for(var k in payload){ if(payload[k]!=null) fd.append(k, payload[k]); }
-  var fi=document.getElementById('file_input');
-  if(withFile && fi.files.length) fd.append('photo', fi.files[0]);
-  fetch('/api/webapp_run', {method:'POST', body: fd}).then(function(){ closeMe(); }).catch(function(){ closeMe(); });
-}
-function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 350); }
-
-function openGen(act){
-  if(act==='build'){ tab('build'); return; }
-  if(act==='horo'){ post({action:'horo', prompt:''}); return; }
-  launchMode=act;
-  document.getElementById('pg-launch').classList.remove('hidden');
-  document.getElementById('pg-create').classList.add('hidden');
-  var needFile = (act==='ephoto');
-  document.getElementById('lp').style.display = needFile ? 'none' : '';
-  document.getElementById('filePill').style.display = needFile ? '' : 'none';
-  document.getElementById('lp').placeholder = act==='word' ? 'Опиши документ...' : 'Опиши картинку...';
-  document.getElementById('goBtn').textContent = '🚀 Создать в боте';
-}
-function closeLaunch(){
-  document.getElementById('pg-launch').classList.add('hidden');
-  document.getElementById('pg-create').classList.remove('hidden');
-}
-function onFile(){
-  var fi=document.getElementById('file_input');
-  document.getElementById('file_nm').textContent = fi.files.length ? ('✅ '+fi.files[0].name) : 'выбери фото';
-}
-function go(){
-  var p=document.getElementById('lp').value.trim();
-  if(launchMode==='ephoto'){
-    var fi=document.getElementById('file_input');
-    if(fi.files.length) post({action:'ephoto', prompt:p}, true);
-    else alert('Загрузи фото сначала');
-    return;
-  }
-  if(launchMode==='photo') { if(!p){ alert('Опиши картинку'); return; } post({action:'photo', prompt:p}); }
-  if(launchMode==='word')  { if(!p){ alert('Опиши документ'); return; } post({action:'word', prompt:p}); }
-}
-function trendLaunch(act,prompt){
-  launchMode=act;
-  document.getElementById('pg-launch').classList.remove('hidden');
-  document.getElementById('pg-trends').classList.add('hidden');
-  document.getElementById('lp').style.display='';
-  document.getElementById('filePill').style.display='none';
-  document.getElementById('lp').value=prompt;
-  document.getElementById('goBtn').textContent='🚀 Создать в боте';
-}
-
-function pick(key,val,el){
-  var p=el.parentNode;
-  [].forEach.call(p.children,function(n){ n.classList.remove('on'); });
-  el.classList.add('on');
-  var parts=[];
-  document.querySelectorAll('.st').forEach(function(st){
-    var on=st.querySelector('.tag.on'); if(on) parts.push(on.textContent);
-  });
-  document.getElementById('build').textContent='🧩 '+parts.join(', ')+', высокая детализация';
-}
-function sendBuild(){
-  var txt=document.getElementById('build').textContent.replace(/^🧩 /,'');
-  if(txt.indexOf('Собери')===0){ alert('Выбери стиль, локацию и свет'); return; }
-  post({action:'photo', prompt:txt});
-}
-
-function tab(name){
-  var map={create:'pg-create',trends:'pg-trends',build:'pg-build',profil:'pg-profil'};
-  [].forEach.call(document.querySelectorAll('.page'),function(p){p.classList.add('hidden');});
-  document.getElementById(map[name]).classList.remove('hidden');
-  [].forEach.call(document.querySelectorAll('.tab'),function(t){t.classList.remove('on');});
-  document.querySelectorAll('.nav .tab').forEach(function(t){
-    if(t.textContent.indexOf(name)!==-1) t.classList.add('on');
-  });
-  if(name==='profil') loadProfile();
-}
-var cd=7;
-document.getElementById('days').textContent=cd+' дн.';
-
-function loadProfile(){
-  var base = T_USER.username ? 'https://t.me/'+T_USER.username : '';
-  if(base) document.getElementById('reflink').textContent=base;
-  try{
-    fetch('/api/webapp_pay?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
-      if(j.p7) document.getElementById('p7').textContent=j.p7+' ₽';
-      if(j.p30) document.getElementById('p30').textContent=j.p30+' ₽';
-      if(j.p90) document.getElementById('p90').textContent=j.p90+' ₽';
-      if(j.days){ document.getElementById('days').textContent=j.days+' дн.'; cd=j.days; }
-      if(j.status) document.getElementById('planTxt').textContent=j.status;
-    }).catch(function(){});
-  }catch(e){}
-}
-function copyRef(){ try{ tg.HapticFeedback && tg.HapticFeedback.impactOccurred('light');}catch(e){} }
-function pay(item){
-  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item)
-    .then(function(r){return r.json();})
-    .then(function(j){
-      if(j.confirmation_url){
-        var lk=document.getElementById('paylink');
-        lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽)';
-        document.getElementById('payrow').style.display='flex';
-      } else { alert('Оплата недоступна. Напиши в чат бота.'); }
-    }).catch(function(){ alert('Ошибка. Напиши в чат бота.'); });
-}
-</script>
-</body>
-</html>
-"""
 
 
 def _webapp_days(user_id: int) -> str:
-    cd = format_access_countdown(user_id or 0)
+    cd = format_access_countdown(user_id)
     if cd.get("active"):
         left = cd["text"]
-        # Извлекаем дни из текста "N дн. ..." если есть.
+        # Для короткого триала (1 день) показываем часы: "24 ч."
         try:
-            d = int(left.split(" ")[0])
-            return str(d)
+            if "дн." in left:
+                return left.split(" ")[0] + " дн."
         except Exception:
-            return left
-    return "7"
+            pass
+        # "5 ч. 12 мин." -> показываем часы
+        m = re.match(r"(\d+)\s*ч\b", left)
+        if m:
+            return m.group(1) + " ч."
+        return left or "7 дн."
+    return "0 ч."
 
 
 async def _webapp_handler(request):
-    """GET /webapp — отдаёт HTML-страницу Telegram Mini App."""
+    """GET / и /webapp — отдаёт HTML-страницу Telegram Mini App (из webapp.html)."""
     from aiohttp import web
-    return web.Response(text=_WEBAPP_PAGE, content_type="text/html")
+    html = _load_webapp_html()
+    # Подставляем актуальный остаток доступа, если передан user_id.
+    try:
+        uid = int(request.query.get("user_id", "0") or 0)
+    except Exception:
+        uid = 0
+    if uid:
+        days = _webapp_days(uid)
+        html = html.replace('id="days">7 дн.<', 'id="days">' + days + '<')
+        html = html.replace("document.getElementById('days').textContent = '7 дн.';",
+                            "document.getElementById('days').textContent = '" + days + "';")
+    return web.Response(text=html, content_type="text/html")
 
 
 async def _api_webapp_pay(request):
@@ -2290,9 +2044,17 @@ async def _api_webapp_run(request):
     if action == "ephoto":
         if photo_bytes:
             try:
-                await b.send_chat_action(chat_id=user_id, action="typing")
-                res = await _analyze_photo_bytes(photo_bytes, prompt or "обработай это фото")
-                await b.send_message(user_id, "🖼 **Обработка вашего фото:**\n\n" + (res or "Готово!"))
+                await b.send_chat_action(chat_id=user_id, action="upload_photo")
+                style = prompt or "studio glamour portrait"
+                img_bytes = await _style_user_photo(photo_bytes, style)
+                if img_bytes:
+                    await b.send_photo(chat_id=user_id,
+                                       photo=BufferedInputFile(img_bytes, filename="styled.jpg"),
+                                       caption="🖼 **Ваше стилизованное фото готово!**\nСтиль: " + style[:120])
+                else:
+                    # Резерв: хотя бы текстовый анализ фото.
+                    res = await _analyze_photo_bytes(photo_bytes, style)
+                    await b.send_message(user_id, "🖼 **Обработка вашего фото:**\n\n" + (res or "Готово!"))
             except Exception as exc:
                 logger.exception("webapp ephoto")
                 await b.send_message(user_id, "⚠️ Не удалось обработать фото.")
@@ -2360,6 +2122,30 @@ async def _analyze_photo_bytes(data: bytes, user_text: str = "") -> str:
         return "не удалось обработать изображение"
 
 
+async def _style_user_photo(data: bytes, style_prompt: str = "") -> bytes | None:
+    """Стилизует фото пользователя: сначала Vision-анализ, затем генерация
+    итогового стилизованного изображения через GigaChat/Pollinations.
+
+    Если генерация недоступна — возвращает None (вызывающий пришлёт текстовый разбор).
+    """
+    try:
+        if not data:
+            return None
+        # 1) Описываем внешность/композицию снимка через Vision (с безопасным fallback).
+        description = await _analyze_photo_bytes(
+            data, "Опиши внешность человека и композицию фото на английском, кратко (5-8 слов).")
+        if not description or "не удалось" in description:
+            description = "a person"
+        # 2) Объединяем описание + выбранный стиль тренда в ИИ-промпт.
+        built_en = f"{description.strip()}, {style_prompt or 'studio glamour portrait'}, highly detailed, photorealistic"
+        # 3) Генерируем итоговую стилизованную картинку.
+        img = await _gigachat_draw(built_en) or await _pollinations_draw(built_en)
+        return img
+    except Exception as exc:
+        logger.exception("style_user_photo error")
+        return None
+
+
 # ============================== ЮKASSA WEBHOOK (aiohttp) ==============================
 async def _yookassa_webhook(request):
     try:
@@ -2390,6 +2176,27 @@ async def _yookassa_webhook(request):
         return __import__("aiohttp.web", fromlist=["web"]).Response(text="error", status=500)
 
 
+async def _static_handler(request):
+    """GET /static/{filename} — отдаёт локальные превью из webapp_assets/."""
+    from aiohttp import web
+    filename = request.match_info.get("filename", "")
+    # защита от path traversal
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        return web.Response(status=404)
+    path = os.path.join(_ASSETS_DIR, filename)
+    if not os.path.isfile(path):
+        return web.Response(status=404)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return web.Response(status=404)
+    ctype = "image/jpeg"
+    if filename.endswith(".png"):
+        ctype = "image/png"
+    return web.Response(body=data, content_type=ctype)
+
+
 async def _start_yookassa_server():
     """Запускает aiohttp-сервер (WebApp + ЮKassa) прямо в текущем event loop.
 
@@ -2407,6 +2214,8 @@ async def _start_yookassa_server():
         app.router.add_get("/", _webapp_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
+        app.router.add_static("/static", _ASSETS_DIR)
+        app.router.add_get("/static/{filename}", _static_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
         app.router.add_post("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)

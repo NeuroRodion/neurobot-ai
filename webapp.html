@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
+<meta name="theme-color" content="#f4f7fb"/>
+<title>NeuroBot AI</title>
+<style>
+  :root{--bg:#f2f5fb;--card:#ffffff;--acc:#2f6bff;--accd:#1e4fd6;--txt:#0f172a;--mut:#6b7a99;--bd:#e6ecf7;--ok:#22c55e;--radius:18px;}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Inter','SF Pro Text',sans-serif;}
+  body{background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:96px;overscroll-behavior-y:contain;}
+  .bar{position:sticky;top:0;z-index:5;background:rgba(242,245,251,.92);backdrop-filter:blur(12px);padding:16px 16px 8px;}
+  .top{display:flex;align-items:center;gap:11px;}
+  .logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#2f6bff,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:12px;letter-spacing:.3px;box-shadow:0 6px 14px rgba(47,107,255,.3);}
+  .ttl{font-size:18px;font-weight:800;line-height:1.05;}
+  .sub{font-size:11.5px;color:var(--mut);margin-top:2px;}
+  .wallet{margin-left:auto;display:flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2f6bff,#4f7dff);border:none;color:#fff;font-size:13px;font-weight:700;padding:9px 14px;border-radius:22px;cursor:pointer;box-shadow:0 4px 14px rgba(47,107,255,.35);}
+  .panel{padding:0 16px;}
+  .h2{font-size:19px;font-weight:800;margin:20px 2px 12px;letter-spacing:-.2px;}
+  .h2 small{color:var(--mut);font-size:12px;font-weight:500;margin-left:6px;}
+  .row{background:var(--card);border:1px solid var(--bd);border-radius:var(--radius);display:flex;align-items:center;gap:14px;padding:15px 16px;margin-bottom:11px;cursor:pointer;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+  .row:active{transform:scale(.985);}
+  .ic{width:50px;height:50px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:23px;color:#fff;flex:none;}
+  .ic.c1{background:linear-gradient(135deg,#2f6bff,#5ba7ff);} .ic.c2{background:linear-gradient(135deg,#ff7a59,#ffb25c);}
+  .ic.c3{background:linear-gradient(135deg,#a65bff,#7bd0ff);} .ic.c4{background:linear-gradient(135deg,#2fc98a,#7be0c2);}
+  .ic.c5{background:linear-gradient(135deg,#ff5f8f,#ffb25c);}
+  .mt{flex:1} .t{font-weight:700;font-size:15px;} .d{color:var(--mut);font-size:12.5px;line-height:1.35;margin-top:2px;}
+  .arr{color:#bcc7db;font-size:20px;flex:none;}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .tr{background:var(--card);border:1px solid var(--bd);border-radius:18px;overflow:hidden;cursor:pointer;box-shadow:0 1px 3px rgba(15,23,42,.05);}
+  .tr:active{transform:scale(.96);}
+  .tr img{width:100%;height:150px;object-fit:cover;display:block;}
+  .tr .wrap{position:relative;}
+  .lk{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.38);backdrop-filter:blur(4px);color:#fff;font-size:11px;font-weight:700;border-radius:20px;padding:3px 9px;}
+  .tr .nm{font-size:13px;font-weight:700;padding:10px 12px 3px;}
+  .tr .tg{color:var(--mut);font-size:11px;padding:0 12px 12px;}
+  .steps{display:flex;flex-direction:column;gap:12px;}
+  .st{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:13px 15px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+  .q{font-size:13px;font-weight:800;color:var(--acc);margin-bottom:9px;}
+  .tags{display:flex;flex-wrap:wrap;gap:8px;}
+  .tag{background:#eef2fa;border:1px solid transparent;border-radius:22px;font-size:13px;padding:8px 14px;cursor:pointer;color:#33415e;}
+  .tag.on{background:#e8efff;border-color:var(--acc);color:var(--acc);font-weight:700;}
+  .build{background:var(--card);border:1px dashed #c3d1ee;border-radius:14px;color:#33415e;font-size:13px;line-height:1.5;margin-top:13px;padding:13px;min-height:42px;}
+  .big{width:100%;margin-top:13px;background:linear-gradient(135deg,var(--acc),var(--accd));border:none;border-radius:15px;color:#fff;font-size:15.5px;font-weight:800;padding:16px;cursor:pointer;box-shadow:0 8px 18px rgba(47,107,255,.3);}
+  .big:active{transform:scale(.98);} .big:disabled{opacity:.55;}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:var(--radius);padding:16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+  .pl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px;}
+  .pv2{font-size:18px;font-weight:800;}
+  .timer{display:flex;align-items:baseline;gap:8px;margin-top:4px;color:var(--mut);font-size:12.5px;}
+  .ref{background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:13px;font-weight:700;padding:12px;margin-top:12px;cursor:pointer;word-break:break-all;}
+  .tarr{display:flex;flex-direction:column;gap:11px;}
+  .tc{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:14px 15px;display:flex;align-items:center;gap:12px;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+  .tc .days{font-size:15px;font-weight:800;flex:1;} .tc .pr{font-size:15px;color:var(--acc);font-weight:800;}
+  .tc .btn{background:var(--acc);color:#fff;border:none;border-radius:12px;padding:10px 13px;font-size:12.5px;font-weight:700;cursor:pointer;flex:none;}
+  .payrow{display:none;align-items:center;gap:12px;margin-top:12px;}
+  .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:12.5px;font-weight:700;padding:11px;cursor:pointer;word-break:break-all;text-decoration:none;text-align:center;}
+  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-top:1px solid var(--bd);display:flex;padding:7px 4px calc(7px + env(safe-area-inset-bottom));}
+  .tab{flex:1;text-align:center;color:#9aa8c0;font-size:10px;font-weight:600;cursor:pointer;padding:6px 0;}
+  .tab span{display:block;font-size:20px;margin-bottom:2px;}
+  .tab.on{color:var(--acc);}
+  .hidden{display:none!important;}
+  .inp{background:#fff;border:1px solid var(--bd);border-radius:14px;font-size:14px;padding:14px;outline:none;width:100%;}
+  .inp:focus{border-color:var(--acc);}
+  .backlink{color:var(--acc);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-bottom:12px;}
+
+  /* Модальная карточка запуска */
+  .modal{position:fixed;inset:0;z-index:20;background:rgba(15,23,42,.5);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;}
+  .modal.open{display:flex;}
+  .sheet{background:var(--bg);width:100%;max-width:480px;max-height:92vh;overflow-y:auto;border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));}
+  .modal .backlink{margin-bottom:14px;}
+  .stylePreview{width:100%;height:210px;object-fit:cover;border-radius:16px;display:block;}
+  .styleTitle{font-size:17px;font-weight:800;margin-top:10px;}
+  .styleDesc{color:var(--mut);font-size:12.5px;margin:3px 0 12px;line-height:1.4;}
+  .uploadZone{border:2px dashed #b9cbe8;border-radius:16px;background:#eef4ff;color:#5560a0;text-align:center;padding:22px 12px;cursor:pointer;position:relative;overflow:hidden;}
+  .uploadZone .uzttl{font-size:15px;font-weight:700;}
+  .uploadZone .uzsub{font-size:12px;margin-top:4px;opacity:.7;}
+  .uploadZone.hasImg{display:flex;align-items:center;gap:12px;text-align:left;padding:12px;}
+  .uploadZone img.thumb{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;}
+  .uploadZone .thtxt{flex:1;}
+  .uploadZone .chg{color:var(--acc);font-weight:700;font-size:12px;}
+  .dropHint{display:flex;flex-direction:column;align-items:center;gap:8px;}
+  .field{margin-top:11px;}
+  .field label{display:block;font-size:12px;font-weight:700;color:var(--mut);margin-bottom:5px;}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="top">
+    <div class="logo">NB</div>
+    <div><div class="ttl">NeuroBot AI</div><div class="sub">генератор фото и стилей</div></div>
+    <button class="wallet" onclick="tab('profil')">💎 <span id="days">7 дн.</span></button>
+  </div>
+</div>
+
+<!-- Создать -->
+<div class="panel page" id="pg-create">
+  <div class="h2">Что создаём?</div>
+  <div class="row" onclick="openGen('photo')"><div class="ic c1">📸</div><div class="mt"><div class="t">Фото по описанию</div><div class="d">студийные фотосессии, аватарки и арты</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openStyleModal(null)"><div class="ic c2">🖼</div><div class="mt"><div class="t">Стилизация вашего фото</div><div class="d">загрузи фото и примени стиль</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="tab('build')"><div class="ic c3">🧩</div><div class="mt"><div class="t">Конструктор промптов</div><div class="d">собери идеальный кадр по тапам</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('word')"><div class="ic c4">📄</div><div class="mt"><div class="t">Документ Word (.docx)</div><div class="d">реферат, договор или заявление</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openGen('horo')"><div class="ic c5">🔮</div><div class="mt"><div class="t">Гороскоп и фишки</div><div class="d">прогноз, прожарка и совместимость</div></div><div class="arr">›</div></div>
+</div>
+
+<!-- Тренды -->
+<div class="panel page hidden" id="pg-trends">
+  <div class="h2">Идеи и тренды <small>в один тап</small></div>
+  <div class="grid" id="trendGrid"></div>
+</div>
+
+<!-- Конструктор -->
+<div class="panel page hidden" id="pg-build">
+  <div class="h2">Конструктор промптов <small>собери кадр по тапам</small></div>
+  <div class="steps">
+    <div class="st"><div class="q">1. Стиль</div><div class="tags">
+      <div class="tag" onclick="pick('style','Фотореализм',this)">Фотореализм</div>
+      <div class="tag" onclick="pick('style','Аниме',this)">Аниме</div>
+      <div class="tag" onclick="pick('style','Киберпанк',this)">Киберпанк</div>
+      <div class="tag" onclick="pick('style','3D Pixar',this)">3D Pixar</div>
+      <div class="tag" onclick="pick('style','Гламур Y2K',this)">Гламур Y2K</div>
+    </div></div>
+    <div class="st"><div class="q">2. Локация</div><div class="tags">
+      <div class="tag" onclick="pick('loc','Зимний лес',this)">Зимний лес</div>
+      <div class="tag" onclick="pick('loc','Ночной город',this)">Ночной город</div>
+      <div class="tag" onclick="pick('loc','Студия',this)">Студия</div>
+      <div class="tag" onclick="pick('loc','Космос',this)">Космос</div>
+    </div></div>
+    <div class="st"><div class="q">3. Свет</div><div class="tags">
+      <div class="tag" onclick="pick('light','Неон',this)">Неон</div>
+      <div class="tag" onclick="pick('light','Закат',this)">Закат</div>
+      <div class="tag" onclick="pick('light','Мягкий студийный',this)">Мягкий студийный</div>
+    </div></div>
+    <div class="st"><div class="q">Ваше фото (необязательно)</div>
+      <div class="uploadZone" id="buildUpload" onclick="document.getElementById('buildFile').click()">
+        <div class="dropHint"><span class="uzttl">📷 Прикрепить своё фото</span><span class="uzsub">улучшим по выбранным стилям</span></div>
+      </div>
+      <input type="file" id="buildFile" accept="image/*" style="display:none" onchange="onBuildFile(this)"/>
+    </div>
+  </div>
+  <div class="build" id="build">🧩 Собери стиль, локацию и свет — получится готовый промпт</div>
+  <button class="big" id="buildBtn" onclick="sendBuild()">🚀 Сгенерировать</button>
+</div>
+
+<!-- Профиль и Тарифы -->
+<div class="panel page hidden" id="pg-profil">
+  <div class="h2">Профиль и Тарифы</div>
+  <div class="card">
+    <div class="pl">Остаток подписки</div>
+    <div class="pv2" id="planTxt">—</div>
+    <div class="timer"><span id="timerTxt"></span></div>
+    <div class="ref" onclick="copyRef()">👥 Реферальная ссылка · <span id="reflink">+3 дня за друга</span></div>
+  </div>
+  <div class="tarr">
+    <div class="tc"><div class="days">⚡ 7 дней</div><div class="pr" id="p7">99 ₽</div><button class="btn" onclick="pay('7d')">💳 Оплатить</button></div>
+    <div class="tc"><div class="days">🔥 30 дней</div><div class="pr" id="p30">249 ₽</div><button class="btn" onclick="pay('30d')">💳 Оплатить</button></div>
+    <div class="tc"><div class="days">👑 90 дней</div><div class="pr" id="p90">599 ₽</div><button class="btn" onclick="pay('90d')">💳 Оплатить</button></div>
+  </div>
+  <div class="payrow" id="payrow"><a class="pay" id="paylink" target="_blank" rel="noopener">Открыть оплату ЮKassa</a></div>
+</div>
+
+<div class="nav">
+  <div class="tab on" onclick="tab('create')"><span>✨</span>Создать</div>
+  <div class="tab" onclick="tab('trends')"><span>🔥</span>Тренды</div>
+  <div class="tab" onclick="tab('build')"><span>🧩</span>Конструктор</div>
+  <div class="tab" onclick="tab('profil')"><span>👤</span>Профиль</div>
+</div>
+
+<!-- Модальная карточка запуска -->
+<div class="modal" id="modal">
+  <div class="sheet">
+    <span class="backlink" onclick="closeModal()">← Назад</span>
+    <img class="stylePreview" id="mPreview" src="" alt=""/>
+    <div class="styleTitle" id="mTitle"></div>
+    <div class="styleDesc" id="mDesc"></div>
+    <div class="uploadZone" id="uploadZone" onclick="document.getElementById('file_input').click()">
+      <div class="dropHint" id="dropHint"><span class="uzttl">📷 Нажмите, чтобы вставить ваше фото</span><span class="uzsub">JPG или PNG</span></div>
+    </div>
+    <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile(this)"/>
+    <div class="field"><label>Уточнение деталей (необязательно)</label>
+      <input class="inp" id="lp" placeholder="Например: мягкий свет, улыбка, тёплые тона..."/>
+    </div>
+    <button class="big" id="goBtn" onclick="go()">🚀 Сгенерировать в боте</button>
+  </div>
+</div>
+
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+var tg = window.Telegram && window.Telegram.WebApp;
+if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#f2f5fb'); tg.setBackgroundColor('#f2f5fb'); }
+var init = (tg && tg.initDataUnsafe) || {};
+var T_USER = (init.user || {});
+var launchMode='ephoto';
+var activeTrend = null;
+var userPhotoFile = null;
+var buildPhotoFile = null;
+
+var TRENDS = [
+  {style:'ephoto',  img:'/static/preview_1.jpg', name:'Половинки лиц (До/После)', pop:'4.2K', tag:'фото и арт', prompt:'half real photo / half anime, same face', desc:'Та же личность: одна половина реальная, вторая — аниме.'},
+  {style:'ephoto',  img:'/static/preview_2.jpg', name:'Селфи в зимнем лесу', pop:'7K', tag:'фото и арт', prompt:'selfie in snowy winter forest, warm sweater, soft light', desc:'Уютное селфи на фоне заснеженного леса.'},
+  {style:'ephoto',  img:'/static/preview_3.jpg', name:'Студийный гламур Y2K', pop:'3.5K', tag:'тренды', prompt:'studio glam Y2K collage, sparkles, retro', desc:'Глянец и блёстки в стиле 2000-х.'},
+  {style:'ephoto',  img:'/static/preview_4.jpg', name:'Киберпанк-портрет', pop:'5.1K', tag:'тренды', prompt:'cyberpunk portrait, neon rain, chrome, futuristic', desc:'Неоновый футуризм и хром.'},
+  {style:'ephoto',  img:'/static/preview_5.jpg', name:'Аниме-аватарка', pop:'6.8K', tag:'фото и арт', prompt:'anime avatar, bright hair, big eyes, kawaii', desc:'Яркая аниме-версия вашего фото.'},
+  {style:'ephoto',  img:'/static/preview_6.jpg', name:'Зимний портрет в шубе', pop:'2.9K', tag:'тренды', prompt:'winter portrait in fur coat, studio, glamour', desc:'Настоящая зимняя съёмка в шубе.'}
+];
+
+function renderTrends(){
+  var g=document.getElementById('trendGrid');
+  if(g.children.length) return;
+  TRENDS.forEach(function(t,i){
+    var c=document.createElement('div'); c.className='tr';
+    c.onclick=function(){ openStyleModal(t); };
+    c.innerHTML='<div class="wrap"><img src="'+t.img+'" alt="'+t.name+'"/><span class="lk">⚡ '+t.pop+'</span></div><div class="nm">'+t.name+'</div><div class="tg">'+t.tag+'</div>';
+    g.appendChild(c);
+  });
+}
+
+function post(payload, withFile){
+  var fd=new FormData();
+  fd.append('user_id', String(T_USER.id||0));
+  for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
+  var f = withFile ? (userPhotoFile || buildPhotoFile) : null;
+  if(f) fd.append('photo', f);
+  fetch('/api/webapp_run',{method:'POST',body:fd}).then(function(){ closeMe(); }).catch(function(){ closeMe(); });
+}
+function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} }, 350); }
+
+function openStyleModal(t){
+  activeTrend = t;
+  // модалка поверх любой вкладки (не переключаем страницу)
+  document.getElementById('uploadZone').style.display='';
+  document.getElementById('file_input').style.display='none';
+  if(t && t.img){
+    document.getElementById('mPreview').src = t.img;
+    document.getElementById('mPreview').style.display='block';
+    document.getElementById('mTitle').textContent = t.name;
+    document.getElementById('mDesc').textContent = t.desc || 'Примени стиль к своему фото — получится результат как на превью.';
+  } else {
+    document.getElementById('mPreview').style.display='none';
+    document.getElementById('mTitle').textContent = 'Стилизация вашего фото';
+    document.getElementById('mDesc').textContent = 'Загрузи своё фото и выбери стиль — я обработаю и пришлю результат.';
+  }
+  resetUpload();
+  document.getElementById('lp').value='';
+  launchMode = (t && t.style) ? t.style : 'ephoto';
+  document.getElementById('modal').classList.add('open');
+}
+function closeModal(){
+  document.getElementById('modal').classList.remove('open');
+  // вернуть на последнюю вкладку
+}
+function resetUpload(){
+  userPhotoFile=null;
+  document.getElementById('dropHint').classList.remove('hidden');
+  document.getElementById('uploadZone').classList.remove('hasImg');
+  document.getElementById('uploadZone').querySelector('.chg') && document.getElementById('uploadZone').removeChild(document.getElementById('uploadZone').querySelector('.thumb'));
+  var oldTh=document.querySelector('#uploadZone .thumb'); if(oldTh) oldTh.remove();
+  var oldTx=document.querySelector('#uploadZone .thtxt'); if(oldTx) oldTx.remove();
+}
+function onFile(input){
+  var f=input.files[0]; if(!f){ return; }
+  userPhotoFile=f;
+  var zone=document.getElementById('uploadZone');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    zone.classList.add('hasImg');
+    var h=document.getElementById('dropHint'); h.classList.add('hidden'); h.style.display='none';
+    var oldTh=zone.querySelector('.thumb'); if(oldTh) oldTh.remove();
+    var oldTx=zone.querySelector('.thtxt'); if(oldTx) oldTx.remove();
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt';
+    tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">нажмите, чтобы заменить</div>';
+    zone.appendChild(th); zone.appendChild(tx);
+  };
+  rd.readAsDataURL(f);
+}
+function onBuildFile(input){
+  var f=input.files[0]; if(!f)return;
+  buildPhotoFile=f;
+  var z=document.getElementById('buildUpload');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg'); z.style.display='flex';
+    var dh=z.querySelector('.dropHint'); if(dh){dh.style.display='none';}
+    var oldTh=z.querySelector('.thumb'); if(oldTh)oldTh.remove();
+    var oldTx=z.querySelector('.thtxt'); if(oldTx)oldTx.remove();
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt';
+    tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
+  };
+  rd.readAsDataURL(f);
+}
+
+function openGen(act){
+  if(act==='build'){ tab('build'); return; }
+  if(act==='horo'){ post({action:'horo'},false); return; }
+  if(act==='word'){ openWordModal(); return; }
+  if(act==='photo'){ openPhotoPrompt(); return; }
+}
+
+function openWordModal(){
+  activeTrend=null; launchMode='word';
+  document.getElementById('mPreview').style.display='none';
+  document.getElementById('mTitle').textContent='Документ Word (.docx)';
+  document.getElementById('mDesc').textContent='Опиши, какой документ нужен — соберу за 5 сек.';
+  document.getElementById('uploadZone').style.display='none';
+  document.getElementById('lp').placeholder='Опиши документ: реферат, договор, заявление...';
+  document.getElementById('modal').classList.add('open');
+}
+function openPhotoPrompt(){
+  activeTrend=null; launchMode='photo';
+  document.getElementById('mPreview').style.display='none';
+  document.getElementById('mTitle').textContent='Фото по описанию';
+  document.getElementById('mDesc').textContent='Опиши картинку — сгенерирую арт по тексту.';
+  document.getElementById('uploadZone').style.display='none';
+  document.getElementById('lp').placeholder='Опиши картинку...';
+  document.getElementById('modal').classList.add('open');
+}
+
+function go(){
+  var p=document.getElementById('lp').value.trim();
+  if(launchMode==='ephoto'){
+    var f=userPhotoFile;
+    if(!f){ alert('Сначала вставьте ваше фото'); return; }
+    var stylePrompt = activeTrend ? activeTrend.prompt : '';
+    var full = (p ? p : '') + (stylePrompt ? (' | стиль: '+stylePrompt) : '');
+    post({action:'ephoto', prompt:full}, true);
+  } else if(launchMode==='photo'){
+    if(!p){ alert('Опишите картинку'); return; }
+    post({action:'photo', prompt:p}, false);
+  } else if(launchMode==='word'){
+    if(!p){ alert('Опишите документ'); return; }
+    post({action:'word', prompt:p}, false);
+  }
+}
+
+function pick(key,val,el){
+  var p=el.parentNode;
+  [].forEach.call(p.children,function(n){ n.classList.remove('on'); });
+  el.classList.add('on');
+  var parts=[];
+  document.querySelectorAll('#pg-build .st .tag.on').forEach(function(t){ parts.push(t.textContent); });
+  document.getElementById('build').textContent='🧩 '+parts.join(', ')+', высокая детализация';
+}
+function sendBuild(){
+  var txt=document.getElementById('build').textContent.replace(/^🧩 /,'');
+  if(txt.indexOf('Собери')===0){ alert('Выберите стиль, локацию и свет'); return; }
+  if(buildPhotoFile){ userPhotoFile=buildPhotoFile; post({action:'ephoto', prompt:txt}, true); }
+  else post({action:'photo', prompt:txt}, false);
+}
+
+function tab(name){
+  renderTrends();
+  var map={create:'pg-create',trends:'pg-trends',build:'pg-build',profil:'pg-profil'};
+  [].forEach.call(document.querySelectorAll('.page'),function(p){p.classList.add('hidden');});
+  document.getElementById(map[name]).classList.remove('hidden');
+  [].forEach.call(document.querySelectorAll('.tab'),function(t){t.classList.remove('on');});
+  document.querySelectorAll('.nav .tab').forEach(function(t){
+    if(t.textContent.indexOf(name)!==-1) t.classList.add('on');
+  });
+  if(name==='profil') loadProfile();
+}
+
+function loadProfile(){
+  var base = T_USER.username ? 'https://t.me/'+T_USER.username : '';
+  if(base) document.getElementById('reflink').textContent=base;
+  try{
+    fetch('/api/webapp_pay?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
+      if(j.p7) document.getElementById('p7').textContent=j.p7+' ₽';
+      if(j.p30) document.getElementById('p30').textContent=j.p30+' ₽';
+      if(j.p90) document.getElementById('p90').textContent=j.p90+' ₽';
+      if(j.days){ document.getElementById('days').textContent=j.days+' дн.'; }
+      if(j.status) document.getElementById('planTxt').textContent=j.status;
+      if(j.until){ var dt=new Date(j.until); document.getElementById('timerTxt').textContent='до '+dt.toLocaleString('ru-RU'); }
+    }).catch(function(){});
+  }catch(e){}
+}
+function copyRef(){ try{ tg.HapticFeedback && tg.HapticFeedback.impactOccurred('light');}catch(e){} }
+function pay(item){
+  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item)
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(j.confirmation_url){
+        var lk=document.getElementById('paylink');
+        lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽) — ЮKassa';
+        document.getElementById('payrow').style.display='flex';
+      } else { alert('Оплата недоступна. Напиши в чат бота.'); }
+    }).catch(function(){ alert('Ошибка оплаты. Напиши в чат бота.'); });
+}
+document.getElementById('days').textContent = '7 дн.';
+</script>
+</body>
+</html>
