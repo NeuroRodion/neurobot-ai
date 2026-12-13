@@ -2570,23 +2570,29 @@ async def _describe_person_for_style(data: bytes) -> str:
 
 
 async def _style_user_photo(data: bytes, style_prompt: str = "") -> bytes | None:
-    """Идеальная стилизация фото: Vision-анализ внешности → генерация нового образа.
+    """Идеальная стилизация фото: генерация нового кадра по стилю + перенос лица пользователя.
 
-    Сначала детально описываем человека на снимке, затем объединяем с выбранным
-    стилем/трендом и генерируем фотореалистичный портрет в новом образе.
+    ВСЕГДА генерируем свежий кадр строго по выбранному пользователем стилю и накладываем
+    на него лицо пользователя (через цепочку HF-переноса лица). Никогда не подставляем
+    чужую обложку/превью вместо генерации.
     """
     try:
         if not data:
             return None
+        style = style_prompt or "studio glamour portrait"
+        # Свежий кадр по стилю + перенос лица пользователя на него.
+        result = await _transfer_face_identity(data, style)
+        if result:
+            return result
+        # Резерв (только если перенос лица полностью не удался): генерируем образ по описанию стиля.
         description = await _describe_person_for_style(data)
         if not description or "не удалось" in description:
             description = "a person"
-        full_style = _enhance_prompt(style_prompt or "studio glamour portrait")
+        full_style = _enhance_prompt(style)
         built = f"{description.strip()}, {full_style}"
         img = await _generate_image_bytes(built)
         if img:
             return img
-        # Резерв: хотя бы текстовый разбор (для сбоя генерации).
         return None
     except Exception as exc:
         logger.exception("style_user_photo error")
@@ -2934,8 +2940,8 @@ async def _fal_face_transfer(user_photo: bytes, style_prompt: str) -> bytes | No
 async def _hf_space_stage(author: str, name: str) -> str | None:
     """Возвращает стадию Hugging Face Space ('RUNNING_BUILDING'/'RUNNING'/'PAUSED'/'SLEEPING'/...) или None.
 
-    Таймаут 10с. Если Space спит или недоступен — вернём стадию/None, чтобы
-    мгновенно перейти к следующему Space, не тратя время на пробуждение.
+    Таймаут 3с — чтобы проверка статуса не съедала бюджет генерации. Если Space спит
+    или недоступен — вернём стадию/None и мгновенно перейдём к следующему Space.
     """
     import json as _json
     try:
@@ -2943,7 +2949,7 @@ async def _hf_space_stage(author: str, name: str) -> str | None:
         headers = {}
         if HF_TOKEN:
             headers["Authorization"] = f"Bearer {HF_TOKEN}"
-        async with httpx.AsyncClient(timeout=10.0, verify=SSL_CONTEXT, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=3.0, verify=SSL_CONTEXT, headers=headers) as client:
             resp = await client.get(url)
             if resp.status_code == 200:
                 data = _json.loads(resp.text)
@@ -2967,48 +2973,81 @@ async def _gradio_swap(space: str, source_face: bytes, target_img: bytes, timeou
     """Вызывает gradio Space переноса лица, пробуя разные сигнатуры.
 
     source_face — лицо пользователя, target_img — сгенерированный образ.
+    Файлы пишем во временные .jpg и передаём СТРОГО через handle_file(path) —
+    без этого gradio_client отклоняет сырые байты и лицо не переносится.
     Возвращает байты готового фото или None (Space спит/сбой/не тот API).
     """
     try:
-        from gradio_client import Client  # type: ignore
-        import io as _io
+        from gradio_client import Client, handle_file  # type: ignore
+        import tempfile as _tmp
+
+        # Пишем входные кадры в временные файлы.
+        face_path = os.path.join(_tmp.gettempdir(), f"hfs_face_{uuid.uuid4().hex[:8]}.jpg")
+        target_path = os.path.join(_tmp.gettempdir(), f"hfs_target_{uuid.uuid4().hex[:8]}.jpg")
+        with open(face_path, "wb") as f:
+            f.write(source_face)
+        with open(target_path, "wb") as f:
+            f.write(target_img)
+
+        def _cleanup():
+            for p in (face_path, target_path):
+                try:
+                    if os.path.exists(p):
+                        os.remove(p)
+                except Exception:
+                    pass
 
         def _read_result(res) -> bytes | None:
-            if isinstance(res, str) and os.path.isfile(res):
-                with open(res, "rb") as f:
-                    return f.read()
+            # res может быть str-путём к файлу, dict {'path':...} либо списком.
+            candidates = []
+            if isinstance(res, str):
+                candidates = [res]
+            elif isinstance(res, dict):
+                candidates = [res.get("path") or res.get("image") or res.get("url")]
+            elif isinstance(res, (list, tuple)):
+                for it in res:
+                    if isinstance(it, str):
+                        candidates.append(it)
+                    elif isinstance(it, dict):
+                        candidates.append(it.get("path"))
+            for c in candidates:
+                if c and isinstance(c, str) and os.path.isfile(c):
+                    try:
+                        with open(c, "rb") as f:
+                            return f.read()
+                    except Exception:
+                        continue
             return None
 
         async def _call(face_first: bool):
             c = Client(space, hf_token=HF_TOKEN or None)
-            # Пробуем /predict и распространённые сигнатуры.
-            attempts = [
-                ("/predict", [source_face, target_img] if face_first else [target_img, source_face]),
-                ("/predict", [source_face, target_img] if face_first else [target_img, source_face]),
-            ]
-            last = None
-            for api_name, args in attempts:
-                try:
-                    res = c.predict(*args, api_name=api_name)
-                    r = _read_result(res)
-                    if r:
-                        return r
-                    last = r
-                except Exception as exc:
-                    logger.debug("gradio %s %s arg-order%s: %s", space, api_name, face_first, exc)
-            return last
+            fh = handle_file(face_path)   # лицо пользователя
+            th = handle_file(target_path)  # сгенерированный образ
+            arg0 = (fh, th) if face_first else (th, fh)
+            res = c.predict(*arg0, api_name="/predict")
+            return _read_result(res)
 
-        # Сначала стандартный порядок, затем обратный — вдруг Space ждёт лицо в другом поле.
-        for face_first in (True, False):
+        # Пробуем обе позиции аргументов (вдруг Space ждёт лицо в другом поле).
+        result = None
+        try:
+            img = await asyncio.wait_for(_call(True), timeout=timeout)
+            if img:
+                result = img
+        except asyncio.TimeoutError:
+            logger.warning("face-transfer %s: таймаут %ss, перехожу дальше", space, timeout)
+        except Exception as exc:
+            logger.debug("face-transfer %s order1: %s", space, exc)
+        if not result:
             try:
-                img = await asyncio.wait_for(_call(face_first), timeout=timeout)
+                img = await asyncio.wait_for(_call(False), timeout=timeout)
                 if img:
-                    return img
+                    result = img
             except asyncio.TimeoutError:
-                logger.warning("face-transfer %s: таймаут %ss, перехожу дальше", space, timeout)
+                logger.warning("face-transfer %s: таймаут %ss (reverse), перехожу дальше", space, timeout)
             except Exception as exc:
-                logger.warning("face-transfer %s: error %s", space, exc)
-        return None
+                logger.debug("face-transfer %s order2: %s", space, exc)
+        _cleanup()
+        return result
     except Exception as exc:
         logger.warning("gradio_swap init error %s: %s", space, exc)
         return None
@@ -3039,26 +3078,38 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
             return None
 
         # 2) Цепочка бесплатных HF Spaces переноса лица.
+        #    Лимит: весь перебор <= 15с. Статус проверяется за <=3с, берём не более 2
+        #    активных Space, predict <=10с. При успехе — живая текстура кожи.
         spaces = []
-        if HF_FACE_SPACE:
+        if HF_FACE_SPACE and "/" in HF_FACE_SPACE:
             spaces.append(HF_FACE_SPACE)
         spaces += ["tonyassi/face-swap", "felixrosberg/face-swap",
                    "hysts/ControlNet-v1-1", "yanze/PuLID-FLUX"]
 
+        total_deadline = time.time() + 15.0
+        tried_running = 0  # сколько Space реально вызвали (prepare <=2)
         for space in spaces:
+            if time.time() >= total_deadline:
+                break
             parts = space.split("/")
             if len(parts) == 2:
                 stage = await _hf_space_stage(parts[0], parts[1])
                 if not _space_is_ready(stage):
                     logger.info("face-transfer %s: Space не активен (stage=%s), пропуск", space, stage)
                     continue
-            swapped = await _gradio_swap(space, user_photo, img, timeout=10.0)
+            if tried_running >= 2:
+                logger.info("face-transfer: достигнут лимит 2 активных Space, стоп")
+                break
+            remaining = max(1.0, total_deadline - time.time())
+            swapped = await _gradio_swap(space, user_photo, img, timeout=min(10.0, remaining))
+            tried_running += 1
             if swapped:
                 logger.info("face-transfer: OK через %s", space)
                 return _apply_natural_skin_finish(swapped)
 
         # 3) Резерв: фото в стиле + повышение резкости лица.
-        logger.warning("face-transfer: ни один HF Space не сработал, применяю локальный UnsharpMask")
+        logger.warning("face-transfer: ни один HF Space не сработал за %ss, применяю локальный UnsharpMask",
+                       15.0 - max(0.0, total_deadline - time.time()))
         return _apply_natural_skin_finish(await _sharp_face_fallback(img))
     except Exception as exc:
         logger.exception("face transfer error")
