@@ -117,7 +117,8 @@ def init_db():
                   "trial_warned INTEGER DEFAULT 0, trial_warned_24h INTEGER DEFAULT 0, "
                   "trial_expired_notified INTEGER DEFAULT 0, gender TEXT DEFAULT '', "
                   "is_banned INTEGER DEFAULT 0, ref_by INTEGER, ref_count INTEGER DEFAULT 0, "
-                  "created_at TEXT, last_active_at TEXT, ui_state TEXT)")
+                  "created_at TEXT, last_active_at TEXT, ui_state TEXT, "
+                  "gens_left INTEGER)")
         c.execute("CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                   "user_id INTEGER, text TEXT, created_at TEXT)")
@@ -198,6 +199,95 @@ def is_admin(user_id) -> bool:
     return candidate in ADMIN_IDS
 
 
+# ============================== МОНЕТЫ / БАЛАНС ГЕНЕРАЦИЙ ==============================
+# Блокировка параллельных генераций одного пользователя (защита от двойного нажатия).
+_ACTIVE_GEN_USERS: set = set()
+
+
+def _ensure_gens_left_col():
+    """Добавляет колонку gens_left в таблицу users, если её ещё нет."""
+    try:
+        with db() as conn:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            if "gens_left" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN gens_left INTEGER")
+    except Exception as exc:
+        logger.warning("gens_left column: %s", exc)
+
+
+def _normalize_unpaid_gens_left():
+    """При старте: всем неоплаченным пользователям без покупок, у кого gens_left больше 1 или NULL,
+    ставим gens_left = 1 (таких, кому не начисляли коины ни разу)."""
+    try:
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET gens_left = 1 "
+                "WHERE COALESCE(gens_left, 0) > 1 AND user_id NOT IN "
+                "(SELECT DISTINCT user_id FROM payments WHERE status='succeeded')"
+            )
+            conn.execute(
+                "UPDATE users SET gens_left = 1 WHERE gens_left IS NULL"
+            )
+    except Exception as exc:
+        logger.warning("normalize gens_left: %s", exc)
+
+
+def spend_gen(user_id: int) -> int:
+    """Атомарно списывает 1 генерацию (коин) с пользователя.
+
+    Для админов списание не производится. Возвращает НОВЫЙ остаток после записи,
+    либо 0, если списать нельзя (коины закончились или записи обновления нет).
+    """
+    if is_admin(user_id):
+        try:
+            u = get_user_by_id(user_id)
+            return int(u.get("gens_left") if u.get("gens_left") is not None else 0)
+        except Exception:
+            return -1
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "UPDATE users SET gens_left = gens_left - 1 "
+                "WHERE user_id = ? AND COALESCE(gens_left, 0) > 0",
+                (user_id,),
+            )
+            if cur.rowcount == 0:
+                return 0
+            row = conn.execute("SELECT gens_left FROM users WHERE user_id=?", (user_id,)).fetchone()
+            return int(row["gens_left"]) if row and row["gens_left"] is not None else 0
+    except Exception as exc:
+        logger.warning("spend_gen: %s", exc)
+        return 0
+
+
+def _gen_lock(user_id: int) -> bool:
+    """Возвращает True, если удалось захватить блокировку генерации для user_id."""
+    if is_admin(user_id):
+        return True
+    if user_id in _ACTIVE_GEN_USERS:
+        return False
+    _ACTIVE_GEN_USERS.add(user_id)
+    return True
+
+
+def _gen_unlock(user_id: int) -> None:
+    _ACTIVE_GEN_USERS.discard(user_id)
+
+
+TARIFF_END_MSG = "⚠️ Ваш тариф закончился, оплатите пакет генераций, чтобы продолжить!"
+
+
+def tariff_packs_inline() -> InlineKeyboardMarkup:
+    """Кнопки пакетов генераций для сообщения «тариф закончился»."""
+    rows = [
+        [InlineKeyboardButton(text="10 ✦ — 199 ₽", callback_data="buy:pack_10")],
+        [InlineKeyboardButton(text="30 ✦ — 449 ₽", callback_data="buy:pack_30"),
+         InlineKeyboardButton(text="75 ✦ — 890 ₽", callback_data="buy:pack_75")],
+        [InlineKeyboardButton(text="200 ✦ — 1 790 ₽", callback_data="buy:pack_200")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def get_user_by_id(user_id: int) -> Optional[dict]:
     try:
         with db() as conn:
@@ -217,8 +307,8 @@ def get_or_create_user(user_id: int, username: str = "", first_name: str = "") -
             is_new = True
             trial_until = (now + timedelta(days=TRIAL_DAYS)).isoformat()
             conn.execute(
-                "INSERT INTO users (user_id, username, first_name, plan, trial_until, created_at, last_active_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (user_id, username, first_name, plan, trial_until, created_at, last_active_at, gens_left) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                 (user_id, username, first_name, "trial", trial_until, now_iso, now_iso),
             )
             row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
@@ -1456,6 +1546,17 @@ async def on_text(message: Message):
 
     # Ожидание промпта для картинки.
     if wait == "draw_prompt":
+        # Железное списание коина ДО генерации (кроме админа).
+        if not _gen_lock(uid):
+            await message.answer("⏳ Вы уже генерируете изображение. Подождите завершения и попробуйте снова.")
+            return
+        try:
+            new_gens = spend_gen(uid)
+            if new_gens <= 0 and not is_admin(uid):
+                await message.answer(TARIFF_END_MSG, reply_markup=tariff_packs_inline())
+                return
+        finally:
+            _gen_unlock(uid)
         _set_ui_state(uid, None)
         await message.answer("🎨 Рисую, пару секунд...")
         async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
@@ -1611,6 +1712,17 @@ async def on_text(message: Message):
     # Рисование картинок прямо в чате: «нарисуй...» и т.п.
     draw_prompt = _detect_draw(text)
     if draw_prompt:
+        # Железное списание коина ДО генерации (кроме админа).
+        if not _gen_lock(uid):
+            await message.answer("⏳ Вы уже генерируете изображение. Подождите завершения и попробуйте снова.")
+            return
+        try:
+            new_gens = spend_gen(uid)
+            if new_gens <= 0 and not is_admin(uid):
+                await message.answer(TARIFF_END_MSG, reply_markup=tariff_packs_inline())
+                return
+        finally:
+            _gen_unlock(uid)
         await message.answer("🎨 Рисую, пару секунд...")
         async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
             img = await _gigachat_draw(draw_prompt) or await _pollinations_draw(draw_prompt)
@@ -2298,10 +2410,33 @@ async def _api_webapp_run(request):
             logger.warning("webapp_run no-access msg: %s", exc)
         return web.json_response({"ok": False, "needs_pay": True})
 
+    # Железное списание коина ДО старта фоновой задачи (кроме админа).
+    # Блокируем параллельные запросы от одного user_id (защита от двойного нажатия).
+    new_gens = None
+    if action != "horo":
+        if not _gen_lock(user_id):
+            return web.json_response({"ok": False, "error": "busy",
+                                      "message": "⏳ Вы уже генерируете. Подождите завершения."})
+        try:
+            new_gens = spend_gen(user_id)
+        finally:
+            _gen_unlock(user_id)
+        if new_gens <= 0 and not is_admin(user_id):
+            try:
+                await bot.send_message(user_id, TARIFF_END_MSG, reply_markup=tariff_packs_inline())
+            except Exception as exc:
+                logger.warning("webapp_run limit msg: %s", exc)
+            return web.json_response({"ok": False, "limit_reached": True, "gens_left": 0,
+                                      "message": TARIFF_END_MSG})
+
     job_id = _new_job_id()
     _JOBS[job_id] = {"status": "running"}
     _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type))
-    return web.json_response({"ok": True, "job_id": job_id})
+    gens_resp = new_gens if (action != "horo" and not is_admin(user_id)) else None
+    resp = {"ok": True, "job_id": job_id}
+    if gens_resp is not None:
+        resp["gens_left"] = gens_resp
+    return web.json_response(resp)
 
 
 async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, genre="", track_type=""):  # type: ignore[no-untyped-def]
@@ -2523,6 +2658,22 @@ async def _api_webapp_email(request):
     return web.json_response({"ok": True, "email": email})
 
 
+async def _api_webapp_promo(request):
+    """POST /api/webapp_promo — активация промокода из Mini App."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", 0) or 0)
+        code = (body.get("code", "") or "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    if not user_id or not code:
+        return web.json_response({"ok": False, "error": "bad_code"}, status=400)
+    msg = apply_promocode(user_id, code)
+    ok = "активирован" in msg.lower() or "начислено" in msg.lower()
+    return web.json_response({"ok": ok, "message": msg})
+
+
 def _admin_allowed(user_id: int) -> bool:
     """Только владелец бота видит админ-панель обложек."""
     try:
@@ -2673,10 +2824,26 @@ async def _api_webapp_edit_photo(request):
     # Формат кадра.
     size = {"3:4": (768, 1024), "9:16": (720, 1280), "1:1": (1024, 1024), "16:9": (1280, 720)}.get(fmt, (768, 1024))
 
+    # Железное списание коина ДО старта фоновой задачи (кроме админа) + блокировка.
+    if not _gen_lock(user_id):
+        return web.json_response({"ok": False, "error": "busy",
+                                  "message": "⏳ Вы уже генерируете. Подождите завершения."})
+    try:
+        new_gens = spend_gen(user_id)
+    finally:
+        _gen_unlock(user_id)
+    if new_gens <= 0 and not is_admin(user_id):
+        try:
+            await bot.send_message(user_id, TARIFF_END_MSG, reply_markup=tariff_packs_inline())
+        except Exception as exc:
+            logger.warning("webapp_edit limit msg: %s", exc)
+        return web.json_response({"ok": False, "limit_reached": True, "gens_left": 0,
+                                  "message": TARIFF_END_MSG})
+
     job_id = _new_job_id()
     _JOBS[job_id] = {"status": "running"}
     _start_job(job_id, _run_edit_task(user_id, photo_bytes, style, size, action_word))
-    return web.json_response({"ok": True, "job_id": job_id})
+    return web.json_response({"ok": True, "job_id": job_id, "gens_left": new_gens})
 
 
 async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_word: str):  # type: ignore[no-untyped-def]
@@ -2825,7 +2992,13 @@ async def _yookassa_webhook(request):
             user_id = int(meta.get("user_id", "0") or 0)
             item_type = meta.get("item_type", "")
             amount = int(float(obj.get("amount", {}).get("value", "0") or "0"))
-            if item_type in ITEM_DAYS:
+            if item_type.startswith("pack_"):
+                # Пакет генераций: начисляем коины (gens_left).
+                coins = {"pack_10": 10, "pack_30": 30, "pack_75": 75, "pack_200": 200}.get(item_type, 0)
+                with db() as conn:
+                    conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + ? WHERE user_id=?",
+                                 (coins, user_id))
+            elif item_type in ITEM_DAYS:
                 grant_subscription(user_id, ITEM_DAYS[item_type])
             with db() as conn:
                 conn.execute("UPDATE payments SET status='succeeded' WHERE payment_id=?",
@@ -2893,6 +3066,7 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)
         app.router.add_post("/api/webapp_review", _api_webapp_review)
         app.router.add_post("/api/webapp_email", _api_webapp_email)
+        app.router.add_post("/api/webapp_promo", _api_webapp_promo)
         app.router.add_post("/api/webapp_admin_cover", _api_webapp_admin_cover)
         app.router.add_post("/api/webapp_admin_cover_delete", _api_webapp_admin_cover_delete)
         runner = web.AppRunner(app)
@@ -4203,6 +4377,8 @@ async def main():
     init_db()
     _ensure_zodiac_columns()  # колонки zodiac/daily_horoscope
     _ensure_review_bonus_col()  # колонка review_bonus (бонус +1 день)
+    _ensure_gens_left_col()  # колонка gens_left (баланс генераций / коины)
+    _normalize_unpaid_gens_left()  # неоплаченным без покупок ставим ровно 1 коин
     logger.info("БД инициализирована: %s", DB_PATH)
 
     global bot
