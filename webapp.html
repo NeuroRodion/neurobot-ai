@@ -420,6 +420,14 @@
 
   <div class="storiesRail" id="storiesRail"></div>
 
+  <!-- Быстрые режимы: Фото-образы / Парное / Оживить / Редактор -->
+  <div class="modeGrid">
+    <button class="modeBtn" onclick="vibrateApp('light');tab('catalog')"><span class="m-ic">📸</span><span class="m-t">Фото-образы</span></button>
+    <button class="modeBtn" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="m-ic">💑</span><span class="m-t">Парное фото</span></button>
+    <button class="modeBtn" onclick="vibrateApp('light');openAnimateModal()"><span class="m-ic">🎬</span><span class="m-t">Оживить фото</span></button>
+    <button class="modeBtn" onclick="vibrateApp('light');tab('build')"><span class="m-ic">✨</span><span class="m-t">ИИ-редактор</span></button>
+  </div>
+
   <div class="magHead">
     <div class="mh-t">🔥 Образы недели</div>
     <span class="mh-see" onclick="vibrateApp('light');tab('catalog')">Все →</span>
@@ -658,6 +666,7 @@
     <button class="navItem on" id="tab-cat" onclick="vibrateApp('light');tab('create')"><span class="ni-ic">🏠</span><span class="ni-lb">Главная</span></button>
     <button class="navItem" id="tab-trends" onclick="vibrateApp('light');tab('catalog')"><span class="ni-ic">📸</span><span class="ni-lb">Фото-образы</span></button>
     <button class="navItem" id="tab-pair" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="ni-ic">💑</span><span class="ni-lb">Парное фото</span></button>
+    <button class="navItem" id="tab-animate" onclick="vibrateApp('light');openAnimateModal()"><span class="ni-ic">🎬</span><span class="ni-lb">Оживить</span></button>
     <button class="navItem" id="tab-build" onclick="vibrateApp('light');tab('build')"><span class="ni-ic">✨</span><span class="ni-lb">Редактор</span></button>
     <button class="navItem" id="tab-prof" onclick="vibrateApp('light');tab('profil')"><span class="ni-ic">👤</span><span class="ni-lb">Профиль</span></button>
   </div>
@@ -726,6 +735,29 @@
     </div>
 
     <button class="big" onclick="go()">🚀 Сгенерировать</button>
+  </div>
+</div>
+
+<!-- 🎬 Режим «Оживить фото» -->
+<div class="modal" id="animateModal">
+  <div class="sheet">
+    <span class="backlink" onclick="closeAnimateModal()">← Назад</span>
+    <div class="h2" style="margin-top:0;">🎬 Оживить фото</div>
+    <div class="subtitle">Загрузите одно фото — получите живое видео 9:16 в 4K-движении</div>
+    <div class="uploadZone" id="animateZone" onclick="document.getElementById('animateFile').click()">
+      <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>
+    </div>
+    <input type="file" id="animateFile" accept="image/*" style="display:none" onchange="onAnimateFile(this)"/>
+    <div class="field"><label>Пресет движения</label>
+      <select class="inp" id="animatePreset">
+        <option value="Лёгкая улыбка и взгляд в камеру, плавное живое движение">😊 Лёгкая улыбка и взгляд в камеру</option>
+        <option value="Плавный поворот головы и ветер в волосах, кинематографично">🌬 Плавный поворот головы и ветер в волосах</option>
+        <option value="Кинематографичный наезд камеры на лицо, плавный спидреймп">🎥 Кинематографичный наезд камеры</option>
+        <option value="Тёплое движение в кадре, лёгкие жесты, живое настроение">🌅 Тёплое движение в кадре</option>
+      </select>
+    </div>
+    <div class="field"><label>Свой сценарий (необязательно)</label><input class="inp" id="animatePrompt" placeholder="Например: девушка улыбается и машет рукой"/></div>
+    <button class="big" onclick="sendAnimate()">🎬 Оживить фото (3 ✦)</button>
   </div>
 </div>
 
@@ -1159,6 +1191,53 @@ function onProductFile(inp){
   rd.readAsDataURL(f);
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+function openAnimateModal(){
+  var z=document.getElementById('animateZone');
+  z.classList.remove('hasImg'); z.innerHTML='<div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>';
+  document.getElementById('animatePreset').selectedIndex=0;
+  document.getElementById('animatePrompt').value='';
+  animatePhotoFile=null;
+  document.getElementById('animateModal').classList.add('open');
+}
+function closeAnimateModal(){ document.getElementById('animateModal').classList.remove('open'); }
+var animatePhotoFile=null;
+function onAnimateFile(inp){
+  var f=inp.files[0]; if(!f)return;
+  animatePhotoFile=f;
+  var z=document.getElementById('animateZone');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg'); z.innerHTML='';
+    var th=document.createElement('img'); th.className='thumb'; th.src=e.target.result;
+    var tx=document.createElement('div'); tx.className='thtxt'; tx.innerHTML='<div class="uzttl">Фото готово</div><div class="chg">заменить</div>';
+    z.appendChild(th); z.appendChild(tx);
+  };
+  rd.readAsDataURL(f);
+}
+function sendAnimate(){
+  if(!animatePhotoFile){ alert('Загрузите фото для оживления'); return; }
+  var preset=document.getElementById('animatePreset').value;
+  var custom=document.getElementById('animatePrompt').value.trim();
+  var prompt = custom ? (custom) : preset;
+  closeAnimateModal();
+  var fd=new FormData();
+  fd.append('user_id', String(T_USER.id||0));
+  fd.append('action','animate');
+  fd.append('prompt', prompt);
+  fd.append('photo', animatePhotoFile);
+  document.getElementById('modal').classList.remove('open');
+  showLoading('🎬 Оживляем ваше фото','Делаем живое видео 9:16...');
+  startProgress();
+  fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
+    .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
+    .then(function(res){
+      if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
+      if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
+      else if(res.ok){ finishLoading(false); }
+      else { finishLoading(false); }
+    })
+    .catch(function(){ finishLoading(false); });
+}
 function resetUpload(){
   userPhotoFile=null;
   var z=document.getElementById('uploadZone');
@@ -1265,11 +1344,17 @@ function showResult(imageUrl){
   var src = imageUrl || __resultImageUrl || '';
   var img=document.getElementById('resImg'); var mv=document.getElementById('resVideo');
   try{ vibrateApp('heavy'); }catch(e){}
+  var isVideo = src && /\.mp4|\.webm|\.m3u8/i.test(src);
   if(src){
-    img.src=src; img.style.display='block';
+    if(isVideo){
+      img.style.display='none';
+      mv.src=src; mv.style.display='block'; mv.load(); mv.play && mv.play();
+    } else {
+      mv.style.display='none';
+      img.src=src; img.style.display='block';
+    }
     __resultImageUrl=src;
-  } else { img.style.display='none'; }
-  mv.style.display='none';
+  } else { img.style.display='none'; mv.style.display='none'; }
   document.getElementById('resultOverlay').classList.add('open');
   if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 }
@@ -1310,7 +1395,7 @@ function pollJob(jobId){
         if(j.status==='running' || j.status==='pending' || j.status==='started'){ return; } // ждём
         clearInterval(timer);
         if(j.status==='done'){
-          __resultImageUrl = (j.image_url || '');
+          __resultImageUrl = (j.video_url || j.image_url || '');
           finishLoading(true, __resultImageUrl);
         } else {
           finishLoading(false);
@@ -1971,7 +2056,7 @@ setTimeout(function(){ try{ vibrateApp('light'); }catch(e){} }, 200);
 function ensureRender(){
   if(!CATALOG.length) buildCatalog();
   var stEl=document.getElementById('stars');
-  if(stEl && !/[\d]/.test(stEl.textContent.split(' ')[0]) || /^0 /.test(stEl.textContent)) stEl.textContent='1 ✦';
+  if(stEl && (stEl.textContent.indexOf('∞')<0) && ((!/[\d]/.test(stEl.textContent.split(' ')[0])) || /^0 /.test(stEl.textContent))) stEl.textContent='1 ✦';
   var st=document.getElementById('storiesRail');
   if(st && !st.childNodes.length) renderStories();
   var g=document.getElementById('magGrid');

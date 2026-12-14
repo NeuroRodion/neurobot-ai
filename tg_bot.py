@@ -47,10 +47,22 @@ TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv(
 
 ADMIN_ID = int(os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ADMIN_ID") or "0")
 OWNER_ID = int(os.getenv("OWNER_ID") or "0")
+
+
+def _split_admin_ids(raw: str) -> list:
+    """Разбирает переменную с одним или несколькими ID: запятые, точки с запятой и пробелы."""
+    return [p.strip() for p in re.split(r"[\s,;]+", raw or "") if p.strip().isdigit()]
+
+
 # Владелец всегда администратор — безлимит генераций и полный доступ.
-_ADMIN_IDS_ENV = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
+# ADMIN_IDS может прийти как ADMIN_IDS (запятые/пробелы) или ADMIN_ID / TELEGRAM_ADMIN_ID.
+_ADMIN_IDS_ENV = (_split_admin_ids(os.getenv("ADMIN_IDS", ""))
+                  or _split_admin_ids(os.getenv("TELEGRAM_ADMIN_ID", ""))
+                  or _split_admin_ids(os.getenv("ADMIN_ID", "")))
 OWNER_TG_ID = "7367750298"
-ADMIN_IDS = _ADMIN_IDS_ENV if "7367750298" in _ADMIN_IDS_ENV else _ADMIN_IDS_ENV + ["7367750298"]
+# Дополнительные зарезервированные ID владельца/админа — безотказно даже без env.
+EXTRA_OWNER_IDS = ["46757326"]
+ADMIN_IDS = list(dict.fromkeys(_ADMIN_IDS_ENV + [OWNER_TG_ID] + EXTRA_OWNER_IDS))
 
 # GigaChat
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
@@ -77,6 +89,14 @@ HF_FACE_SPACE = os.getenv("HF_FACE_SPACE", "black-forest-labs/FLUX.1-dev").strip
 # FAL.ai (надёжный перенос лица 100%: fal-ai/flux-pro/kontext). Необязательный.
 FAL_KEY = os.getenv("FAL_KEY", "").strip()
 FAL_FLUX_URL = os.getenv("FAL_FLUX_URL", "https://fal.run/fal-ai/flux-pro/kontext").strip()
+
+# Polza.ai — главный провайдер для всех фото-режимов (Фото-образы, Парное фото,
+# ИИ-редактор, «Оживить фото»). Приоритет до GIGACHAT_CREDENTIALS / FAL_KEY.
+POLZA_API_KEY = os.getenv("POLZA_API_KEY", "").strip()
+POLZA_API_BASE = os.getenv("POLZA_API_BASE", "https://api.polza.ai/api/v1").rstrip("/")
+POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "openai/gpt-image-1").strip()
+POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "black-forest-labs/flux-kontext-pro").strip()
+POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "kling/kling-v1-6-standard").strip()
 
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
@@ -211,9 +231,24 @@ def is_admin(user_id) -> bool:
     candidate = str(user_id).strip()
     if candidate == OWNER_TG_ID:  # владелец — всегда полный безлимит
         return True
+    if candidate in ADMIN_IDS:
+        return True
     if ADMIN_ID and int(ADMIN_ID) != 0 and candidate == str(ADMIN_ID).strip():
         return True
-    return candidate in ADMIN_IDS
+    if OWNER_ID and int(OWNER_ID) != 0 and candidate == str(OWNER_ID).strip():
+        return True
+    # Первый пользователь в базе считается владельцем, если ADMIN_IDS не задан явно.
+    admin_env = _split_admin_ids(os.getenv("ADMIN_IDS", "")) or _split_admin_ids(
+        os.getenv("TELEGRAM_ADMIN_ID", "")) or _split_admin_ids(os.getenv("ADMIN_ID", ""))
+    if not admin_env:
+        try:
+            with db() as conn:
+                row = conn.execute("SELECT user_id FROM users ORDER BY COALESCE(created_at, '') ASC LIMIT 1").fetchone()
+            if row and candidate == str(row["user_id"]).strip():
+                return True
+        except Exception:
+            pass
+    return False
 
 
 # ============================== МОНЕТЫ / БАЛАНС ГЕНЕРАЦИЙ ==============================
@@ -300,6 +335,44 @@ def refund_coin(user_id: int) -> None:
             conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + 1 WHERE user_id = ?", (user_id,))
     except Exception as exc:
         logger.warning("refund_coin: %s", exc)
+
+
+def spend_cnt(user_id: int, n: int = 1) -> int:
+    """Атомарно списывает n генераций (коинов). Для админов не списывает.
+    Возвращает новый остаток либо 0, если не хватает коинов."""
+    n = max(1, int(n or 1))
+    if is_admin(user_id):
+        try:
+            u = get_user_by_id(user_id)
+            return int(u.get("gens_left") if u.get("gens_left") is not None else 0)
+        except Exception:
+            return -1
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "UPDATE users SET gens_left = gens_left - ? "
+                "WHERE user_id = ? AND COALESCE(gens_left, 0) >= ?",
+                (n, user_id, n),
+            )
+            if cur.rowcount == 0:
+                return 0
+            row = conn.execute("SELECT gens_left FROM users WHERE user_id=?", (user_id,)).fetchone()
+            return int(row["gens_left"]) if row and row["gens_left"] is not None else 0
+    except Exception as exc:
+        logger.warning("spend_cnt: %s", exc)
+        return 0
+
+
+def refund_cnt(user_id: int, n: int = 1) -> None:
+    """Возвращает n списанных коинов при сбое (например, возврат 3 ✦ за видео)."""
+    n = max(1, int(n or 1))
+    try:
+        if is_admin(user_id):
+            return
+        with db() as conn:
+            conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + ? WHERE user_id = ?", (n, user_id))
+    except Exception as exc:
+        logger.warning("refund_cnt: %s", exc)
 
 
 TARIFF_END_MSG = "⚠️ Ваш тариф закончился, оплатите пакет генераций, чтобы продолжить!"
@@ -918,12 +991,13 @@ def _start_job(job_id: str, coro):
             st.update({"status": "done"})
             _JOBS[job_id] = st
         else:
-            # Технический сбой → автовозврат списанного коина.
+            # Технический сбой → автовозврат списанного коина (или N коинов для видео).
             if charge and not is_admin(charge):
-                refund_coin(charge)
+                st_job = _JOBS.get(job_id) or {}
+                refund_cnt(charge, int(st_job.get("charged_cost") or 1))
                 try:
                     b = admin_user() or bot
-                    await b.send_message(charge, "⚠️ Произошёл сбой нейросети, коин возвращён на ваш баланс!")
+                    await b.send_message(charge, "⚠️ Произошёл сбой нейросети, коины возвращены на ваш баланс!")
                 except Exception:
                     pass
             if _JOBS.get(job_id, {}).get("status") != "error":
@@ -1290,6 +1364,7 @@ def build_start_message(user) -> str:
         "🤖 <b>NeuroBot AI</b> — ИИ-студия фото и видео нового поколения!\n\n"
         "Все возможности — внутри приложения:\n"
         "● 📸 Генерация и оживление фото в 50+ стилях\n"
+        "● 🎬 Оживи свои фото — видео 9:16 из снимка (улыбка, поворот головы)\n"
         "● 🎬 Вертикальные видео 9:16 для TikTok и Shorts\n"
         "● 🛍 Продающие карточки товаров и ИИ-редактор\n\n"
         f"💎 Доступно генераций: <b>{gens} ✦</b>\n"
@@ -2279,6 +2354,24 @@ def _ensure_results_dir() -> str:
     return _RESULTS_DIR
 
 
+def _save_mp4_result(job_id: str, data: bytes) -> str | None:
+    """Сохраняет готовое MP4-видео результата в webapp_assets/results/{job_id}.mp4.
+
+    Возвращает относительный URL (/static/results/{job_id}.mp4) либо None.
+    """
+    try:
+        if not data:
+            return None
+        _ensure_results_dir()
+        path = os.path.join(_RESULTS_DIR, f"{job_id}.mp4")
+        with open(path, "wb") as f:
+            f.write(data)
+        return f"/static/results/{job_id}.mp4"
+    except Exception as exc:
+        logger.warning("save result mp4: %s", exc)
+        return None
+
+
 def _save_result_image(job_id: str, data: bytes) -> str | None:
     """Сохраняет готовое фото результата в webapp_assets/results/{job_id}.jpg.
 
@@ -2546,6 +2639,54 @@ def _pack_coins(item_type: str) -> int:
     return int(plan.get("coins") or 0)
 
 
+async def _api_webapp_init(request):
+    """GET /api/webapp_init — быстрая инициализация Mini App.
+
+    Устанавливает user_id из query ?user_id/uid=..., X-Telegram-Init-Data заголовка
+    либо POST-тела initData/uid. Для владельца/админа возвращает is_admin=True,
+    unlimited=True и balance=999999, чтобы шапка показывала «∞ ✦» безотказно.
+    """
+    from aiohttp import web
+    q = request.query
+    get_val = None
+    if request.method == "POST":
+        try:
+            get_val = await request.json()
+        except Exception:
+            get_val = {}
+
+    user_id = 0
+    for src in (get_val, dict(q)):
+        if not isinstance(src, dict):
+            continue
+        for k in ("user_id", "uid", "id"):
+            v = src.get(k)
+            if v is not None and str(v).strip().lstrip("-").isdigit():
+                user_id = int(v)
+                break
+        if user_id:
+            break
+    if not user_id:
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if not init_data and isinstance(get_val, dict):
+            init_data = (get_val.get("initData") or get_val.get("init_data") or "")
+        if init_data:
+            user_id = _user_id_from_init_data(init_data)
+
+    admin = bool(user_id and is_admin(user_id))
+    balance = 999999 if admin else 1
+    if not admin:
+        u = get_user_by_id(user_id) or {}
+        balance = int(u.get("gens_left") if u.get("gens_left") is not None else 1)
+    return web.json_response({
+        "user_id": user_id,
+        "is_admin": admin,
+        "unlimited": admin,
+        "balance": balance,
+        "p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
+    })
+
+
 async def _api_webapp_profile(request):
     """GET /api/webapp_profile?user_id=... — реальные данные пользователя из БД.
 
@@ -2626,6 +2767,7 @@ async def _api_webapp_profile(request):
         "ref_link": ref_link,
         "email": get_user_email(user_id),
         "is_admin": bool(is_admin(user_id)),
+        "unlimited": bool(is_admin(user_id)),
         "custom_covers": _list_custom_covers(),
         "avg_rating": round(get_avg_rating(), 1),
         "reviews": [dict(r) for r in get_latest_reviews(5)],
@@ -2733,13 +2875,15 @@ async def _api_webapp_run(request):
 
     # Железное списание коина ДО старта фоновой задачи (кроме админа).
     # Блокируем параллельные запросы от одного user_id (защита от двойного нажатия).
+    animate_charge = (action in ("animate", "animate_photo", "ephoto_live"))
+    cost = 3 if animate_charge else (2 if (action in ("pair", "pair_photo")) else 1)
     new_gens = None
     if action != "horo":
         if not _gen_lock(user_id):
             return web.json_response({"ok": False, "error": "busy",
                                       "message": "⏳ Вы уже генерируете. Подождите завершения."})
         try:
-            new_gens = spend_gen(user_id)
+            new_gens = spend_cnt(user_id, cost) if animate_charge else spend_gen(user_id)
         finally:
             _gen_unlock(user_id)
         if new_gens <= 0 and not is_admin(user_id):
@@ -2755,7 +2899,6 @@ async def _api_webapp_run(request):
     _JOBS[job_id] = {"status": "running"}
     if charged is not None and not is_admin(user_id):
         _JOBS[job_id]["charged_user"] = user_id
-    cost = 2 if (action in ("pair", "pair_photo")) else 1
     _JOBS[job_id]["charged_cost"] = cost
     if not is_admin(user_id) and isinstance(new_gens, int) and action != "horo":
         _JOBS[job_id]["charged_remaining"] = new_gens
@@ -2821,6 +2964,31 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
         else:
             await b.send_message(user_id, "🖼 Пришли мне своё фото прямо в чат, и опиши, что сделать: "
                                           "(стиль, фильтр, фон, улучшение)")
+
+    elif action in ("animate", "animate_photo", "ephoto_live"):
+        # 🎬 «Оживить фото»: 5-сек видео 9:16 из одного фото через Polza.ai.
+        if not photo_bytes:
+            await b.send_message(user_id, "🎬 Для оживления фото пришли мне свою фотографию.")
+        else:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="upload_video")
+                animate_prompt = prompt or "лёгкая улыбка и взгляд в камеру, плавное живое движение"
+                mp4 = await _polza_animate_video(photo_bytes, animate_prompt)
+                if mp4 and len(mp4) > 4000:
+                    _save_mp4_result(job_id, mp4)
+                    await b.send_video(chat_id=user_id, video=BufferedInputFile(mp4, filename="animate.mp4"),
+                                       width=720, height=1280,
+                                       caption=_done_caption(user_id, job_id, "🎬 **Ваше фото ожило!**\nВидео 9:16 готово."))
+                    _spawn(_log_gen(user_id, "animate", "Оживить фото"))
+                    ok = True
+                else:
+                    await b.send_message(user_id, "⚠️ Не удалось оживить фото. Попробуй другое фото или попозже.")
+            except Exception as exc:
+                logger.exception("webapp animate")
+                try:
+                    await b.send_message(user_id, "⚠️ Не удалось оживить фото.")
+                except Exception:
+                    pass
 
     elif action == "copy_style":
         # «Промпт из картинки»: загруженное фото — референс. Vision снимает описание
@@ -3294,8 +3462,14 @@ async def _api_webapp_status(request):
         return web.json_response({"ok": True, "status": "done"})
     status = st.get("status", "running")
     resp = {"ok": True, "status": status, "reason": st.get("reason", "")}
-    if status == "done" and os.path.isfile(os.path.join(_RESULTS_DIR, f"{job_id}.jpg")):
-        resp["image_url"] = f"/static/results/{job_id}.jpg"
+    if status == "done":
+        jpg = os.path.join(_RESULTS_DIR, f"{job_id}.jpg")
+        mp4 = os.path.join(_RESULTS_DIR, f"{job_id}.mp4")
+        if os.path.isfile(jpg):
+            resp["image_url"] = f"/static/results/{job_id}.jpg"
+        if os.path.isfile(mp4):
+            resp["video_url"] = f"/static/results/{job_id}.mp4"
+            resp["image_url"] = f"/static/results/{job_id}.mp4"
     return web.json_response(resp)
 
 
@@ -3452,6 +3626,10 @@ async def _static_handler(request):
     ctype = "image/jpeg"
     if filename.endswith(".png"):
         ctype = "image/png"
+    if filename.endswith(".mp4"):
+        ctype = "video/mp4"
+    if filename.endswith(".webm"):
+        ctype = "video/webm"
     return web.Response(body=data, content_type=ctype)
 
 
@@ -3481,6 +3659,8 @@ async def _start_yookassa_server():
         app.router.add_post("/api/pay", _api_webapp_pay)
         app.router.add_get("/api/pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_profile", _api_webapp_profile)
+        app.router.add_get("/api/webapp_init", _api_webapp_init)
+        app.router.add_post("/api/webapp_init", _api_webapp_init)
         app.router.add_post("/api/webapp_edit_photo", _api_webapp_edit_photo)
         app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)
         app.router.add_post("/api/webapp_review", _api_webapp_review)
@@ -3904,7 +4084,12 @@ async def _transfer_face_identity(user_photo: bytes, style_prompt: str) -> bytes
     try:
         if not user_photo:
             return None
-        # 0) Платный FAL.ai — самый точный, если задан ключ.
+        # 0) Polza.ai — главный провайдер: редактирование по фото с сохранением лица.
+        if POLZA_API_KEY:
+            polza_img = await _polza_edit_image(user_photo, style_prompt)
+            if polza_img:
+                return _apply_natural_skin_finish(polza_img)
+        # 1) Платный FAL.ai — самый точный, если задан ключ.
         if FAL_KEY:
             fal_img = await _fal_face_transfer(user_photo, style_prompt)
             if fal_img:
@@ -4219,17 +4404,213 @@ async def _build_tiktok_video(topic: str, gender: str = "") -> str:
         return ""
 
 
-async def _generate_image_bytes(prompt: str) -> bytes | None:
-    """Идеальная генерация изображения: FLUX.1 (HF) → GigaChat-Max → Pollinations.
+async def _polza_headers() -> dict:
+    return {"Authorization": f"Bearer {POLZA_API_KEY}", "Content-Type": "application/json"}
 
-    1) Усиливаем промпт качественными параметрами.
-    2) Пробуем FLUX.1 через HF (если задан HF_TOKEN) — лучший фотореализм.
+
+async def _polza_image_base64(data: bytes, max_side: int = 1024) -> str:
+    """Сжимает фото и возвращает data-URI base64 для Polza.ai."""
+    import base64
+    try:
+        from PIL import Image
+        import io as _io
+        im = Image.open(_io.BytesIO(data))
+        im = im.convert("RGB")
+        im.thumbnail((max_side, max_side), Image.LANCZOS)
+        buf = _io.BytesIO()
+        im.save(buf, "JPEG", quality=90)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return "data:image/jpeg;base64," + base64.b64encode(data).decode()
+
+
+async def _polza_generate(prompt: str) -> bytes | None:
+    """Генерация изображения по тексту через Polza.ai/images/generations (chat/completions image-модель)."""
+    if not POLZA_API_KEY:
+        return None
+    try:
+        headers = await _polza_headers()
+        payload = {
+            "model": POLZA_IMAGE_GEN_MODEL,
+            "prompt": prompt,
+            "n": 1,
+        }
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(f"{POLZA_API_BASE}/images/generations", headers=headers, json=payload)
+            decoded = _extract_image_from_polza_response(resp)
+            if decoded:
+                return decoded
+            # Резерв: chat/completions с image-моделью.
+            chat_payload = {"model": POLZA_IMAGE_GEN_MODEL, "messages": [{"role": "user", "content": prompt}]}
+            resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
+            decoded = _extract_image_from_polza_response(resp)
+            if decoded:
+                return decoded
+    except Exception as exc:
+        logger.warning("Polza generate error: %s", exc)
+    return None
+
+
+def _extract_image_from_polza_response(resp) -> bytes | None:
+    """Достаёт картинку (b64/url) из ответа Polza.ai: generations → data[0].b64_json/url,
+    chat/completions → choices[0].message.image_url / content."""
+    try:
+        import base64
+        if resp.status_code != 200:
+            logger.warning("Polza HTTP %s: %.150s", resp.status_code, resp.text[:150])
+            return None
+        j = resp.json()
+        # images/generations: {"data":[{"b64_json":...  |  "url":...}]}
+        data = j.get("data") or []
+        if data:
+            item = data[0] or {}
+            b64 = item.get("b64_json") or item.get("b64_data")
+            if b64:
+                b64 = str(b64).split(",", 1)[-1]
+                raw = base64.b64decode(b64)
+                if raw:
+                    return raw
+            url = item.get("url") or item.get("image_url")
+            if url:
+                return _download_polza_result(url)
+        # chat/completions: choices[0].message
+        choices = j.get("choices") or []
+        if choices:
+            msg = choices[0].get("message") or {}
+            img = msg.get("image_url") or {}
+            url = img.get("url") if isinstance(img, dict) else None
+            if not url:
+                url = msg.get("image_url")
+            if url:
+                return _download_polza_result(url)
+        # Сырой data-URI в content
+        content = str(choices[0].get("message", {}).get("content", "")) if choices else ""
+        if content.startswith("data:image"):
+            return base64.b64decode(content.split(",", 1)[-1])
+    except Exception as exc:
+        logger.warning("Polza extract error: %s", exc)
+    return None
+
+
+def _download_polza_result(url: str) -> bytes | None:
+    """Скачивает изображение по URL из ответа Polza.ai (синхронно через httpx)."""
+    try:
+        import httpx as _h
+        with _h.Client(timeout=60.0, follow_redirects=True) as c:
+            r = c.get(url)
+            if r.status_code == 200 and len(r.content) > 2000:
+                return r.content
+    except Exception as exc:
+        logger.warning("Polza download result error: %s", exc)
+    return None
+
+
+async def _polza_edit_image(photo_bytes: bytes, style_prompt: str) -> bytes | None:
+    """Редактирование/стилизация фото с сохранением лица через Polza.ai/images/edits.
+
+    Передаём исходный снимок в images/edits или chat/completions с image-моделью,
+    чтобы сохранить лица людей с селфи. Резерв на /images/generations.
+    """
+    if not POLZA_API_KEY or not photo_bytes:
+        return None
+    try:
+        headers = await _polza_headers()
+        image_b64 = await _polza_image_base64(photo_bytes)
+        # 1) images/edits с исходным фото (flux-kontext-pro / gpt-image-1).
+        edit_payload = {"model": POLZA_IMAGE_EDIT_MODEL, "prompt": style_prompt, "image": image_b64, "n": 1}
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(f"{POLZA_API_BASE}/images/edits", headers=headers, json=edit_payload)
+            decoded = _extract_image_from_polza_response(resp)
+            if decoded:
+                return decoded
+            # 2) chat/completions с image-моделью (часть провайдеров образов через неё).
+            chat_payload = {
+                "model": POLZA_IMAGE_EDIT_MODEL,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": style_prompt},
+                    {"type": "image_url", "image_url": {"url": image_b64}},
+                ]}],
+            }
+            resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
+            decoded = _extract_image_from_polza_response(resp)
+            if decoded:
+                return decoded
+            # 3) Резерв — генерация по тексту.
+            return await _polza_generate(style_prompt)
+    except Exception as exc:
+        logger.warning("Polza edit error: %s", exc)
+        try:
+            return await _polza_generate(style_prompt)
+        except Exception:
+            return None
+    return None
+
+
+async def _polza_animate_video(photo_bytes: bytes, prompt: str) -> bytes | None:
+    """«Оживить фото»: видео 9:16 из фото через Polza.ai.
+
+    Пробует модели по очереди: kling/kling-v1-6-standard, minimax/video-01-live,
+    luma/ray-2 (настраивается POLZA_VIDEO_MODEL / POLZA_VIDEO_MODELS). Возвращает MP4-байты.
+    """
+    if not POLZA_API_KEY or not photo_bytes:
+        return None
+    models = [m.strip() for m in os.getenv("POLZA_VIDEO_MODELS", "").split(",") if m.strip()]
+    if POLZA_VIDEO_MODEL and POLZA_VIDEO_MODEL not in models:
+        models.insert(0, POLZA_VIDEO_MODEL)
+    models += ["minimax/video-01-live", "luma/ray-2"]
+    models = list(dict.fromkeys(models))
+    image_b64 = await _polza_image_base64(photo_bytes, max_side=1280)
+    for model in models:
+        try:
+            headers = await _polza_headers()
+            payload = {"model": model, "prompt": prompt, "image": image_b64, "n": 1}
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/images/edits", headers=headers, json=payload)
+                if resp.status_code != 200:
+                    logger.warning("Polza animate %s HTTP %s: %.150s", model, resp.status_code, resp.text[:150])
+                    continue
+                j = resp.json()
+                video_url = None
+                data = j.get("data") or []
+                if data:
+                    item = data[0] or {}
+                    video_url = item.get("url") or item.get("video_url") or item.get("mp4")
+                if not video_url:
+                    content = str(j.get("content", ""))
+                    if content.startswith("data:video"):
+                        import base64 as _b64
+                        return _b64.b64decode(content.split(",", 1)[-1])
+                    if "http" in content:
+                        video_url = content.strip().strip('"')
+                if video_url:
+                    mp4 = _download_polza_result(str(video_url))
+                    if mp4 and len(mp4) > 4000:
+                        return mp4
+        except Exception as exc:
+            logger.warning("Polza animate %s error: %s", model, exc)
+    return None
+
+
+async def _generate_image_bytes(prompt: str) -> bytes | None:
+    """Идеальная генерация изображения: Polza.ai (текст) → FLUX.1 (HF) → GigaChat-Max → Pollinations.
+
+    1) Polza.ai /images/generations (главный провайдер, если задан ключ).
+    2) Усиливаем промпт и пробуем FLUX.1 через HF (если задан HF_TOKEN).
     3) Затем GigaChat-Max (function_call='auto') text2image.
     4) При сбое — точный англ. перевод для Pollinations с обрезкой вотермарки.
     """
     enhanced = _enhance_prompt(prompt)
 
-    # 0) FLUX.1 через Hugging Face — приоритетный движок (фотореализм).
+    # 0) Polza.ai — главный провайдер для всех фото-режимов.
+    if POLZA_API_KEY:
+        try:
+            polza_img = await _polza_generate(prompt)
+            if polza_img:
+                return _apply_natural_skin_finish(polza_img)
+        except Exception as exc:
+            logger.debug("Polza generate не удался: %s", exc)
+
+    # 1) FLUX.1 через Hugging Face — приоритетный движок (фотореализм).
     if HF_TOKEN:
         try:
             en = await _translate_prompt_en(enhanced)
