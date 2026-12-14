@@ -1538,16 +1538,9 @@ async def on_text(message: Message):
     first_name = message.from_user.first_name or ""
     user = get_or_create_user(uid, username, first_name)
 
-    # Первое сообщение без /start: регистрируем, шлём приветствие с кнопкой Mini App
-    # и СРАЗУ продолжаем обрабатывать сообщение (отвечаем на вопрос).
-    if user.get("_is_new_user", False):
-        try:
-            hello = build_start_message(user) + (
-                "\n\n<i>Продолжая работу с ботом, вы принимаете условия Публичной оферты (/rules) "
-                "и Политики обработки ПДн.</i>")
-            await message.answer(hello, reply_markup=app_launch_keyboard(uid), parse_mode="HTML")
-        except Exception:
-            pass
+    # Произвольный обычный текст в личном чате игнорируется: бот отвечает только на /start,
+    # кнопки меню и веб-приложение. Ниже обрабатываются только служебные UI-состояния
+    # (админ-панель, меню, документ, отзыв, промокод и т.п.) — без свободного AI-чат fallback.
 
     # Админ-кнопки обрабатываем раньше всего.
     if is_admin(uid):
@@ -1812,67 +1805,11 @@ async def on_text(message: Message):
         await message.answer("Меню:", reply_markup=ReplyKeyboardRemove())
         return
 
-    # Ссылка → выжимка.
-    url = _looks_like_url(text)
-    rest = text.replace(url, "").strip() if url else text
-    if url and (not rest or len(rest.split()) <= 3):
-        await message.answer("🔗 Открываю ссылку и делаю выжимку...")
-        async with keep_typing(message.bot, message.chat.id):
-            summary = await summarize_url(url)
-        await _send_with_word_answer(message, "🔗 **Выжимка по ссылке:**\n" + summary)
-        return
-
-# Голос → слово (документ).
-    if low and voice_needs_document(text):
-        await message.answer("📄 Собираю Word-документ...")
-        async with keep_typing(message.bot, message.chat.id, action="upload_document"):
-            doc_bytes = await make_document_for_user(uid, text)
-        if doc_bytes:
-            await message.answer_document(BufferedInputFile(doc_bytes, filename="document.docx"),
-                                          caption="📄 Документ готов!")
-        else:
-            await message.answer("⚠️ Не удалось собрать документ.")
-        return
-
-    # Рисование картинок прямо в чате: «нарисуй...» и т.п.
-    draw_prompt = _detect_draw(text)
-    if draw_prompt:
-        if _is_forbidden_request(draw_prompt):
-            await message.answer("⚠️ Запрос нарушает правила сервиса (п. 4 Оферты). "
-                                 "Генерация не выполнена, ✦ не списаны.")
-            return
-        # Железное списание коина ДО генерации (кроме админа).
-        if not _gen_lock(uid):
-            await message.answer("⏳ Вы уже генерируете изображение. Подождите завершения и попробуйте снова.")
-            return
-        try:
-            new_gens = spend_gen(uid)
-            if new_gens <= 0 and not is_admin(uid):
-                await message.answer(TARIFF_END_MSG, reply_markup=tariff_packs_inline())
-                return
-        finally:
-            _gen_unlock(uid)
-        await message.answer("🎨 Рисую, пару секунд...")
-        async with keep_typing(message.bot, message.chat.id, action="upload_photo"):
-            img = await _gigachat_draw(draw_prompt) or await _pollinations_draw(draw_prompt)
-        if img:
-            import io as _io
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📤 Поделиться с другом", callback_data="share")]
-            ])
-            await message.answer_photo(BufferedInputFile(img, filename="art.jpg"),
-                                       caption="🎨 Готово!", reply_markup=kb)
-        else:
-            await message.answer("⚠️ Не удалось нарисовать. Попробуй описать проще.")
-        return
-
-    # Обычный ИИ-чат (с индикатором «печатает...» и кнопками 🔊/📄).
-    if _is_forbidden_request(text):
-        await message.answer("⚠️ Запрос нарушает правила сервиса (п. 4 Оферты).")
-        return
-    async with keep_typing(message.bot, message.chat.id):
-        reply = await ask_gigachat(uid, text)
-    await _send_with_word_answer(message, reply)
+    # Произвольный обычный текст в личном чате игнорируется: бот не отвечает
+    # на свободные сообщения («привет», вопросы, AI-чат по тексту). Всё, чего
+    # не разобрали служебные UI-ветки выше (меню, документ, отзыв, промокод,
+    # игра и т.п.), молча пропускаем.
+    return
 
 
 # ============================== MINI APP: ДАННЫЕ ИЗ ВЕБА ==============================
