@@ -284,7 +284,7 @@
 
   /* 4 капсульные кнопки главного экрана (2 ряда по 2) */
   .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0 12px;}
-  .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;height:40px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;padding:0 10px;}
+  .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;height:40px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;padding:0 12px;}
   .modeBtn:active{transform:scale(.96);background:rgba(56,189,248,.18);}
   .modeBtn .m-ic{font-size:16px;pointer-events:none;}
   .modeBtn .m-t{font-size:13px;font-weight:700;white-space:nowrap;pointer-events:none;}
@@ -351,8 +351,6 @@
 <body>
 <div class="bar">
   <div class="top">
-    <div class="logo">NB</div>
-    <div class="ttl">NeuroBot <span style="color:#38BDF8;">AI</span></div>
     <div class="tright">
       <button class="buyPill" onclick="vibrateApp('light');openTariffs()">⚡ Купить</button>
       <button class="balStars" onclick="vibrateApp('light');openTariffs()"><span id="stars">1 ✦</span></button>
@@ -373,12 +371,10 @@
     <div class="orb orb-sm"><div class="orbCore"></div></div>
     <div class="ccTitle">Что создадим сегодня?</div>
     <div class="modeGrid">
-      <div class="modeBtn" onclick="haptic('light');openMode('photo')"><span class="m-ic">🖼</span><span class="m-t">Фото по тексту</span></div>
+      <div class="modeBtn" onclick="haptic('light');openMode('photo')"><span class="m-ic">🖼</span><span class="m-t">Изображение</span></div>
       <div class="modeBtn" onclick="haptic('light');openTryOn()"><span class="m-ic">🤳</span><span class="m-t">Примерить образ</span></div>
-      <div class="modeBtn" onclick="haptic('light');openMode('product')"><span class="m-ic">🛍</span><span class="m-t">Карточка WB / Ozon</span></div>
-      <div class="modeBtn" onclick="haptic('light');openEditorTool('outfit')"><span class="m-ic">👗</span><span class="m-t">Сменить одежду</span></div>
-      <div class="modeBtn" onclick="haptic('light');openEditorTool('location')"><span class="m-ic">🌆</span><span class="m-t">Заменить фон</span></div>
-      <div class="modeBtn" onclick="haptic('light');openMode('enhance')"><span class="m-ic">💎</span><span class="m-t">Улучшить до HD</span></div>
+      <div class="modeBtn" onclick="haptic('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="m-ic">💑</span><span class="m-t">Парное фото</span></div>
+      <div class="modeBtn" onclick="haptic('light');tab('build')"><span class="m-ic">✨</span><span class="m-t">Редактор фото</span></div>
     </div>
     <div class="inputBar">
       <button class="addBtn" onclick="document.getElementById('home_photo').click()">+</button>
@@ -621,7 +617,22 @@
     <div class="dtab" id="tab-hist" onclick="vibrateApp('light');tab('history')">🕒</div>
     <div class="dtab" id="tab-prof" onclick="vibrateApp('light');tab('profil')">👤</div>
   </div>
-  <button class="plusBtn" onclick="vibrateApp('light');openQuick()">+</button>
+  <button class="plusBtn" onclick="vibrateApp('light');openTools()">+</button>
+</div>
+
+<!-- Модалка: нижнее меню инструментов (кнопка «+») -->
+<div class="modal" id="toolsModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('toolsModal').classList.remove('open')">← Закрыть</span>
+    <div class="h2" style="margin-top:0;">🧰 Инструменты</div>
+    <div class="subtitle">Дополнительные режимы обработки фото</div>
+    <div class="editorTools">
+      <div class="etBtn" onclick="vibrateApp('light');closeTools();openMode('product')">🛍 Карточка товара</div>
+      <div class="etBtn" onclick="vibrateApp('light');closeTools();openEditorTool('outfit')">👗 Сменить одежду</div>
+      <div class="etBtn" onclick="vibrateApp('light');closeTools();openEditorTool('location')">🌆 Заменить фон</div>
+      <div class="etBtn" onclick="vibrateApp('light');closeTools();openMode('enhance')">💎 Улучшить до HD</div>
+    </div>
+  </div>
 </div>
 
 <!-- Модалка запуска -->
@@ -898,13 +909,18 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
+var PAIR_COVER_COUNT = 5; // число доступных парных обложек pair_0..4.jpg (fallback на cover_*.jpg)
+function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
 function buildCatalog(){
   if(CATALOG.length) return;
   CATALOG = STYLES50.map(function(s, i){
-    return {icon:s.i, cover:coverUrl(i), g:catGrad(s.c), sub:s.s, name:s.n, cat:catTag(s.c),
+    var isPair = (s.c==='💑 Любовь и пары');
+    var cover = isPair ? ('/static/custom_covers/pair_' + pairCoverIdx(i) + '.jpg') : coverUrl(i);
+    return {icon:s.i, cover:cover, coverFb:coverUrl(i), g:catGrad(s.c), sub:s.s, name:s.n, cat:catTag(s.c),
             catF:s.c, prompt:s.pr, fav:false, id:'s'+i};
   });
 }
+function coverAttr(t){ return 'src="'+t.cover+'" onerror="this.onerror=null;this.src=\''+t.coverFb+'\'"'; }
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
@@ -936,7 +952,7 @@ function renderGrid(){
     var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
     c.onclick=function(){ vibrateApp('light'); openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
-    c.innerHTML='<img class="tc-cover" src="'+t.cover+'" alt="'+t.name+'" loading="lazy"/>'+
+    c.innerHTML='<img class="tc-cover" '+coverAttr(t)+' alt="'+t.name+'" loading="lazy"/>'+
       '<div class="tc-grad"></div>'+
       '<div class="cat">'+t.cat+'</div>'+
       '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
@@ -988,11 +1004,11 @@ function openEditorTool(tool){
   if(el) pickEditorTool(tool, el);
   tab('build');
 }
-function openQuick(){
-  // Кнопка «+» внизу — быстрый запуск создания.
-  var t=document.getElementById('homeInput').value.trim();
-  if(t){ homeGo(); } else { openModalSheet(null,null,'🖼 Изображение','По своему снимку или по описанию', 'photo'); }
+function openTools(){
+  // Кнопка «+» внизу — меню дополнительных инструментов.
+  document.getElementById('toolsModal').classList.add('open');
 }
+function closeTools(){ document.getElementById('toolsModal').classList.remove('open'); }
 function homeGo(){
   var t=document.getElementById('homeInput').value.trim();
   if(!t && !homePhotoFile){ alert('Опишите, что создать, или приложите фото'); return; }
@@ -1250,12 +1266,11 @@ function renderCatRows(){
     if(!items.length) return;
     var cards=items.map(function(t,i){
       return '<div class="catCard" onclick="vibrateApp(\'light\');openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
-        '<img src="'+t.cover+'" alt="" loading="lazy"/>'+
+        '<img '+coverAttr(t)+' alt="" loading="lazy"/>'+
         '<div class="cc-grad"></div><div class="cc-ic">'+(t.icon||'✨')+'</div>'+
         '<div class="cc-txt">'+t.name+'</div></div>';
     }).join('');
-    html+='<div class="catRow"><div class="catHead"><div class="catTitle">'+row.title+'</div>'+
-      '<div class="seeAll" onclick="vibrateApp(\'light\');filterByCat(\''+row.cat.replace(/'/g,"\\'")+'\')">Смотреть все ›</div></div>'+
+    html+='<div class="catRow"><div class="catHead"><div class="catTitle">'+row.title+'</div></div>'+
       '<div class="catStrip">'+cards+'</div></div>';
   });
   wrap.innerHTML=html;
