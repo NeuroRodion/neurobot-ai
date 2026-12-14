@@ -868,6 +868,21 @@ def _new_job_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _done_caption(user_id: int, job_id: str, base: str) -> str:
+    """Подпись готового фото из Mini App: ✅ Готово! Списано: {cost} ✦ · Остаток: {new_gens} ✦.
+
+    Для админа подпись не дополняется (списания не было, нет смысла взывать к балансу).
+    """
+    if is_admin(user_id):
+        return base
+    st = _JOBS.get(job_id) or {}
+    cost = int(st.get("charged_cost") or 1)
+    rem = st.get("charged_remaining")
+    if rem is None:
+        return base
+    return f"{base}\n✅ Готово! Списано: {cost} ✦ · Остаток: {rem} ✦"
+
+
 def _start_job(job_id: str, coro):
     """Запускает фоновую задачу и обновляет статус в _JOBS.
 
@@ -2645,6 +2660,10 @@ async def _api_webapp_run(request):
     _JOBS[job_id] = {"status": "running"}
     if charged is not None and not is_admin(user_id):
         _JOBS[job_id]["charged_user"] = user_id
+    cost = 2 if (action in ("pair", "pair_photo")) else 1
+    _JOBS[job_id]["charged_cost"] = cost
+    if not is_admin(user_id) and isinstance(new_gens, int) and action != "horo":
+        _JOBS[job_id]["charged_remaining"] = new_gens
     _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type, job_id))
     gens_resp = new_gens if (action != "horo" and not is_admin(user_id)) else None
     resp = {"ok": True, "job_id": job_id}
@@ -2675,7 +2694,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
             if img:
                 _save_result_image(job_id, img)
                 await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="art.jpg"),
-                                   caption="🎨 Готово!\n**Запрос:** " + p[:120])
+                                   caption=_done_caption(user_id, job_id, "🎨 Готово!\n**Запрос:** " + p[:120]))
                 ok = True
             else:
                 await b.send_message(user_id, "⚠️ Не удалось нарисовать. Попробуй описать проще.")
@@ -2692,7 +2711,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                     _save_result_image(job_id, img_bytes)
                     await b.send_photo(chat_id=user_id,
                                        photo=BufferedInputFile(img_bytes, filename="styled.jpg"),
-                                       caption="🖼 **Ваше стилизованное фото готово!**\nСтиль: " + style[:120])
+                                       caption=_done_caption(user_id, job_id, "🖼 **Ваше стилизованное фото готово!**\nСтиль: " + style[:120]))
                     ok = True
                 else:
                     # Резерв: хотя бы текстовый анализ фото.

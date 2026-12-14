@@ -296,7 +296,7 @@
     background:radial-gradient(circle at 50% 50%,#7dd3fc,#2563EB 55%,#0284C7 90%);animation:orbPulse 3.2s ease-in-out infinite;opacity:.4;z-index:1;}
   .heroTitle{position:relative;z-index:4;font-size:27px;font-weight:900;text-align:center;color:#EAF2FF;letter-spacing:.5px;line-height:1.1;
     text-shadow:0 0 12px rgba(56,189,248,.95),0 0 26px rgba(14,165,233,.8),0 0 46px rgba(14,165,233,.5);}
-  .neonTitle{font-size:24px;font-weight:800;color:#fff;
+  .neonTitle{font-size:26px;font-weight:800;color:#fff;
     text-shadow:0 0 6px rgba(56,189,248,.95),0 0 14px rgba(56,189,248,.9),0 0 26px rgba(14,165,233,.85),0 0 40px rgba(14,165,233,.6);}
   .heroTitle small{display:block;font-size:12px;font-weight:600;color:#cfe5ff;margin-top:5px;text-align:center;text-shadow:0 0 10px rgba(56,189,248,.6);}
   .heroOrb .inputBar{position:relative;top:auto;z-index:5;width:100%;max-width:300px;}
@@ -789,7 +789,7 @@ var STYLES50 = [
 ];
 
 var coverIdx = 0;
-var COVER_COUNT = 19; // 19 обложек cover_0.jpg .. cover_18.jpg
+var COVER_COUNT = 11; // 11 обложек cover_0.jpg .. cover_10.jpg (cover_11..18 не загружены)
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
@@ -809,7 +809,7 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
-var PAIR_COVER_COUNT = 19; // парные обложки: fallback на cover_*.jpg (cover_0..cover_18)
+var PAIR_COVER_COUNT = 11; // парные обложки: fallback на cover_*.jpg (cover_0..cover_10)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
 /* Индекс уникальной обложки для каждого стиля: каждый стиль 1:1 привязан к своей cover_X.jpg
    (cover_0..cover_10), с точным названием и списком категорий (cats). */
@@ -1653,7 +1653,7 @@ function setupSlider(){
   window.addEventListener('pointerup',function(){ dragging=false; });
 }
 // ===== Typewriter-подсказки в строке ввода =====
-var twPhrases = ['Ваш запрос ассистенту','Зимнее селфи со снежинками','Оживить старое фото','Фото у премиум-авто ночью','Поздравление на День рождения'];
+var twPhrases = ['Опишите свою идею...','Зимнее селфи со снежинками','Оживить старое фото','Фото у премиум-авто ночью','Поздравление на День рождения'];
 var twIdx=0, twC=0, twDel=false, twTimer=null, twPaused=false;
 var homeInputEl=null, homeCaretEl=null;
 function twStep(){
