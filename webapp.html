@@ -182,10 +182,10 @@
 
   /* Плавающая стеклянная нижняя панель (Floating Glass Dock) — 5 вкладок */
   .nav{position:fixed;bottom:0;left:0;right:0;margin:0 auto;max-width:480px;z-index:999;padding:10px 14px calc(14px + env(safe-area-inset-bottom));}
-  .dock{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(18,32,64,0.78);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(130,190,255,.2);border-radius:26px;height:64px;padding:6px 7px;box-shadow:0 -10px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);}
-  .navItem{flex:1;min-width:0;height:52px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#8b9cc0;cursor:pointer;transition:all .28s var(--spring);background:transparent;border:none;}
-  .navItem .ni-ic{font-size:19px;line-height:1;pointer-events:none;}
-  .navItem .ni-lb{font-size:9.5px;font-weight:700;white-space:nowrap;letter-spacing:.2px;pointer-events:none;}
+  .dock{display:grid;grid-template-columns:repeat(6,1fr);align-items:center;gap:2px;background:rgba(18,32,64,0.78);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(130,190,255,.2);border-radius:26px;height:64px;padding:6px 7px;box-shadow:0 -10px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);}
+  .navItem{flex:1;min-width:0;height:52px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#8b9cc0;cursor:pointer;transition:all .28s var(--spring);background:transparent;border:none;padding:0 2px;}
+  .navItem .ni-ic{font-size:19px;line-height:1;pointer-events:none;flex-shrink:0;}
+  .navItem .ni-lb{font-size:10px;font-weight:700;white-space:nowrap;letter-spacing:.2px;pointer-events:none;max-width:100%;text-align:center;}
   .navItem:active{transform:scale(.94);}
   .navItem.on{color:#fff;background:linear-gradient(135deg,rgba(43,107,243,.32),rgba(14,165,233,.24));box-shadow:inset 0 0 0 1px rgba(56,189,248,.5);}
 
@@ -664,8 +664,8 @@
 <div class="nav">
   <div class="dock">
     <button class="navItem on" id="tab-cat" onclick="vibrateApp('light');tab('create')"><span class="ni-ic">🏠</span><span class="ni-lb">Главная</span></button>
-    <button class="navItem" id="tab-trends" onclick="vibrateApp('light');tab('catalog')"><span class="ni-ic">📸</span><span class="ni-lb">Фото-образы</span></button>
-    <button class="navItem" id="tab-pair" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="ni-ic">💑</span><span class="ni-lb">Парное фото</span></button>
+    <button class="navItem" id="tab-trends" onclick="vibrateApp('light');tab('catalog')"><span class="ni-ic">📸</span><span class="ni-lb">Образы</span></button>
+    <button class="navItem" id="tab-pair" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="ni-ic">💑</span><span class="ni-lb">Парное</span></button>
     <button class="navItem" id="tab-animate" onclick="vibrateApp('light');openAnimateModal()"><span class="ni-ic">🎬</span><span class="ni-lb">Оживить</span></button>
     <button class="navItem" id="tab-build" onclick="vibrateApp('light');tab('build')"><span class="ni-ic">✨</span><span class="ni-lb">Редактор</span></button>
     <button class="navItem" id="tab-prof" onclick="vibrateApp('light');tab('profil')"><span class="ni-ic">👤</span><span class="ni-lb">Профиль</span></button>
@@ -738,26 +738,43 @@
   </div>
 </div>
 
-<!-- 🎬 Режим «Оживить фото» -->
+<!-- 🎬 Режим «Оживить фото» / «Тренды 9:16» -->
 <div class="modal" id="animateModal">
   <div class="sheet">
     <span class="backlink" onclick="closeAnimateModal()">← Назад</span>
     <div class="h2" style="margin-top:0;">🎬 Оживить фото</div>
-    <div class="subtitle">Загрузите одно фото — получите живое видео 9:16 в 4K-движении</div>
-    <div class="uploadZone" id="animateZone" onclick="document.getElementById('animateFile').click()">
-      <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>
+    <div class="subtitle" id="animateSub">Загрузите одно фото — получите живое видео 9:16 в 4K-движении</div>
+    <div class="payToggle" style="margin-bottom:14px;">
+      <button id="animModePhoto" class="segBtn on" onclick="setAnimateMode('photo', this)" style="flex:1;">📸 Оживить фото</button>
+      <button id="animModeTrend" class="segBtn" onclick="setAnimateMode('trend', this)" style="flex:1;">🔥 Тренды 9:16</button>
     </div>
-    <input type="file" id="animateFile" accept="image/*" style="display:none" onchange="onAnimateFile(this)"/>
-    <div class="field"><label>Пресет движения</label>
-      <select class="inp" id="animatePreset">
-        <option value="Лёгкая улыбка и взгляд в камеру, плавное живое движение">😊 Лёгкая улыбка и взгляд в камеру</option>
-        <option value="Плавный поворот головы и ветер в волосах, кинематографично">🌬 Плавный поворот головы и ветер в волосах</option>
-        <option value="Кинематографичный наезд камеры на лицо, плавный спидреймп">🎥 Кинематографичный наезд камеры</option>
-        <option value="Тёплое движение в кадре, лёгкие жесты, живое настроение">🌅 Тёплое движение в кадре</option>
-      </select>
+    <div id="animatePhotoBlock">
+      <div class="uploadZone" id="animateZone" onclick="document.getElementById('animateFile').click()">
+        <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>
+      </div>
+      <input type="file" id="animateFile" accept="image/*" style="display:none" onchange="onAnimateFile(this)"/>
+      <div class="field"><label>Пресет движения</label>
+        <select class="inp" id="animatePreset">
+          <option value="🤗 Тёплые объятия: нежные тёплые объятия, радостное искреннее настроение, плавное живое движение">🤗 Тёплые объятия</option>
+          <option value="💃 Внезапный танец: человек внезапно начинает танцевать, энергичные зажигательные движения, веселье">💃 Внезапный танец</option>
+          <option value="🦸 Превращение в киногероя: кинематографичное превращение в образ супергероя, драматичный наезд камеры">🦸 Превращение в киногероя</option>
+          <option value="😊 Лёгкая улыбка и взгляд в камеру, плавное живое движение">😊 Лёгкая улыбка и взгляд в камеру</option>
+          <option value="🌬 Плавный поворот головы и ветер в волосах, кинематографично">🌬 Плавный поворот головы и ветер в волосах</option>
+        </select>
+      </div>
+      <div class="field"><label>Свой сценарий (необязательно)</label><input class="inp" id="animatePrompt" placeholder="Например: девушка улыбается и машет рукой"/></div>
     </div>
-    <div class="field"><label>Свой сценарий (необязательно)</label><input class="inp" id="animatePrompt" placeholder="Например: девушка улыбается и машет рукой"/></div>
-    <button class="big" onclick="sendAnimate()">🎬 Оживить фото (3 ✦)</button>
+    <div id="animateTrendBlock" style="display:none;">
+      <div class="field"><label>🧠 Опишите тренд (что должно происходить в видео)</label><textarea class="inp" id="trendPrompt" rows="3" placeholder="Например: кот в очках читает новости, парень пытается открыть банку и не может"/></textarea></div>
+      <div class="subtitle" style="margin-top:4px;">Быстрые готовые тренды:</div>
+      <div class="chips" style="margin-bottom:10px;">
+        <span class="chip" onclick="pickTrend('Кот в очках читает утренние новости, серьёзно и важно', this)">🐱 Кот-новостник</span>
+        <span class="chip" onclick="pickTrend('Парень пытается открыть стеклянную банку и не может, смешная реакция', this)">🫙 Не могу открыть банку</span>
+        <span class="chip" onclick="pickTrend('Девушка публично ведёт себя как знаменитость на красной дорожке, гламурно и смешно', this)">🌟 Звезда на дорожке</span>
+        <span class="chip" onclick="pickTrend('Собака считает деньги и прячет их под подушку, хитро', this)">💸 Собака-казначей</span>
+      </div>
+    </div>
+    <button class="big" id="animateSendBtn" onclick="sendAnimate()">🎬 Оживить фото (3 ✦)</button>
   </div>
 </div>
 
@@ -1192,15 +1209,37 @@ function onProductFile(inp){
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
 function openAnimateModal(){
+  animateMode='photo';
   var z=document.getElementById('animateZone');
   z.classList.remove('hasImg'); z.innerHTML='<div class="uzttl">📷 Нажмите, чтобы вставить ваше фото</div>';
   document.getElementById('animatePreset').selectedIndex=0;
   document.getElementById('animatePrompt').value='';
   animatePhotoFile=null;
+  document.getElementById('animatePhotoBlock').style.display='';
+  document.getElementById('animateTrendBlock').style.display='none';
+  document.getElementById('animateSub').textContent='Загрузите одно фото — получите живое видео 9:16 в 4K-движении';
+  document.getElementById('animateSendBtn').textContent='🎬 Оживить фото (3 ✦)';
+  document.getElementById('animModePhoto').classList.add('on'); document.getElementById('animModeTrend').classList.remove('on');
   document.getElementById('animateModal').classList.add('open');
 }
 function closeAnimateModal(){ document.getElementById('animateModal').classList.remove('open'); }
 var animatePhotoFile=null;
+var animateMode='photo'; // 'photo' | 'trend'
+function setAnimateMode(mode, btn){
+  animateMode=mode;
+  document.getElementById('animModePhoto').classList.toggle('on', mode==='photo');
+  document.getElementById('animModeTrend').classList.toggle('on', mode==='trend');
+  document.getElementById('animatePhotoBlock').style.display = (mode==='photo')? '':'none';
+  document.getElementById('animateTrendBlock').style.display = (mode==='trend')? '':'none';
+  document.getElementById('animateSub').textContent = (mode==='trend')
+    ? 'Сгенерируйте смешное или трендовое видео 9:16 по текстовому описанию'
+    : 'Загрузите одно фото — получите живое видео 9:16 в 4K-движении';
+  document.getElementById('animateSendBtn').textContent = (mode==='trend') ? '🔥 Сгенерировать тренд (3 ✦)' : '🎬 Оживить фото (3 ✦)';
+}
+function pickTrend(txt, el){
+  document.getElementById('trendPrompt').value=txt;
+  showToast('Тренд выбран — можно генерировать');
+}
 function onAnimateFile(inp){
   var f=inp.files[0]; if(!f)return;
   animatePhotoFile=f;
@@ -1215,6 +1254,27 @@ function onAnimateFile(inp){
   rd.readAsDataURL(f);
 }
 function sendAnimate(){
+  if(animateMode==='trend'){
+    var trend = document.getElementById('trendPrompt').value.trim();
+    if(!trend){ alert('Напишите, что должно происходить в трендовом видео 9:16'); return; }
+    closeAnimateModal();
+    var fd=new FormData();
+    fd.append('user_id', String(T_USER.id||0));
+    fd.append('action','trend_video');
+    fd.append('prompt', trend);
+    document.getElementById('modal').classList.remove('open');
+    showLoading('🔥 Генерируем тренд','Собираем вертикальное видео 9:16...');
+    startProgress();
+    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
+      .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
+      .then(function(res){
+        if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
+        if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
+        else { finishLoading(false); }
+      })
+      .catch(function(){ finishLoading(false); });
+    return;
+  }
   if(!animatePhotoFile){ alert('Загрузите фото для оживления'); return; }
   var preset=document.getElementById('animatePreset').value;
   var custom=document.getElementById('animatePrompt').value.trim();
@@ -2077,14 +2137,18 @@ function startOnReady(){
 startOnReady();
 // «∞ ✦» и «👑 Владелец» для владельца/админа бота — рендерим сразу и подстраховываемся, пока не пришёл профиль.
 var __OWNER_ID = '7367750298';
+var __OWNER_USERNAME = 'iyitwe';
 var IS_OWNER = false;
 // Админ-Id приходят с сервера в window.ADMIN_IDS; если список не пришёл —
-// подстраховываемся локальным ключом владельца.
+// подстраховываемся локальным ключом владельца. Владелец также определяется
+// по username @iyitwe из initDataUnsafe.user.username.
 try{
   var __admins = (typeof window.ADMIN_IDS !== 'undefined' && window.ADMIN_IDS) ? window.ADMIN_IDS : [__OWNER_ID];
   var __myId = String(uidNum()||T_USER.id||'');
   var __myIdClean = String(__myId).replace(/\D/g,'');
-  if(__admins.indexOf(__myIdClean) >= 0 || __admins.indexOf(__myId) >= 0 || __myIdClean===__OWNER_ID){
+  var __myUname = String((T_USER && T_USER.username) ? T_USER.username : init && init.user && init.user.username || '').toLowerCase();
+  var __isOwnerByUname = (__myUname.replace(/^@/, '') === __OWNER_USERNAME);
+  if(__admins.indexOf(__myIdClean) >= 0 || __admins.indexOf(__myId) >= 0 || __myIdClean===__OWNER_ID || __isOwnerByUname){
     IS_OWNER = true;
     var oe=document.getElementById('stars'); if(oe) oe.textContent='∞ ✦';
     var ob=document.getElementById('ownerBadge'); if(ob) ob.style.display='flex';

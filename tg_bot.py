@@ -64,6 +64,88 @@ OWNER_TG_ID = "7367750298"
 EXTRA_OWNER_IDS = ["46757326"]
 ADMIN_IDS = list(dict.fromkeys(_ADMIN_IDS_ENV + [OWNER_TG_ID] + EXTRA_OWNER_IDS))
 
+# ============================== ВЛАДЕЛЕЦ ПО USERNAME ==============================
+# @iyitwe — владелец. Права и безлимит выдаются не только по цифровому user_id,
+# но и по username. Как только от него приходит запрос, его цифровой user_id
+# запоминается в памяти и в БД, чтобы все последующие запросы от этого user_id
+# тоже шли как от владельца (is_admin=True, unlimited=True, balance=∞).
+OWNER_USERNAME = "iyitwe"
+# Динамически зарегистрированные по username владельцы (цифровые user_id).
+_OWNER_BY_USERNAME: dict = {}          # username.lower() -> user_id
+_OWNER_IDS_RUNTIME: set = set()        # {str(user_id), ...}
+_OWNER_ID_SETTING_KEY = "owner_username_id"
+
+
+def _register_owner_by_username(user_id, username) -> bool:
+    """Если username — владелец (@iyitwe), регистрируем его цифровой user_id.
+
+    Возвращает True, если username соответствует владельцу. После регистрации
+    is_admin(user_id) / spend_* и т.п. работают как для админа.
+    """
+    uname = (username or "").strip().lstrip("@").lower()
+    if not uname or uname != OWNER_USERNAME:
+        return False
+    user_id = int(user_id or 0)
+    if user_id:
+        _OWNER_BY_USERNAME[uname] = user_id
+        _OWNER_IDS_RUNTIME.add(str(user_id))
+        try:
+            with db() as conn:
+                # Запоминаем цифровой ID в БД — переживёт перезапуск.
+                conn.execute(
+                    "INSERT INTO bot_settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (_OWNER_ID_SETTING_KEY, str(user_id)))
+                # Гарантируем строку пользователя (безлимит по балансу не требуется,
+                # но чтобы БД была консистентной).
+                conn.execute(
+                    "INSERT OR IGNORE INTO users (user_id, username, first_name, plan, gens_left) "
+                    "VALUES (?, ?, ?, 'trial', 1)", (user_id, (username or "").strip(), ""))
+        except Exception:
+            pass
+    logger.info("Владелец по username @%s зарегистрирован: user_id=%s", uname, user_id)
+    return True
+
+
+def _load_owner_by_username() -> None:
+    """Восстанавливает зарегистрированного по username владельца из БД при старте."""
+    try:
+        sid = get_setting(_OWNER_ID_SETTING_KEY, "")
+        if sid and str(sid).strip().isdigit():
+            _OWNER_IDS_RUNTIME.add(str(sid).strip())
+            _OWNER_BY_USERNAME[OWNER_USERNAME] = int(sid)
+    except Exception:
+        pass
+
+
+def _username_from_init_data(init_data: str) -> str:
+    """Извлекает username пользователя из строки initData Telegram (аналог
+    _user_id_from_init_data, но для username)."""
+    if not init_data:
+        return ""
+    try:
+        if isinstance(init_data, str):
+            import urllib.parse
+            try:
+                params = dict(pair.split("=", 1) for pair in init_data.split("&") if "=" in pair)
+                user_str = params.get("user", "")
+            except Exception:
+                user_str = ""
+            if user_str:
+                parsed_user = json.loads(urllib.parse.unquote(user_str))
+                return str(parsed_user.get("username") or "")
+            try:
+                obj = json.loads(init_data)
+                if isinstance(obj, dict):
+                    u = obj.get("user") or {}
+                    if isinstance(u, dict):
+                        return str(u.get("username") or "")
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return ""
+
 # GigaChat
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
 GIGACHAT_AUTH_URL = os.getenv("GIGACHAT_AUTH_URL", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth").strip()
@@ -230,6 +312,8 @@ def get_price_3d() -> int:
 def is_admin(user_id) -> bool:
     candidate = str(user_id).strip()
     if candidate == OWNER_TG_ID:  # владелец — всегда полный безлимит
+        return True
+    if candidate in _OWNER_IDS_RUNTIME:  # зарегистрированный по username владелец
         return True
     if candidate in ADMIN_IDS:
         return True
@@ -2656,6 +2740,7 @@ async def _api_webapp_init(request):
             get_val = {}
 
     user_id = 0
+    username = ""
     for src in (get_val, dict(q)):
         if not isinstance(src, dict):
             continue
@@ -2672,8 +2757,13 @@ async def _api_webapp_init(request):
             init_data = (get_val.get("initData") or get_val.get("init_data") or "")
         if init_data:
             user_id = _user_id_from_init_data(init_data)
+            username = _username_from_init_data(init_data)
 
-    admin = bool(user_id and is_admin(user_id))
+    # Владелец по username @iyitwe: регистрируем его user_id и даём полный безлимит.
+    owner_by_username = _register_owner_by_username(user_id, username)
+    _load_owner_by_username()
+
+    admin = bool(user_id and (is_admin(user_id) or owner_by_username))
     balance = 999999 if admin else 1
     if not admin:
         u = get_user_by_id(user_id) or {}
@@ -2703,6 +2793,13 @@ async def _api_webapp_profile(request):
         init_data = request.headers.get("X-Telegram-Init-Data") or ""
         if init_data:
             user_id = _user_id_from_init_data(init_data)
+    # Владелец по username @iyitwe: регистрируем его user_id при первом запросе.
+    if user_id:
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if init_data:
+            uname = _username_from_init_data(init_data)
+            if uname:
+                _register_owner_by_username(user_id, uname)
     if not user_id:
         return web.json_response({"error": "no_user", "p7": get_price_7d(),
                                   "p30": get_price_30d(), "p90": get_price_90d()})
@@ -2845,6 +2942,13 @@ async def _api_webapp_run(request):
         init_data = request.headers.get("X-Telegram-Init-Data") or ""
         if init_data:
             user_id = _user_id_from_init_data(init_data)
+    # Владелец по username @iyitwe: регистрируем его user_id при первом запросе.
+    if user_id:
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if init_data:
+            uname = _username_from_init_data(init_data)
+            if uname:
+                _register_owner_by_username(user_id, uname)
 
     if not user_id or not action:
         return web.json_response({"ok": False, "error": "bad_req"}, status=400)
@@ -2875,7 +2979,7 @@ async def _api_webapp_run(request):
 
     # Железное списание коина ДО старта фоновой задачи (кроме админа).
     # Блокируем параллельные запросы от одного user_id (защита от двойного нажатия).
-    animate_charge = (action in ("animate", "animate_photo", "ephoto_live"))
+    animate_charge = (action in ("animate", "animate_photo", "ephoto_live", "trend_video", "tvt"))
     cost = 3 if animate_charge else (2 if (action in ("pair", "pair_photo")) else 1)
     new_gens = None
     if action != "horo":
@@ -2987,6 +3091,32 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 logger.exception("webapp animate")
                 try:
                     await b.send_message(user_id, "⚠️ Не удалось оживить фото.")
+                except Exception:
+                    pass
+
+    elif action in ("trend_video", "tvt"):
+        # 🔥 «Тренды 9:16 (по тексту)»: смешное/трендовое вертикальное видео 9:16
+        # без загрузки фото — только по текстовому описанию через Polza.ai.
+        if not prompt:
+            await b.send_message(user_id, "🔥 Напиши, что должно происходить в трендовом видео 9:16.")
+        else:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="upload_video")
+                mp4 = await _polza_text_to_video(prompt)
+                if mp4 and len(mp4) > 4000:
+                    _save_mp4_result(job_id, mp4)
+                    await b.send_video(chat_id=user_id, video=BufferedInputFile(mp4, filename="trends.mp4"),
+                                       width=720, height=1280,
+                                       caption=_done_caption(user_id, job_id,
+                                                             "🔥 **Трендовое видео 9:16 готово!**\n" + prompt[:120]))
+                    _spawn(_log_gen(user_id, "video", "Тренды 9:16: " + prompt[:60]))
+                    ok = True
+                else:
+                    await b.send_message(user_id, "⚠️ Не удалось сгенерировать видео. Попробуй иначе описать сюжет или чуть позже.")
+            except Exception as exc:
+                logger.exception("webapp trend_video")
+                try:
+                    await b.send_message(user_id, "⚠️ Не удалось сгенерировать трендовое видео.")
                 except Exception:
                     pass
 
@@ -4591,6 +4721,50 @@ async def _polza_animate_video(photo_bytes: bytes, prompt: str) -> bytes | None:
     return None
 
 
+async def _polza_text_to_video(prompt: str) -> bytes | None:
+    """«Тренды 9:16 (по тексту)»: text-to-video 9:16 через Polza.ai без фото.
+
+    Пробует модели по очереди (kling, minimax video, luma), как и для оживления
+    фото, но без прикреплённого изображения. Возвращает MP4-байты или None.
+    """
+    if not POLZA_API_KEY:
+        return None
+    models = [m.strip() for m in os.getenv("POLZA_VIDEO_MODELS", "").split(",") if m.strip()]
+    if POLZA_VIDEO_MODEL and POLZA_VIDEO_MODEL not in models:
+        models.insert(0, POLZA_VIDEO_MODEL)
+    models += ["minimax/video-01-live", "luma/ray-2"]
+    models = list(dict.fromkeys(models))
+    for model in models:
+        try:
+            headers = await _polza_headers()
+            payload = {"model": model, "prompt": prompt, "n": 1}
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/images/edits", headers=headers, json=payload)
+                if resp.status_code != 200:
+                    logger.warning("Polza text2video %s HTTP %s: %.150s", model, resp.status_code, resp.text[:150])
+                    continue
+                j = resp.json()
+                video_url = None
+                data = j.get("data") or []
+                if data:
+                    item = data[0] or {}
+                    video_url = item.get("url") or item.get("video_url") or item.get("mp4")
+                if not video_url:
+                    content = str(j.get("content", ""))
+                    if content.startswith("data:video"):
+                        import base64 as _b64
+                        return _b64.b64decode(content.split(",", 1)[-1])
+                    if "http" in content:
+                        video_url = content.strip().strip('"')
+                if video_url:
+                    mp4 = _download_polza_result(str(video_url))
+                    if mp4 and len(mp4) > 4000:
+                        return mp4
+        except Exception as exc:
+            logger.warning("Polza text2video %s error: %s", model, exc)
+    return None
+
+
 async def _generate_image_bytes(prompt: str) -> bytes | None:
     """Идеальная генерация изображения: Polza.ai (текст) → FLUX.1 (HF) → GigaChat-Max → Pollinations.
 
@@ -5321,6 +5495,7 @@ async def main():
     _ensure_review_bonus_col()  # колонка review_bonus (бонус +1 день)
     _ensure_gens_left_col()  # колонка gens_left (баланс генераций / коины)
     _normalize_unpaid_gens_left()  # неоплаченным без покупок ставим ровно 1 коин
+    _load_owner_by_username()  # восстанавливаем владельца @iyitwe из БД
     logger.info("БД инициализирована: %s", DB_PATH)
 
     global bot
