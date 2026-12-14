@@ -1458,9 +1458,32 @@ function shareRef(){
 }
 function pay(item){
   fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item).then(function(r){return r.json();}).then(function(j){
-    if(j.confirmation_url){ var lk=document.getElementById('paylink'); lk.href=j.confirmation_url; lk.textContent='💳 Открыть оплату ('+j.amount+' ₽) — ЮKassa'; document.getElementById('payrow').style.display='flex'; }
-    else alert('Оплата недоступна. Напиши в чат бота.');
-  }).catch(function(){ alert('Ошибка оплаты. Напиши в чат бота.'); });
+    if(j.confirmation_url){
+      document.getElementById('payrow').style.display='flex';
+      var lk=document.getElementById('paylink'); lk.textContent='💳 Открыть оплату ('+(j.amount||'')+' ₽) — ЮKassa'; lk.href=j.confirmation_url;
+      // Открываем оплату средствами Telegram Mini App, с резервом на переход по ссылке.
+      try{
+        if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openLink){ window.Telegram.WebApp.openLink(j.confirmation_url); }
+        else{ window.location.href=j.confirmation_url; }
+      }catch(e){ window.location.href=j.confirmation_url; }
+    }
+    else if(j.error){ showToast(j.error); }
+    else{ showToast('Оплата недоступна. Напиши в чат бота.'); }
+  }).catch(function(){ showToast('Ошибка оплаты. Напиши в чат бота.'); });
+}
+function showToast(msg){
+  try{
+    msg = msg || '';
+    var t=document.getElementById('nbToast');
+    if(!t){
+      t=document.createElement('div'); t.id='nbToast';
+      t.style.cssText='position:fixed;left:50%;bottom:96px;transform:translateX(-50%);max-width:86%;z-index:99999;background:rgba(15,20,35,.95);color:#EAF2FF;padding:12px 18px;border-radius:14px;font-size:14px;font-weight:600;box-shadow:0 8px 28px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.12);text-align:center;opacity:0;transition:opacity .25s;pointer-events:none;';
+      document.body.appendChild(t);
+    }
+    t.textContent=msg; t.style.opacity='1';
+    clearTimeout(t._timer);
+    t._timer=setTimeout(function(){ t.style.opacity='0'; }, 3200);
+  }catch(e){ try{ alert(msg); }catch(_){} }
 }
 /* ======== Редактор (до/после) ======== */
 var editTool='', editFmt='3:4', editorBefore=null, editorAfter=null;

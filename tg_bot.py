@@ -58,6 +58,9 @@ GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
 # ЮKassa
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
+# Резервный email магазина для чеков (54-ФЗ): подставляется в customer.email,
+# когда у пользователя не сохранён свой email. ЮKassa отклоняет платёж без email.
+YOOKASSA_BACKUP_EMAIL = os.getenv("YOOKASSA_BACKUP_EMAIL", "sales@example.com").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip()
 
 # Hugging Face (FLUX.1 + перенос лица). Необязательный.
@@ -1047,31 +1050,56 @@ def get_tariffs_text(user) -> str:
     )
 
 
-async def create_yookassa_payment(user_id: int, item_type: str, amount: int, description: str) -> str:
+async def create_yookassa_payment(user_id: int, item_type: str, amount: int, description: str):
+    """Создаёт платёж ЮKassa.
+
+    Возвращает dict: {"confirmation_url": str, "payment_id": str} при успехе,
+    либо {"error": "Текст ошибки"} при неудаче (в т.ч. если ЮKassa не сконфигурирована).
+    По 54-ФЗ передаёт receipt: при отсутствии email пользователя подставляется
+    резервный email магазина, чтобы ЮKassa не отклоняла платёж из-за пустого
+    поля customer.email.
+    """
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
-        return ""
+        return {"error": "Оплата недоступна: ЮKassa не настроена."}
     auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
     headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
+    customer_email = (get_user_email(user_id) or "").strip() or YOOKASSA_BACKUP_EMAIL
     payload = {
         "amount": {"value": f"{amount}.00", "currency": "RUB"},
         "confirmation": {"type": "redirect", "return_url": f"{PUBLIC_URL.rstrip('/')}/tg_success"},
         "capture": True,
         "description": description,
+        "receipt": {
+            "customer": {"email": customer_email},
+            "items": [{
+                "description": description,
+                "quantity": "1.00",
+                "amount": {"value": f"{amount}.00", "currency": "RUB"},
+                "vat_code": 1,
+            }],
+        },
         "metadata": {"user_id": str(user_id), "item_type": item_type, "source": "tg"},
     }
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post("https://api.yookassa.ru/v3/payments", auth=auth, headers=headers, json=payload)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                try:
+                    err_data = resp.json()
+                except Exception:
+                    err_data = {"raw": resp.text}
+                logger.error("ЮKassa create payment error %s: %s", resp.status_code, err_data)
+                message = err_data.get("description") or err_data.get("message") or err_data.get("raw") or f"HTTP {resp.status_code}"
+                return {"error": f"ЮKassa: {message}"}
             data = resp.json()
         with db() as conn:
             conn.execute("INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) "
                          "VALUES (?, ?, ?, ?, 'pending', ?)",
                          (data["id"], user_id, item_type, amount, datetime.now().isoformat()))
-        return data["confirmation"]["confirmation_url"]
+        return {"confirmation_url": data["confirmation"]["confirmation_url"], "payment_id": data["id"]}
     except Exception as exc:
         logger.error("ЮKassa create payment error: %s", exc)
-        return ""
+        return {"error": f"Ошибка создания платежа: {exc}"}
 
 
 ITEM_DAYS = {"3d": 3, "7d": 7, "30d": 30, "90d": 90,
@@ -1925,9 +1953,9 @@ async def cb_buy(callback: CallbackQuery):
     days = ITEM_DAYS[item]
     amount = _tier_price(item)
     label = _tier_label(item)
-    url = await create_yookassa_payment(uid, item, amount, f"{BOT_NAME}: {label}")
-    if not url:
-        await callback.answer("⚠️ Оплата временно недоступна. Настройте ЮKassa.", show_alert=True)
+    result = await create_yookassa_payment(uid, item, amount, f"{BOT_NAME}: {label}")
+    if not result.get("confirmation_url"):
+        await callback.answer(f"⚠️ {result.get('error', 'Оплата временно недоступна. Настройте ЮKassa.')}", show_alert=True)
         return
     await callback.message.answer(
         f"💳 Оплата тарифа **{label}** — {amount} ₽.\n"
@@ -2218,7 +2246,12 @@ async def _webapp_handler(request):
 
 
 async def _api_webapp_pay(request):
-    """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены."""
+    """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены.
+
+    GET/POST /api/webapp_pay?user_id=...&item=pack_...
+    При успехе: {"ok": true, "confirmation_url": ..., "amount": ...}
+    При ошибке: {"ok": false, "error": "понятный текст ошибки"}
+    """
     from aiohttp import web
     q = request.query
     try:
@@ -2229,11 +2262,14 @@ async def _api_webapp_pay(request):
     if user_id and item in ITEM_DAYS:
         price = _tier_price(item)
         label = _tier_label(item)
-        url = await create_yookassa_payment(user_id, item, price, f"{BOT_NAME}: {label}")
-        if url:
-            return web.json_response({"confirmation_url": url, "amount": price, "item": item})
+        result = await create_yookassa_payment(user_id, item, price, f"{BOT_NAME}: {label}")
+        if result.get("confirmation_url"):
+            return web.json_response({"ok": True, "confirmation_url": result["confirmation_url"],
+                                      "amount": price, "item": item})
+        return web.json_response({"ok": False, "error": result.get("error", "Оплата недоступна.")})
     return web.json_response(
-        {"p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
+        {"ok": False, "error": "Не передан user_id и/или неизвестный тариф.",
+         "p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
          "status": access_text_for(user_id) if user_id else "",
          "days": _webapp_days(user_id) if user_id else "7"})
 
