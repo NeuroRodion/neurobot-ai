@@ -10,17 +10,17 @@
 <title>NeuroBot AI</title>
 <!-- CATALOG_SIZE: 11520 STYLES -->
 <style>
-  :root{--bg:#05070D;--bgdark:#05070D;--card:#0A0E17;--acc:#2B6BF3;--accd:#0EA5E9;--acc2:#38BDF8;--gold:#E8B339;--txt:#F2F5FB;--mut:#7D8DB0;--bd:rgba(255,255,255,.10);--shadow:0 8px 24px rgba(2,8,20,.5);--navgrad:linear-gradient(135deg,#2B6BF3,#0EA5E9);--spring:cubic-bezier(0.22,1,0.36,1);}
+  :root{--bg:#05070D;--bgdark:#05070D;--card:rgba(18,32,64,0.78);--acc:#2B6BF3;--accd:#0EA5E9;--acc2:#38BDF8;--gold:#FBBF24;--cham:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);--txt:#F2F5FB;--mut:#7D8DB0;--bd:rgba(130,190,255,.2);--shadow:0 8px 24px rgba(2,8,20,.5);--navgrad:linear-gradient(135deg,#2B6BF3,#0EA5E9);--spring:cubic-bezier(0.22,1,0.36,1);}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Inter,Roboto,sans-serif;}
-  html,body{min-height:100vh;background:#05070D;}
-  body{background:radial-gradient(1100px 700px at 50% -8%,rgba(43,107,243,.14),transparent 62%),radial-gradient(900px 600px at 100% 12%,rgba(232,179,57,.05),transparent 55%),var(--bg);background-color:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:116px;overscroll-behavior-y:contain;}
-  .bar{position:sticky;top:0;z-index:8;background:rgba(10,14,22,.55);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);height:52px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.07);}
+  html,body{min-height:100vh;background:#060A15;}
+  body{background:radial-gradient(circle at 50% 0%,#183266 0%,#0B142B 48%,#060A15 100%) !important;background-color:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding:calc(env(safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 44px)) 0 116px;overscroll-behavior-y:contain;}
+  .bar{position:sticky;top:calc(env(safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 44px));z-index:8;background:rgba(18,32,64,0.78);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);height:52px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid rgba(130,190,255,.2);}
   .top{display:flex;align-items:center;gap:10px;width:100%;}
   .brandGlow{display:flex;align-items:center;gap:9px;min-width:0;}
   .logo{width:34px;height:34px;border-radius:11px;background:conic-gradient(from 210deg,#2B6BF3,#0EA5E9,#E8B339,#2B6BF3);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:10px;box-shadow:0 6px 20px rgba(43,107,243,.55);flex:none;}
   .ttl{font-size:17px;font-weight:900;white-space:nowrap;line-height:1;letter-spacing:-.2px;background:linear-gradient(100deg,#7facff 0%,#38BDF8 38%,#E8B339 78%,#ffd97a 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
   .tright{margin-left:auto;display:flex;align-items:center;gap:7px;flex:none;}
-  .buyPill{display:flex;align-items:center;gap:5px;background:linear-gradient(135deg,rgba(232,179,57,.20),rgba(43,107,243,.22));border:1px solid rgba(232,179,57,.42);color:#fff;font-size:12px;font-weight:800;padding:8px 13px;border-radius:999px;cursor:pointer;box-shadow:0 0 18px rgba(232,179,57,.22),0 8px 24px rgba(43,107,243,.3);white-space:nowrap;}
+  .buyPill{display:flex;align-items:center;gap:5px;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);border:1px solid rgba(253,230,138,.6);color:#090D16;font-size:12px;font-weight:800;padding:8px 13px;border-radius:999px;cursor:pointer;box-shadow:0 0 20px rgba(251,191,36,.45),0 8px 24px rgba(43,107,243,.3);white-space:nowrap;}
   .balStars{display:flex;align-items:center;gap:4px;background:rgba(232,179,57,.12);border:1px solid rgba(232,179,57,.38);color:#ffe2a0;font-size:12.5px;font-weight:800;padding:8px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;box-shadow:0 0 16px rgba(232,179,57,.18);}
   .expandBtn{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#9fb0cf;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;}
   .panel{padding:0 16px;}
@@ -182,7 +182,7 @@
 
   /* Плавающая стеклянная нижняя панель (Floating Glass Dock) — 5 вкладок */
   .nav{position:fixed;bottom:0;left:0;right:0;margin:0 auto;max-width:480px;z-index:999;padding:10px 14px calc(14px + env(safe-area-inset-bottom));}
-  .dock{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(14,19,30,.55);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.12);border-radius:26px;height:64px;padding:6px 7px;box-shadow:0 -10px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);}
+  .dock{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(18,32,64,0.78);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(130,190,255,.2);border-radius:26px;height:64px;padding:6px 7px;box-shadow:0 -10px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);}
   .navItem{flex:1;min-width:0;height:52px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#8b9cc0;cursor:pointer;transition:all .28s var(--spring);background:transparent;border:none;}
   .navItem .ni-ic{font-size:19px;line-height:1;pointer-events:none;}
   .navItem .ni-lb{font-size:9.5px;font-weight:700;white-space:nowrap;letter-spacing:.2px;pointer-events:none;}
@@ -326,13 +326,15 @@
   .payToggle button{flex:1;border:none;background:transparent;border-radius:9px;padding:9px;font-size:13px;font-weight:700;color:#6f82aa;cursor:pointer;}
   .payToggle button.on{background:var(--navgrad);color:#fff;box-shadow:0 3px 10px rgba(14,165,233,.35);}
   .tariffScroll{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 10px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
-  .tariffCard{flex:none;width:150px;border-radius:18px;padding:16px 14px;background:var(--card);border:1px solid var(--bd);box-shadow:var(--shadow);position:relative;}
-  .tariffCard.hot{border-color:var(--acc2);box-shadow:0 0 0 1px var(--acc2),0 8px 24px rgba(14,165,233,.25);}
-  .tariffCard .t-badge{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:var(--navgrad);color:#fff;font-size:10px;font-weight:800;padding:3px 9px;border-radius:999px;}
+  .tariffCard{flex:none;width:150px;border-radius:18px;padding:16px 14px;background:rgba(18,32,64,0.78);border:1px solid rgba(130,190,255,.2);box-shadow:var(--shadow);position:relative;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);}
+  .tariffCard.hot,.tariffCard.sel{border-color:transparent;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);box-shadow:0 0 0 1px rgba(253,230,138,.7),0 0 26px rgba(251,191,36,.45),0 8px 24px rgba(2,8,20,.5);}
+  .tariffCard .t-badge{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);color:#090D16;font-size:10px;font-weight:800;padding:3px 9px;border-radius:999px;box-shadow:0 0 12px rgba(251,191,36,.5);}
   .tariffCard .t-name{font-size:14px;font-weight:800;}
   .tariffCard .t-stars{font-size:26px;font-weight:800;color:#38BDF8;margin:6px 0 2px;}
+  .tariffCard.hot .t-stars,.tariffCard .t-stars{color:#090D16;}
   .tariffCard .t-stars small{font-size:12px;color:#6f82aa;}
-  .tariffCard .t-price{font-size:15px;font-weight:800;color:#EAF2FF;}
+  .tariffCard.hot .t-stars small,.tariffCard .t-stars small{color:#6b4d00;}
+  .tariffCard .t-price{font-size:15px;font-weight:800;color:#090D16;}
   .tariffCard .t-old{font-size:11px;color:#5c6c90;text-decoration:line-through;margin-left:4px;}
   .pg-card{pointer-events:none;}
   /* ===== Мгновенная отзывчивость касаний ===== */
@@ -351,44 +353,44 @@
   }
   .nav{ z-index:999; }
 
-  /* ===== Стартовая заставка (Splash Screen) ===== */
+  /* ===== Стартовая заставка (Glass & Studio Flash, без сферы) ===== */
   #splashScreen{ position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column;
-    align-items:center; justify-content:center; text-align:center; color:#fff;
-    background:radial-gradient(circle at 50% 42%, #0F2952 0%, #05070D 72%);
-    transition:opacity .25s ease; }
-  #splashScreen.hide{ opacity:0; pointer-events:none; }
-  .splash-orb{ width:132px; height:132px; border-radius:50%; position:relative;
-    background:radial-gradient(circle at 32% 28%, #A7E6FF 0%, #3B82F6 38%, #162A5E 72%, #0B1530 100%);
-    box-shadow:0 0 46px rgba(75,150,255,.55), 0 0 110px rgba(45,100,220,.35), inset -12px -14px 30px rgba(0,0,20,.5), inset 8px 10px 22px rgba(255,255,255,.25);
-    animation:orbitSpin 3.2s ease-in-out infinite, splashFloat 2.4s ease-in-out infinite; }
-  .splash-orb::before{ content:''; position:absolute; inset:8px; border-radius:50%;
-    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.5), rgba(120,190,255,.18) 45%, transparent 70%);
-    filter:blur(1px); }
-  @keyframes orbitSpin{
-    0%,100%{ transform:rotateY(0deg) rotateX(10deg); }
-    50%{ transform:rotateY(40deg) rotateX(-6deg); }
-  }
-  @keyframes splashFloat{
-    0%,100%{ transform:translateY(0); }
-    50%{ transform:translateY(-7px); }
-  }
-  .splash-title{ font-size:32px; font-weight:900; letter-spacing:.5px; margin-top:26px;
-    background:linear-gradient(90deg,#dbeafe,#ffffff,#bfe0ff,#dbeafe);
+    align-items:center; justify-content:center; text-align:center; color:#fff; overflow:hidden;
+    background:radial-gradient(circle at 50% 35%,#163063 0%,#060A15 75%);
+    transition:opacity .25s ease, visibility .25s ease; }
+  #splashScreen.hide{ opacity:0; pointer-events:none; visibility:hidden; }
+  .splash-crystal{ position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:16px; padding:28px 36px; border-radius:28px; overflow:hidden;
+    background:rgba(255,255,255,0.06); border:1px solid rgba(251,191,36,0.45);
+    backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px);
+    box-shadow:0 20px 50px rgba(0,0,0,0.6), 0 0 40px rgba(56,189,248,0.2); }
+  .splash-crystal::after{ content:''; position:absolute; top:0; left:-120%; width:60%; height:100%;
+    background:linear-gradient(105deg,transparent 0%,rgba(255,255,255,.35) 50%,transparent 100%);
+    transform:skewX(-18deg); animation:lightSweep 650ms ease forwards; pointer-events:none; }
+  @keyframes lightSweep{ 0%{ left:-120%; } 100%{ left:160%; } }
+  .splash-mono{ width:64px; height:64px; border-radius:50%; position:relative;
+    background:radial-gradient(circle at 32% 28%,#FDE68A 0%,#F59E0B 45%,#0EA5E9 78%,#163063 100%);
+    box-shadow:0 0 30px rgba(251,191,36,.5), 0 0 70px rgba(56,189,248,.35); }
+  .splash-mono::before{ content:'◉'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:34px; color:rgba(255,255,255,.55); filter:blur(.4px); }
+  .splash-title{ font-size:32px; font-weight:900; letter-spacing:.5px;
+    background:linear-gradient(90deg,#FDE68A,#ffffff,#BFE0FF,#FDE68A);
     background-size:220% auto; -webkit-background-clip:text; background-clip:text;
-    -webkit-text-fill-color:transparent; color:#fff;
-    animation:shimmer 2.6s linear infinite;
-    text-shadow:0 0 24px rgba(120,190,255,.45); }
+    -webkit-text-fill-color:transparent; color:#fff; animation:shimmer 2.6s linear infinite;
+    text-shadow:0 0 24px rgba(56,189,248,.35); }
   @keyframes shimmer{ 0%{ background-position:0% center; } 100%{ background-position:220% center; } }
-  .splash-sub{ font-size:14px; color:#9fc0ee; margin-top:9px; letter-spacing:.3px;
-    text-shadow:0 0 12px rgba(80,150,255,.3); }
+  .splash-sub{ font-size:11px; color:#FDE68A; margin-top:2px; letter-spacing:3px; font-weight:700;
+    text-shadow:0 0 12px rgba(251,191,36,.35); }
 </style>
 </head>
 <body>
 <!-- ===== Стартовая заставка (Splash Screen) с вибрацией ===== -->
 <div id="splashScreen">
-  <div class="splash-orb"></div>
-  <div class="splash-title">NeuroBot AI</div>
-  <div class="splash-sub">Умная ИИ-фотостудия</div>
+  <div class="splash-crystal">
+    <div class="splash-mono"></div>
+    <div class="splash-title">NeuroBot AI</div>
+    <div class="splash-sub">AI PHOTO STUDIO</div>
+  </div>
 </div>
 
 <div class="bar">
@@ -514,6 +516,7 @@
     </div>
     <div class="balBar"><div class="balBarFill" id="balBarFill" style="width:60%"></div></div>
     <div class="balSub" id="balSub">Баланс генераций</div>
+    <div id="ownerBadge" style="display:none;margin-top:10px;align-items:center;justify-content:center;gap:6px;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);color:#090D16;font-size:12px;font-weight:800;padding:7px 12px;border-radius:999px;box-shadow:0 0 18px rgba(251,191,36,.5);width:fit-content;margin-left:auto;margin-right:0;">👑 Владелец · безлимит</div>
   </div>
 
   <!-- Админ-панель загрузки обложек (только для владельца) -->
@@ -760,7 +763,21 @@
 
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
-if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#050811'); tg.setBackgroundColor('#050811'); }
+function autoFullscreen(){
+  try{ if(tg){ tg.expand(); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); if(tg.requestFullscreen){ tg.requestFullscreen(); } } }catch(e){}
+}
+if(tg){
+  try{
+    tg.ready();
+    tg.expand();
+    if(tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    if(tg.requestFullscreen) tg.requestFullscreen();
+    tg.setHeaderColor('#0B142B'); tg.setBackgroundColor('#060A15');
+  }catch(e){}
+  try{ tg.onEvent && tg.onEvent('viewportChanged', function(){ autoFullscreen(); }); }catch(e){}
+}
+document.addEventListener('DOMContentLoaded', autoFullscreen);
+try{ autoFullscreen(); }catch(e){}
 function vibrateApp(type){
   type = type || 'medium';
   try { if(window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback){ Telegram.WebApp.HapticFeedback.impactOccurred(type); } }catch(e){}
@@ -1409,7 +1426,7 @@ var TARIFFS=[
 function renderTariffScroll(){
   var el=document.getElementById('tariffScroll'); if(!el) return;
   el.innerHTML=TARIFFS.map(function(t,i){
-    return '<div class="tariffCard'+(t.hot?' hot':'')+'" onclick="selTariff='+i+';renderTariffScroll()">'+
+    return '<div class="tariffCard'+(t.hot?' hot':'')+(i===selTariff?' sel':'')+'" onclick="selTariff='+i+';renderTariffScroll()">'+
       (t.hot?'<div class="t-badge">ХИТ</div>':'')+
       '<div class="t-name">'+t.name+'</div><div class="t-stars">'+t.stars+' ✦<small> пакет</small></div>'+
       '<div class="t-price">'+t.rub+' ₽</div>'+
@@ -1427,11 +1444,13 @@ function paySelected(){
 /* ======== Профиль ======== */
 var __profileCache = {};
 function setGens(gens){
+  if(IS_OWNER) gens = '∞';
   // Сразу записываем остаток генераций в шапку и профиль.
   try{ document.getElementById('balDays').textContent='💎 '+(gens==='∞'?gens:gens)+' ✦'; }catch(e){}
   try{ var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=(gens==='∞'?'∞':gens)+' ✦'; }catch(e){}
 }
 function showLimitReached(j){
+  if(IS_OWNER){ clearInterval(__loadTimer); document.getElementById('loadingOverlay').classList.remove('open'); showToast('♾️ Владелец · безлимит'); return; }
   clearInterval(__loadTimer);
   document.getElementById('loadingOverlay').classList.remove('open');
   var msg = (j && j.message) ? j.message : '⚠️ Ваш тариф закончился, оплатите!';
@@ -1452,8 +1471,11 @@ function loadProfile(){
       document.getElementById('balSub').textContent=j.plan_label||'Баланс генераций';
       var gens = (j.gens_left!==undefined && j.gens_left!==null) ? j.gens_left : 1;
       if(j.is_admin){ gens = Infinity; }
+      if(IS_OWNER) gens = Infinity;
       document.getElementById('balDays').textContent='💎 '+(gens===Infinity?'∞':gens)+' ✦';
       var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=(gens===Infinity?'∞':gens)+' ✦';
+      var ownBadge=document.getElementById('ownerBadge');
+      if(ownBadge){ ownBadge.style.display=(j.is_admin||IS_OWNER)?'flex':'none'; }
       document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
       document.getElementById('adminCoverBtn').style.display=(j.is_admin?'':'none');
       renderHistory(j.history);
@@ -1591,7 +1613,7 @@ function renderReviews(revs){
   if(!revs||!revs.length){ el.innerHTML='<div class="histItem"><div class="hmt">Отзывов пока нет</div></div>'; return; }
   el.innerHTML = revs.map(function(r){ var name=r.first_name||'Аноним'; var stars='★★★★★'.slice(0,r.rating)+'☆☆☆☆☆'.slice(0,5-r.rating); return '<div class="revItem"><div class="rr">'+stars+'</div><div class="rt">'+(r.text||'Без текста')+'</div><div class="ru">'+(name)+'</div></div>'; }).join('');
 }
-function expandApp(){ try{ if(tg){ tg.expand(); tg.requestFullscreen && tg.requestFullscreen(); } }catch(e){} }
+function expandApp(){ try{ if(tg){ tg.expand(); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); tg.requestFullscreen && tg.requestFullscreen(); } }catch(e){} }
 /* ======== Админ-панель обложек (только владелец) ======== */
 var __adminSlot = 1, __adminFile = null, __adminPrev = null;
 function openAdminCovers(){
@@ -1890,11 +1912,15 @@ function startOnReady(){
   else { startApp(); }
 }
 startOnReady();
-// «∞ ✦» для владельца/админа бота — рендерим сразу и подстраховываемся, пока не пришёл профиль.
+// «∞ ✦» и «👑 Владелец» для владельца/админа бота — рендерим сразу и подстраховываемся, пока не пришёл профиль.
+var __OWNER_ID = '7367750298';
+var IS_OWNER = false;
 try{
-  var __OWNER_ID = '46757326';
   var __myId = String((T_USER&&T_USER.id)||new URLSearchParams(window.location.search).get('uid')||'');
-  if(__myId && __myId.replace(/\D/g,'')===__OWNER_ID){ var oe=document.getElementById('stars'); if(oe) oe.textContent='∞ ✦'; }
+  if(__myId && __myId.replace(/\D/g,'')===__OWNER_ID){
+    IS_OWNER = true;
+    var oe=document.getElementById('stars'); if(oe) oe.textContent='∞ ✦';
+  }
 }catch(e){}
 </script>
 </body>

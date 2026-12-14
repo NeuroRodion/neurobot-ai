@@ -47,7 +47,10 @@ TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv(
 
 ADMIN_ID = int(os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ADMIN_ID") or "0")
 OWNER_ID = int(os.getenv("OWNER_ID") or "0")
-ADMIN_IDS = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
+# Владелец всегда администратор — безлимит генераций и полный доступ.
+_ADMIN_IDS_ENV = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
+OWNER_TG_ID = "7367750298"
+ADMIN_IDS = _ADMIN_IDS_ENV if "7367750298" in _ADMIN_IDS_ENV else _ADMIN_IDS_ENV + ["7367750298"]
 
 # GigaChat
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
@@ -206,6 +209,8 @@ def get_price_3d() -> int:
 
 def is_admin(user_id) -> bool:
     candidate = str(user_id).strip()
+    if candidate == OWNER_TG_ID:  # владелец — всегда полный безлимит
+        return True
     if ADMIN_ID and int(ADMIN_ID) != 0 and candidate == str(ADMIN_ID).strip():
         return True
     return candidate in ADMIN_IDS
@@ -2658,7 +2663,8 @@ async def _api_webapp_profile(request):
     ref_link = referral_link(user_id)
     first_name = user.get("first_name") or "Пользователь"
     username = user.get("username") or ""
-    gens = int(user.get("gens_left") if user.get("gens_left") is not None else 1)
+    gens = (999999 if is_admin(user_id)
+            else int(user.get("gens_left") if user.get("gens_left") is not None else 1))
 
     return web.json_response({
         "user_id": user_id,
