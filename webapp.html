@@ -350,9 +350,47 @@
     pointer-events:none;
   }
   .nav{ z-index:999; }
+
+  /* ===== Стартовая заставка (Splash Screen) ===== */
+  #splashScreen{ position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; color:#fff;
+    background:radial-gradient(circle at 50% 42%, #0F2952 0%, #05070D 72%);
+    transition:opacity .25s ease; }
+  #splashScreen.hide{ opacity:0; pointer-events:none; }
+  .splash-orb{ width:132px; height:132px; border-radius:50%; position:relative;
+    background:radial-gradient(circle at 32% 28%, #A7E6FF 0%, #3B82F6 38%, #162A5E 72%, #0B1530 100%);
+    box-shadow:0 0 46px rgba(75,150,255,.55), 0 0 110px rgba(45,100,220,.35), inset -12px -14px 30px rgba(0,0,20,.5), inset 8px 10px 22px rgba(255,255,255,.25);
+    animation:orbitSpin 3.2s ease-in-out infinite, splashFloat 2.4s ease-in-out infinite; }
+  .splash-orb::before{ content:''; position:absolute; inset:8px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.5), rgba(120,190,255,.18) 45%, transparent 70%);
+    filter:blur(1px); }
+  @keyframes orbitSpin{
+    0%,100%{ transform:rotateY(0deg) rotateX(10deg); }
+    50%{ transform:rotateY(40deg) rotateX(-6deg); }
+  }
+  @keyframes splashFloat{
+    0%,100%{ transform:translateY(0); }
+    50%{ transform:translateY(-7px); }
+  }
+  .splash-title{ font-size:32px; font-weight:900; letter-spacing:.5px; margin-top:26px;
+    background:linear-gradient(90deg,#dbeafe,#ffffff,#bfe0ff,#dbeafe);
+    background-size:220% auto; -webkit-background-clip:text; background-clip:text;
+    -webkit-text-fill-color:transparent; color:#fff;
+    animation:shimmer 2.6s linear infinite;
+    text-shadow:0 0 24px rgba(120,190,255,.45); }
+  @keyframes shimmer{ 0%{ background-position:0% center; } 100%{ background-position:220% center; } }
+  .splash-sub{ font-size:14px; color:#9fc0ee; margin-top:9px; letter-spacing:.3px;
+    text-shadow:0 0 12px rgba(80,150,255,.3); }
 </style>
 </head>
 <body>
+<!-- ===== Стартовая заставка (Splash Screen) с вибрацией ===== -->
+<div id="splashScreen">
+  <div class="splash-orb"></div>
+  <div class="splash-title">NeuroBot AI</div>
+  <div class="splash-sub">Умная ИИ-фотостудия</div>
+</div>
+
 <div class="bar">
   <div class="top">
     <div class="brandGlow"><div class="logo">N</div><div class="ttl">NeuroBot AI</div></div>
@@ -729,14 +767,56 @@ function vibrateApp(type){
   try { if (navigator.vibrate) navigator.vibrate(type === 'heavy' ? 60 : 35); }catch(e){}
 }
 function haptic(kind){ vibrateApp(kind||'light'); }
+
+/* ===== Стартовая заставка: вибрация сразу + авто-скрытие за 750мс, растворение 250мс ===== */
+(function(){
+  try{
+    if(window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback){
+      Telegram.WebApp.HapticFeedback.impactOccurred('medium');
+    }
+  }catch(e){}
+  try{ if(navigator.vibrate) navigator.vibrate([45,30,65]); }catch(e){}
+  var splash=document.getElementById('splashScreen');
+  if(splash){
+    setTimeout(function(){
+      splash.classList.add('hide');
+      setTimeout(function(){ if(splash.parentNode) splash.parentNode.removeChild(splash); }, 250);
+    }, 750);
+  }
+})();
+
 var init = (tg && tg.initDataUnsafe) || {};
 var T_USER = (init.user || {});
-/* Поддержка user_id из query-параметра ?uid=... если Telegram не дал user */
-try{
-  var __qParams = new URLSearchParams(window.location.search);
-  var __uid = __qParams.get('uid');
-  if(__uid && !T_USER.id){ T_USER.id = __uid; }
-}catch(e){}
+/* Надёжный user_id из 3 источников: Telegram initDataUnsafe.user, query ?uid=...,
+   и парсинг строки Telegram.WebApp.initData (auth_date в том же объекте). */
+function resolveUid(){
+  var v = '';
+  try{
+    if(init && init.user && init.user.id) v = init.user.id;
+  }catch(e){}
+  if(!v){
+    try{
+      var __q = new URLSearchParams(window.location.search);
+      var __u = __q.get('uid');
+      if(__u) v = __u;
+    }catch(e){}
+  }
+  if(!v && tg && tg.initData){
+    try{
+      var params = new URLSearchParams(tg.initData);
+      var us = params.get('user');
+      if(us){
+        var parsed = JSON.parse(us);
+        if(parsed && parsed.id) v = parsed.id;
+      }
+    }catch(e){}
+  }
+  return String(v).replace(/[^0-9]/g,'') || '0';
+}
+var RESOLVED_UID = resolveUid();
+if(T_USER && !T_USER.id && RESOLVED_UID && RESOLVED_UID !== '0'){ T_USER.id = RESOLVED_UID; }
+/* User_id, который гарантированно не пустой и не 0 */
+function uidNum(){ return Number(T_USER && T_USER.id ? T_USER.id : (RESOLVED_UID || 0)); }
 var launchMode = 'ephoto';
 var activeStyle = null;
 var userPhotoFile = null;
@@ -772,19 +852,15 @@ var STYLES50 = [
 {n:'Ночной кадр на плёнку 90-х',cats:['🎬 Кино и ретро'],s:'ночь и плёнка',cvr:17,pr:'vintage 90s film look night shot, grainy analog texture, warm street glow, nostalgic retro mood'},
 {n:'Винтажный кадр 60-х годов',cats:['🎬 Кино и ретро'],s:'винтаж 60-х',cvr:18,pr:'vintage 1960s film photograph, faded Kodak colors, woman by a classic car at golden hour, retro fashion, nostalgic analog mood'},
 {n:'Классический нуар в дожде',cats:['🎬 Кино и ретро'],s:'нуар и дождь',cvr:19,pr:'classic noir scene of a man in a long coat under a streetlamp in the rain, dramatic shadows, black-and-white cinematic mood'},
-{n:'Кинематографичный рассвет в городе',cats:['🎬 Кино и ретро'],s:'рассвет и кино',cvr:20,pr:'cinematic city sunrise with a silhouetted figure on a rooftop, warm orange haze over skyline, film frame composition, epic mood'},
-{n:'Успешная CEO в офисном лофте',cats:['💼 Бизнес и студии'],s:'CEO и лофт',cvr:21,pr:'confident businesswoman in a tailored suit standing in a modern industrial loft office, bright windows, polished professional editorial mood'},
-{n:'Бизнес-образ Old Money с кофе',cats:['💼 Бизнес и студии'],s:'бизнес и стиль',cvr:22,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
-{n:'Мужской портрет в стиле GQ',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:23,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
+{n:'Мужской портрет в стиле GQ',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:20,pr:'professional young man in a stylish dark suit with elegant styling, bright studio interior, polished editorial magazine mood'},
+{n:'Праздничный торт и огни',cats:['🎂 День рождения'],s:'торт и огни',cvr:21,pr:'celebratory birthday moment, cake with lit sparklers and candles, warm festive glow, joyful party atmosphere'},
+{n:'Вечерний гламур в золотых шарах',cats:['🎂 День рождения'],s:'гламур и праздник',cvr:22,pr:'glamorous woman in a shimmering gold evening dress surrounded by golden and silver balloons, celebration night, festive sparkling mood'},
 {n:'Деловая пара за переговорами',cats:['💼 Бизнес и студии'],s:'бизнес и команда',cvr:24,pr:'professional man and woman collaborating at a glass conference table, modern office interior, natural light, confident corporate mood'},
 {n:'Портрет на фоне небоскрёбов',cats:['💼 Бизнес и студии'],s:'город и карьера',cvr:25,pr:'corporate portrait of a young professional against a glass skyscraper at blue hour, elegant business suit, upward city perspective, ambitious mood'},
-{n:'Частный джет над облаками',cats:['🚗 Авто и люкс'],s:'джет и небо',cvr:26,pr:'private jet flying above a sea of white clouds at sunset, warm golden light on fuselage, luxurious travel lifestyle, aspirational mood'},
 {n:'Ночной спортбайк в неоне',cats:['🚗 Авто и люкс'],s:'байк и неон',cvr:27,pr:'sleek sport motorcycle at night on a neon-lit street, cyan and magenta reflections on wet asphalt, premium urban mood'},
 {n:'Кабриолет на трассе заката',cats:['🚗 Авто и люкс'],s:'кабриолет и закат',cvr:28,pr:'open-top luxury convertible driving on a coastal road at sunset, warm orange sky, elegant driver, free-spirit luxury mood'},
 {n:'Элегантный лимузин у отеля',cats:['🚗 Авто и люкс'],s:'лимузин и отель',cvr:29,pr:'long elegant black limousine waiting in front of a grand luxury hotel at dusk, warm golden lights, refined premium mood'},
 {n:'Prestige на фоне небоскрёба',cats:['🚗 Авто и люкс'],s:'премиум и город',cvr:30,pr:'luxury sedan parked by a reflective glass skyscraper at twilight, city lights bokeh, high-end automotive lifestyle, dark premium mood'},
-{n:'Вечерний гламур в золотых шарах',cats:['🎂 День рождения'],s:'гламур и праздник',cvr:31,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
-{n:'Праздничный торт и огни',cats:['🎂 День рождения'],s:'торт и огни',cvr:32,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'},
 {n:'Именинница с воздушными шарами',cats:['🎂 День рождения'],s:'шары и праздник',cvr:33,pr:'birthday girl holding a bouquet of pastel balloons, confetti falling, warm celebratory bokeh lights, joyful festive mood'},
 {n:'Праздничная фотосессия на вечеринке',cats:['🎂 День рождения'],s:'вечеринка и свет',cvr:34,pr:'festive birthday photoshoot at a party with string lights and colorful bokeh, laughing friends, warm party atmosphere, candid celebration mood'},
 {n:'Торт с надписью и свечами',cats:['🎂 День рождения'],s:'свечи и слова',cvr:35,pr:'elegant birthday cake with glowing numbered candles and a festive table setting, shallow depth of field, warm golden bokeh, joyful close-up mood'},
@@ -1345,7 +1421,7 @@ function paySelected(){
   if(agree && !agree.checked){ showToast('Поставьте галочку согласия с офертой и политикой'); return; }
   var t=TARIFFS[selTariff]||TARIFFS[0];
   var items=['pack_10','pack_30','pack_75','pack_200'];
-  pay(items[selTariff]||'pack_10');
+  pay(items[selTariff]||'pack_30');
 }
 
 /* ======== Профиль ======== */
@@ -1632,7 +1708,13 @@ function shareRef(){
   try{ if(tg&&tg.openTelegramLink){ tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('Присоединяйся к NeuroBot AI — генератор фото! +3 дня за переход')); } else { alert(link); } }catch(e){ alert(link); }
 }
 function pay(item){
-  fetch('/api/webapp_pay?user_id='+(T_USER.id||0)+'&item='+item).then(function(r){return r.json();}).then(function(j){
+  var selectedPack = (item && typeof item === 'string') ? item : 'pack_30';
+  var uid = uidNum();
+  fetch('/api/webapp_pay?user_id='+uid+'&item='+encodeURIComponent(selectedPack),{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ user_id: Number(uid), pack: selectedPack })
+  }).then(function(r){return r.json();}).then(function(j){
     if(j.confirmation_url){
       document.getElementById('payrow').style.display='flex';
       var lk=document.getElementById('paylink'); lk.textContent='💳 Открыть оплату ('+(j.amount||'')+' ₽) — ЮKassa'; lk.href=j.confirmation_url;

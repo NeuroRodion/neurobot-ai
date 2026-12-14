@@ -2480,16 +2480,61 @@ async def _api_webapp_pay(request):
     """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены.
 
     GET/POST /api/webapp_pay?user_id=...&item=pack_10|10|...
+    POST-тело (JSON): {"user_id": ..., "pack"/"tariff"/"plan"/"id": "pack_30"|30|...}
+    user_id берётся из (приоритет): JSON/query user_id, query ?uid=...,
+    заголовка X-Telegram-Init-Data (поле user.id).
     При успехе: {"ok": true, "confirmation_url": ..., "amount": ...}
     При ошибке: {"ok": false, "error": "точный текст ответа API ЮKassa"}
     """
     from aiohttp import web
     q = request.query
+
+    # 1) user_id: query ?user_id / JSON user_id / query ?uid= / X-Telegram-Init-Data
+    user_id = 0
+    get_val = None
+    if request.method == "POST":
+        try:
+            get_val = await request.json()
+        except Exception:
+            get_val = {}
+
+    def _p(*keys, source=None):
+        for k in keys:
+            v = None
+            if source is not None and isinstance(source, dict):
+                v = source.get(k)
+            elif isinstance(get_val, dict) and k in get_val:
+                v = get_val.get(k)
+            elif q.get(k):
+                v = q.get(k)
+            if v is not None:
+                return v
+        return None
+
     try:
-        user_id = int(q.get("user_id", "0") or 0)
+        user_id = int(_p("user_id") or 0)
     except Exception:
         user_id = 0
-    item = q.get("item", "")
+    if not user_id:
+        try:
+            user_id = int(q.get("uid", "0") or 0)
+        except Exception:
+            user_id = 0
+    if not user_id:
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if init_data:
+            try:
+                params = dict(pair.split("=", 1) for pair in init_data.split("&") if "=" in pair)
+                import urllib.parse
+                user_str = params.get("user", "")
+                if user_str:
+                    parsed_user = json.loads(urllib.parse.unquote(user_str))
+                    user_id = int(parsed_user.get("id") or 0)
+            except Exception:
+                user_id = 0
+
+    # 2) тариф: pack / tariff / plan / id / item (в любом из источников)
+    item = _p("pack", "tariff", "plan", "id", "item") or ""
     norm_item = _norm_pack_id(item)
     if user_id and norm_item in PACK_PLAN:
         price = _tier_price(norm_item)
