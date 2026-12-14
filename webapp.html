@@ -494,20 +494,12 @@
   <div class="row" onclick="openTariffs()"><div class="icbox">💰</div><div class="mt"><div class="t">Пополнить баланс</div><div class="d">Купить пакет генераций за рубли</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openAvatars()"><div class="icbox">👤</div><div class="mt"><div class="t">Мои аватары</div><div class="d">Сохраните свои фото, чтобы не загружать их каждый раз</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openFavorites()"><div class="icbox">❤️</div><div class="mt"><div class="t">Избранные образы</div><div class="d">Ваши сохранённые стили и фотообразы</div></div><div class="arr">›</div></div>
-  <div class="row" onclick="editEmail()"><div class="icbox">🧾</div><div class="mt"><div class="t">Email для чеков</div><div class="d" id="emailVal">не указан</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openPromo()"><div class="icbox">🎟</div><div class="mt"><div class="t">Ввести промокод</div><div class="d">Активируйте промокод на бонус</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openRefer()"><div class="icbox">👥</div><div class="mt"><div class="t">Реферальная программа</div><div class="d">+2 ✦ за каждого приглашённого друга</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openRules()"><div class="icbox">📜</div><div class="mt"><div class="t">Правила сервиса и оферта</div><div class="d">Условия использования и оплаты</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openSupport()"><div class="icbox">💬</div><div class="mt"><div class="t">Поддержка</div><div class="d">Свяжитесь с нами при любой проблеме</div></div><div class="arr">›</div></div>
 
   <div class="h2" style="margin-top:16px;">Настройки</div>
-  <div class="row"><div class="icbox">🌙</div><div class="mt"><div class="t">Тема оформления</div><div class="d" id="themeName">Светлая</div></div>
-    <div class="seg" id="themeSeg">
-      <button class="segBtn" onclick="setTheme('system')">Авто</button>
-      <button class="segBtn on" onclick="setTheme('light')">Светлая</button>
-      <button class="segBtn" onclick="setTheme('dark')">Тёмная</button>
-    </div>
-  </div>
   <div class="row" onclick="expandApp()"><div class="icbox">⛶</div><div class="mt"><div class="t">Развернуть на весь экран</div><div class="d">Режим полного экрана</div></div><div class="arr">›</div></div>
 </div>
 
@@ -570,16 +562,6 @@
   </div>
 </div>
 
-<!-- Модалка email -->
-<div class="modal" id="emailModal">
-  <div class="sheet">
-    <span class="backlink" onclick="document.getElementById('emailModal').classList.remove('open')">← Назад</span>
-    <div class="h2" style="margin-top:0;">✉️ Email</div>
-    <div class="field"><label>Ваш email</label><input class="inp" id="emailInput" placeholder="you@example.com" type="email"/></div>
-    <button class="big" onclick="saveEmail()">Сохранить</button>
-  </div>
-</div>
-
 <!-- Модалка правил сервиса -->
 <div class="modal" id="rulesModal">
   <div class="sheet">
@@ -633,8 +615,11 @@
   <div class="sheet">
     <span class="backlink" onclick="document.getElementById('supportModal').classList.remove('open')">← Назад</span>
     <div class="h2" style="margin-top:0;">💬 Поддержка</div>
-    <div class="subtitle">Если у вас возникли вопросы или проблема, напишите нам — отвечаем в чате бота.</div>
-    <button class="big" onclick="openSupportChat()">💬 Написать в чат бота</button>
+    <div class="subtitle">Опишите вопрос или проблему — сообщение сразу уйдёт владельцу, он ответит в чате бота.</div>
+    <div class="field"><label>Ваше обращение</label><textarea class="inp" id="supportMsg" rows="3" placeholder="Опишите проблему..."></textarea></div>
+    <button class="big" onclick="submitSupport()">📨 Отправить обращение</button>
+    <div class="subtitle" style="margin-top:10px;">Или напишите напрямую в чат бота:</div>
+    <button class="big" style="background:linear-gradient(135deg,#123a7a,#0b62c4);" onclick="openSupportChat()">💬 Открыть чат поддержки</button>
   </div>
 </div>
 
@@ -778,32 +763,32 @@ var HEROES = [
   {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
-/* ===== Проверенный каталог: карточки, 1:1 привязанных к cover_*.jpg ===== */
+/* ===== Каталог карточек: 19 уникальных стилей, по 1 карточке на обложку cover_0..cover_18 ===== */
 var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
 var STYLES50 = [
-{n:'Зимнее селфи со снежинками',cats:['🔥 Популярные','❄️ Зима и праздник'],s:'девушка в шапке со снегом',cvr:10,pr:'candid close-up of a girl taking a winter selfie with falling snowflakes, cozy fur hat, soft pink-blue winter glow, natural skin texture, cinematic winter light'},
-{n:'Зимняя сказка вдвоём у гирлянд',cats:['❄️ Зима и праздник','💑 Любовь и пары'],s:'праздник вдвоём',cvr:4,pr:'festive couple in cozy winter sweaters by warm glowing garlands, snow and garland bokeh, intimate warm affectionate atmosphere'},
-{n:'Торт с бенгальскими огнями',cats:['🔥 Популярные','🎂 День рождения'],s:'искры праздника',cvr:8,pr:'birthday girl happily holding a cake with lit sparklers, warm celebratory glow, festive bokeh, joyful party atmosphere'},
-{n:'Спорткар на закате · Old Money',cats:['🚗 Авто и люкс'],s:'закат и спорткар',cvr:6,pr:'portrait of an elegant woman in a beige trench coat by a white luxury sports car at sunset, warm golden light, old money aesthetic, luxury mood'},
-{n:'У чёрного G-Class в ночном неоне',cats:['🔥 Популярные','🚗 Авто и люкс'],s:'премиум и неон',cvr:7,pr:'man in a dark coat standing by a black Mercedes G-Class on a neon-lit night street, cinematic noir reflections, premium luxury mood'},
+{n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
 {n:'Люкс-отдых на белоснежной яхте',cats:['🚗 Авто и люкс'],s:'люкс на воде',cvr:1,pr:'glamorous portrait of a woman in white on a pristine white yacht deck, turquoise sea and sky, luxury summer lifestyle, bright editorial light'},
-{n:'Романтичная пара на закате у моря',cats:['🔥 Популярные','💑 Любовь и пары'],s:'закат вдвоём',cvr:5,pr:'romantic couple silhouetted at sunset by the sea, warm golden glow, gentle embrace, dreamy romantic atmosphere'},
-{n:'Деловой студийный портрет',cats:['💼 Бизнес и студии'],s:'бизнес и студия',cvr:9,pr:'confident corporate studio portrait in an elegant suit, polished studio lighting, clean neutral background, professional presence'},
 {n:'Ночной киберпанк в неоне',cats:['🎬 Кино и ретро'],s:'неон и дождь',cvr:2,pr:'dramatic neon city night portrait, cyberpunk look, rain reflections, magenta and cyan glow, dark cinematic vibe'},
 {n:'Утро в Париже у Эйфелевой башни',cats:['🎬 Кино и ретро'],s:'парижское утро',cvr:3,pr:'cozy Paris morning scene with a girl having coffee and croissant with Eiffel Tower view, soft natural daylight, chic timeless retro mood'},
-{n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
-{n:'Спорткар на закате · стиль и авто',cats:['🚗 Авто и люкс','🔥 Популярные'],s:'закат и спорткар',cvr:19,pr:'elegant woman in a beige trench coat with sunglasses by a white luxury sports car on a rooftop at sunset, golden hour light, high-end style, luxury editorial mood'},
-{n:'Неоновый образ в кожаной куртке',cats:['🔥 Популярные','🎬 Кино и ретро'],s:'неон и ночь',cvr:20,pr:'stylish man in a black leather jacket on a neon-lit rainy night street, warm street lamps, cinematic urban mood, cool evening vibe'},
-{n:'Торт с бенгальскими огнями · мужской праздник',cats:['🎂 День рождения','🔥 Популярные'],s:'искры и торт',cvr:21,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'},
-{n:'Вечерний гламур с шарами',cats:['🎂 День рождения','💑 Любовь и пары'],s:'гламур и праздник',cvr:22,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
-{n:'Деловая леди с кофе',cats:['💼 Бизнес и студии','🔥 Популярные'],s:'бизнес и стиль',cvr:23,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
-{n:'Деловой мужской портрет',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:24,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
-{n:'Аниме-девушка на крыше на закате',cats:['🎨 Арт и 3D','💑 Любовь и пары'],s:'аниме и закат',cvr:25,pr:'anime girl standing on a rooftop watching a pink-orange sunset over a city skyline, dramatic clouds and warm pinks, dreamy anime illustration mood'},
-{n:'Зимний портрет в меховой шапке',cats:['❄️ Зима и праздник','🔥 Популярные'],s:'зима и снег',cvr:26,pr:'cozy girl in a white fur hat and sweater on a snowy winter evening, sparkling snow bokeh and warm festive lights, soft dreamy winter mood'}
+{n:'Зимняя сказка вдвоём у гирлянд',cats:['❄️ Зима и праздник','💑 Любовь и пары'],s:'праздник вдвоём',cvr:4,pr:'festive couple in cozy winter sweaters by warm glowing garlands, snow and garland bokeh, intimate warm affectionate atmosphere'},
+{n:'Романтичная пара на закате у моря',cats:['🔥 Популярные','💑 Любовь и пары'],s:'закат вдвоём',cvr:5,pr:'romantic couple silhouetted at sunset by the sea, warm golden glow, gentle embrace, dreamy romantic atmosphere'},
+{n:'Спорткар на закате · Old Money',cats:['🚗 Авто и люкс'],s:'закат и спорткар',cvr:6,pr:'portrait of an elegant woman in a beige trench coat by a white luxury sports car at sunset, warm golden light, old money aesthetic, luxury mood'},
+{n:'У чёрного G-Class ночью',cats:['🔥 Популярные','🚗 Авто и люкс'],s:'премиум и неон',cvr:7,pr:'man in a dark coat standing by a black Mercedes G-Class on a neon-lit night street, cinematic noir reflections, premium luxury mood'},
+{n:'Торт с бенгальскими огнями',cats:['🔥 Популярные','🎂 День рождения'],s:'искры праздника',cvr:8,pr:'birthday girl happily holding a cake with lit sparklers, warm celebratory glow, festive bokeh, joyful party atmosphere'},
+{n:'Деловой студийный портрет',cats:['💼 Бизнес и студии'],s:'бизнес и студия',cvr:9,pr:'confident corporate studio portrait in an elegant suit, polished studio lighting, clean neutral background, professional presence'},
+{n:'Зимнее селфи со снежинками',cats:['🔥 Популярные','❄️ Зима и праздник'],s:'девушка в шапке со снегом',cvr:10,pr:'candid close-up of a girl taking a winter selfie with falling snowflakes, cozy fur hat, soft pink-blue winter glow, natural skin texture, cinematic winter light'},
+{n:'Аниме-закат на крыше',cats:['🎨 Арт и 3D'],s:'аниме и закат',cvr:11,pr:'anime girl standing on a rooftop watching a pink-orange sunset over a city skyline, dramatic clouds and warm pinks, dreamy anime illustration mood'},
+{n:'3D-персонаж в стиле Pixar',cats:['🎨 Арт и 3D'],s:'3D и уют',cvr:12,pr:'3D Pixar-style character in a cozy scene, big expressive eyes, warm fairytale friendly light, soft pastel tones'},
+{n:'Чёрно-белый ретро-глянец',cats:['🎬 Кино и ретро'],s:'ч/б глянец',cvr:13,pr:'black-and-white retro glamour portrait, classic Hollywood styling, soft studio light, timeless editorial elegance'},
+{n:'Ночной кадр на плёнку 90-х',cats:['🎬 Кино и ретро'],s:'ночь и плёнка',cvr:14,pr:'vintage 90s film look night shot, grainy analog texture, warm street glow, nostalgic retro mood'},
+{n:'Бизнес-образ Old Money с кофе',cats:['💼 Бизнес и студии'],s:'бизнес и стиль',cvr:15,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
+{n:'Мужской портрет в стиле GQ',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:16,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
+{n:'Вечерний гламур в золотых шарах',cats:['🎂 День рождения'],s:'гламур и праздник',cvr:17,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
+{n:'Праздничный торт и огни',cats:['🎂 День рождения'],s:'торт и огни',cvr:18,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'}
 ];
 
 var coverIdx = 0;
-var COVER_COUNT = 27; // 27 обложек cover_0.jpg ... cover_26.jpg (Shedevrum)
+var COVER_COUNT = 19; // 19 обложек cover_0.jpg .. cover_18.jpg
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
@@ -823,7 +808,7 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
-var PAIR_COVER_COUNT = 27; // парные обложки: fallback на cover_*.jpg (cover_0..cover_26)
+var PAIR_COVER_COUNT = 19; // парные обложки: fallback на cover_*.jpg (cover_0..cover_18)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
 /* Индекс уникальной обложки для каждого стиля: каждый стиль 1:1 привязан к своей cover_X.jpg
    (cover_0..cover_10), с точным названием и списком категорий (cats). */
@@ -1290,7 +1275,6 @@ function loadProfile(){
     fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
       __profileCache = j;
       if(j.first_name && !T_USER.first_name) document.getElementById('pf1b').textContent=j.first_name;
-      if(j.email) document.getElementById('emailVal').textContent=j.email;
       document.getElementById('balSub').textContent=j.plan_label||'Баланс генераций';
       var gens = (j.gens_left!==undefined && j.gens_left!==null) ? j.gens_left : 1;
       if(j.is_admin){ gens = Infinity; }
@@ -1363,8 +1347,24 @@ function submitPromo(){
     .then(function(r){return r.json();}).then(function(j){ alert(j.message||'Промокод активирован'); if(j.ok){ document.getElementById('promoModal').classList.remove('open'); setTimeout(loadProfile,400); } })
     .catch(function(){ alert('Не удалось активировать промокод'); });
 }
-function openSupport(){ document.getElementById('supportModal').classList.add('open'); }
-function openSupportChat(){ document.getElementById('supportModal').classList.remove('open'); closeMe(); }
+function openSupport(){ document.getElementById('supportModal').classList.add('open'); try{ document.getElementById('supportMsg').value=''; }catch(e){} }
+function submitSupport(){
+  var text=document.getElementById('supportMsg').value.trim();
+  if(!text){ showToast('Опишите вашу проблему'); return; }
+  fetch('/api/webapp_support',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,text:text})})
+    .then(function(r){ return r.json(); }).then(function(j){
+      if(j.ok){ document.getElementById('supportModal').classList.remove('open'); showToast('Обращение отправлено! Ответим в чате бота.'); }
+      else{ showToast(j.error||'Не удалось отправить'); }
+    })
+    .catch(function(){ showToast('Не удалось отправить обращение'); });
+}
+function openSupportChat(){
+  document.getElementById('supportModal').classList.remove('open');
+  try{
+    if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink){ window.Telegram.WebApp.openTelegramLink('https://t.me/neurobot_ai'); return; }
+  }catch(e){}
+  try{ window.open('https://t.me/neurobot_ai','_blank'); }catch(e){}
+}
 var selectedRating=0;
 function setupStars(){
   var st=document.getElementById('stars'); [].forEach.call(st.children,function(s){
@@ -1383,24 +1383,7 @@ function renderReviews(revs){
   if(!revs||!revs.length){ el.innerHTML='<div class="histItem"><div class="hmt">Отзывов пока нет</div></div>'; return; }
   el.innerHTML = revs.map(function(r){ var name=r.first_name||'Аноним'; var stars='★★★★★'.slice(0,r.rating)+'☆☆☆☆☆'.slice(0,5-r.rating); return '<div class="revItem"><div class="rr">'+stars+'</div><div class="rt">'+(r.text||'Без текста')+'</div><div class="ru">'+(name)+'</div></div>'; }).join('');
 }
-function setTheme(mode){
-  var body=document.body, name={system:'Системная',light:'Светлая',dark:'Тёмная'}[mode]||'Светлая';
-  document.getElementById('themeName').textContent=name;
-  [].forEach.call(document.querySelectorAll('#themeSeg .segBtn'),function(b){ b.classList.remove('on'); });
-  var idx={system:0,light:1,dark:2}[mode]||1;
-  document.querySelectorAll('#themeSeg .segBtn')[idx].classList.add('on');
-  if(mode==='dark'){ body.style.setProperty('--bg','#0F1117'); body.style.setProperty('--card','#1a2334'); body.style.setProperty('--txt','#e5eaf3'); body.style.setProperty('--mut','#8b98ad'); }
-  else if(mode==='light'){ body.style.setProperty('--bg','#F3F5F9'); body.style.setProperty('--card','#FFFFFF'); body.style.setProperty('--txt','#0f172a'); body.style.setProperty('--mut','#6b7a99'); }
-}
 function expandApp(){ try{ if(tg){ tg.expand(); tg.requestFullscreen && tg.requestFullscreen(); } }catch(e){} }
-function editEmail(){ document.getElementById('emailModal').classList.add('open'); }
-function saveEmail(){
-  var e=document.getElementById('emailInput').value.trim();
-  if(!e||e.indexOf('@')<0){ alert('Введите корректный email'); return; }
-  fetch('/api/webapp_email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,email:e})})
-    .then(function(r){return r.json();}).then(function(j){ if(j.ok){ document.getElementById('emailVal').textContent=e; document.getElementById('emailModal').classList.remove('open'); alert('Email сохранён!'); } })
-    .catch(function(){ alert('Ошибка сохранения'); });
-}
 /* ======== Админ-панель обложек (только владелец) ======== */
 var __adminSlot = 1, __adminFile = null, __adminPrev = null;
 function openAdminCovers(){

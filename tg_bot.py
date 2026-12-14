@@ -58,9 +58,7 @@ GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
 # ЮKassa
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
-# Резервный email магазина для чеков (54-ФЗ): подставляется в customer.email,
-# когда у пользователя не сохранён свой email. ЮKassa отклоняет платёж без email.
-YOOKASSA_BACKUP_EMAIL = os.getenv("YOOKASSA_BACKUP_EMAIL", "sales@example.com").strip()
+# Чеки (54-ФЗ) владелец оформляет самозанятым через «Мой налог» — receipt в платёж НЕ передаётся.
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip()
 
 # Hugging Face (FLUX.1 + перенос лица). Необязательный.
@@ -1092,29 +1090,20 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
 
     Возвращает dict: {"confirmation_url": str, "payment_id": str} при успехе,
     либо {"error": "Текст ошибки"} при неудаче (в т.ч. если ЮKassa не сконфигурирована).
-    По 54-ФЗ передаёт receipt: при отсутствии email пользователя подставляется
-    резервный email магазина, чтобы ЮKassa не отклоняла платёж из-за пустого
-    поля customer.email.
+
+    Внимание: чек (receipt) в платёж НЕ передаётся — владелец оформляет его как
+    самозанятый через «Мой налог» (54-ФЗ), поэтому платёж создаётся без поля
+    customer.email/receipt (ЮKassa не потребует email для приёма платежа).
     """
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return {"error": "Оплата недоступна: ЮKassa не настроена."}
     auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
     headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
-    customer_email = (get_user_email(user_id) or "").strip() or YOOKASSA_BACKUP_EMAIL
     payload = {
         "amount": {"value": f"{amount}.00", "currency": "RUB"},
         "confirmation": {"type": "redirect", "return_url": f"{PUBLIC_URL.rstrip('/')}/tg_success"},
         "capture": True,
         "description": description,
-        "receipt": {
-            "customer": {"email": customer_email},
-            "items": [{
-                "description": description,
-                "quantity": "1.00",
-                "amount": {"value": f"{amount}.00", "currency": "RUB"},
-                "vat_code": 1,
-            }],
-        },
         "metadata": {"user_id": str(user_id), "item_type": item_type, "source": "tg"},
     }
     try:
@@ -1983,17 +1972,34 @@ async def _transcribe_audio(data: bytes) -> str:
 @_router.callback_query(F.data.startswith("buy:"))
 async def cb_buy(callback: CallbackQuery):
     item = callback.data.split(":")[1]
+    uid = callback.from_user.id
+    # Пакет генераций: 10 / 30 / 75 / 200 а также pack_10..pack_200.
+    norm_item = _norm_pack_id(item)
+    if norm_item in PACK_PLAN:
+        amount = _tier_price(norm_item)
+        label = _tier_label(norm_item)
+        result = await create_yookassa_payment(uid, norm_item, amount, f"{BOT_NAME}: {label}")
+        if not result.get("confirmation_url"):
+            await callback.answer(f"⚠️ {result.get('error', 'Оплата временно недоступна. Настройте ЮKassa.')}", show_alert=True)
+            return
+        url = result["confirmation_url"]
+        await callback.message.answer(
+            f"💳 Оплата тарифа **{label}** — {amount} ₽.\n"
+            f"После оплаты подписка активируется автоматически.\n\n"
+            f"[Перейти к оплате]({url})")
+        await callback.answer()
+        return
+    # Временной тариф (7d / 30d / 90d).
     if item not in ITEM_DAYS:
         await callback.answer("Неизвестный тариф", show_alert=True)
         return
-    uid = callback.from_user.id
-    days = ITEM_DAYS[item]
-    amount = _tier_price(item)
     label = _tier_label(item)
+    amount = _tier_price(item)
     result = await create_yookassa_payment(uid, item, amount, f"{BOT_NAME}: {label}")
     if not result.get("confirmation_url"):
         await callback.answer(f"⚠️ {result.get('error', 'Оплата временно недоступна. Настройте ЮKassa.')}", show_alert=True)
         return
+    url = result["confirmation_url"]
     await callback.message.answer(
         f"💳 Оплата тарифа **{label}** — {amount} ₽.\n"
         f"После оплаты подписка активируется автоматически.\n\n"
@@ -2332,9 +2338,9 @@ async def _webapp_handler(request):
 async def _api_webapp_pay(request):
     """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены.
 
-    GET/POST /api/webapp_pay?user_id=...&item=pack_...
+    GET/POST /api/webapp_pay?user_id=...&item=pack_10|10|...
     При успехе: {"ok": true, "confirmation_url": ..., "amount": ...}
-    При ошибке: {"ok": false, "error": "понятный текст ошибки"}
+    При ошибке: {"ok": false, "error": "точный текст ответа API ЮKassa"}
     """
     from aiohttp import web
     q = request.query
@@ -2343,14 +2349,20 @@ async def _api_webapp_pay(request):
     except Exception:
         user_id = 0
     item = q.get("item", "")
-    if user_id and item in ITEM_DAYS:
-        price = _tier_price(item)
-        label = _tier_label(item)
-        result = await create_yookassa_payment(user_id, item, price, f"{BOT_NAME}: {label}")
+    norm_item = _norm_pack_id(item)
+    if user_id and norm_item in PACK_PLAN:
+        price = _tier_price(norm_item)
+        label = _tier_label(norm_item)
+        result = await create_yookassa_payment(user_id, norm_item, price, f"{BOT_NAME}: {label}")
         if result.get("confirmation_url"):
             return web.json_response({"ok": True, "confirmation_url": result["confirmation_url"],
-                                      "amount": price, "item": item})
-        return web.json_response({"ok": False, "error": result.get("error", "Оплата недоступна.")})
+                                      "amount": price, "item": norm_item})
+        # ЮKassa вернула ошибку — выводим точный текст ответа API в JSON, чтобы
+        # её было сразу видно при проверке.
+        error = result.get("error") or "Оплата недоступна."
+        logger.error("ЮKassa webapp_pay error (user=%s item=%s): %s", user_id, norm_item, error)
+        return web.json_response({"ok": False, "error": error,
+                                  "detail": result.get("detail") or error})
     return web.json_response(
         {"ok": False, "error": "Не передан user_id и/или неизвестный тариф.",
          "p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
@@ -2358,13 +2370,46 @@ async def _api_webapp_pay(request):
          "days": _webapp_days(user_id) if user_id else "7"})
 
 
-def _tier_price(item: str) -> int:
-    return {"pack_10": 199, "pack_30": 449, "pack_75": 890, "pack_200": 1790}.get(item, 0)
+PACK_PLAN = {
+    "pack_10": {"price": 199, "coins": 10, "label": "✨ Старт (10 ✦)"},
+    "pack_30": {"price": 449, "coins": 30, "label": "🔥 Хит (30 ✦)"},
+    "pack_75": {"price": 890, "coins": 75, "label": "🚀 Премиум (75 ✦)"},
+    "pack_200": {"price": 1790, "coins": 200, "label": "👑 Максимум (200 ✦)"},
+}
+# Синонимы «короткого» ID пакета: 10 / 30 / 75 / 200 -> pack_*
+_PACK_ID_ALIAS = {str(v["coins"]): k for k, v in PACK_PLAN.items()}
 
 
-def _tier_label(item: str) -> str:
-    return {"pack_10": "✨ Старт (10 ✦)", "pack_30": "🔥 Хит (30 ✦)",
-            "pack_75": "🚀 Премиум (75 ✦)", "pack_200": "👑 Максимум (200 ✦)"}.get(item, item)
+def _norm_pack_id(item) -> str:
+    """Приводит ID пакета к каноническому виду pack_XX.
+
+    Принимает как `pack_10`, так и числовой ID `10` (и любые их варианты),
+    возвращает `pack_10`..`pack_200` либо исходное значение, если пакет не найден.
+    """
+    s = str(item or "").strip().lower()
+    if s in PACK_PLAN:
+        return s
+    if s in _PACK_ID_ALIAS:
+        return _PACK_ID_ALIAS[s]
+    digits = re.sub(r"\D", "", s)
+    if digits and digits in _PACK_ID_ALIAS:
+        return _PACK_ID_ALIAS[digits]
+    return s
+
+
+def _tier_price(item) -> int:
+    plan = PACK_PLAN.get(_norm_pack_id(item)) or {}
+    return int(plan.get("price") or 0)
+
+
+def _tier_label(item) -> str:
+    plan = PACK_PLAN.get(_norm_pack_id(item)) or {}
+    return plan.get("label") or _norm_pack_id(item)
+
+
+def _pack_coins(item_type: str) -> int:
+    plan = PACK_PLAN.get(_norm_pack_id(item_type)) or {}
+    return int(plan.get("coins") or 0)
 
 
 async def _api_webapp_profile(request):
@@ -2782,6 +2827,28 @@ async def _api_webapp_review(request):
     avg = get_avg_rating()
     return web.json_response({"ok": True, "avg": round(avg, 1),
                               "reviews": [dict(r) for r in get_latest_reviews(5)]})
+
+
+async def _api_webapp_support(request):
+    """POST /api/webapp_support — пересылает обращение из Mini App владельцу (ADMIN_ID)."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        user_id = int(body.get("user_id", "0") or 0)
+        text = (body.get("text", "") or "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    if not user_id:
+        return web.json_response({"ok": False, "error": "no_user"}, status=400)
+    if not text:
+        return web.json_response({"ok": False, "error": "empty_text"}, status=400)
+    u = get_user_by_id(user_id) or {"first_name": "?", "username": ""}
+    uname = f" @{u.get('username')}" if u.get("username") else ""
+    msg = (f"🆘 **Обращение в поддержку**\n"
+           f"Пользователь: {u.get('first_name') or 'Без имени'}{uname}\n"
+           f"ID: <code>{user_id}</code>\n\n{text[:2000]}")
+    await _send_admin(msg)
+    return web.json_response({"ok": True})
 
 
 async def _api_webapp_email(request):
@@ -3219,6 +3286,7 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_edit_photo", _api_webapp_edit_photo)
         app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)
         app.router.add_post("/api/webapp_review", _api_webapp_review)
+        app.router.add_post("/api/webapp_support", _api_webapp_support)
         app.router.add_post("/api/webapp_email", _api_webapp_email)
         app.router.add_post("/api/webapp_promo", _api_webapp_promo)
         app.router.add_post("/api/webapp_admin_cover", _api_webapp_admin_cover)
