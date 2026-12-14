@@ -2481,6 +2481,40 @@ async def _webapp_handler(request):
                                  "Pragma": "no-cache"})
 
 
+def _user_id_from_init_data(init_data: str) -> int:
+    """Извлекает user.id из строки initData Telegram:
+    X-Telegram-Init-Data заголовок или JSON-поле initData/init_data в теле.
+
+    initData имеет вид: query_id=...&user=%7B%22id%22%3A123%2C...%7D&auth_date=...
+    Возвращает 0, если не удалось."""
+    if not init_data:
+        return 0
+    try:
+        if isinstance(init_data, str):
+            import urllib.parse
+            # Пробуем как URL-encoded query-строку.
+            try:
+                params = dict(pair.split("=", 1) for pair in init_data.split("&") if "=" in pair)
+                user_str = params.get("user", "")
+            except Exception:
+                user_str = ""
+            if user_str:
+                parsed_user = json.loads(urllib.parse.unquote(user_str))
+                return int(parsed_user.get("id") or 0)
+            # Пробуем как JSON (весь initData бывает JSON-строкой).
+            try:
+                obj = json.loads(init_data)
+                if isinstance(obj, dict):
+                    u = obj.get("user") or {}
+                    if isinstance(u, dict):
+                        return int(u.get("id") or 0)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return 0
+
+
 async def _api_webapp_pay(request):
     """Создаёт платёж ЮKassa для тарифа и возвращает confirmation_url + цены.
 
@@ -2527,16 +2561,10 @@ async def _api_webapp_pay(request):
             user_id = 0
     if not user_id:
         init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if not init_data and isinstance(get_val, dict):
+            init_data = (get_val.get("initData") or get_val.get("init_data") or "")
         if init_data:
-            try:
-                params = dict(pair.split("=", 1) for pair in init_data.split("&") if "=" in pair)
-                import urllib.parse
-                user_str = params.get("user", "")
-                if user_str:
-                    parsed_user = json.loads(urllib.parse.unquote(user_str))
-                    user_id = int(parsed_user.get("id") or 0)
-            except Exception:
-                user_id = 0
+            user_id = _user_id_from_init_data(init_data)
 
     # 2) тариф: pack / tariff / plan / id / item (в любом из источников)
     item = _p("pack", "tariff", "plan", "id", "item") or ""
@@ -2614,6 +2642,11 @@ async def _api_webapp_profile(request):
         user_id = int(q.get("user_id", "0") or 0)
     except Exception:
         user_id = 0
+    if not user_id:
+        # Резерв: user_id из X-Telegram-Init-Data заголовка.
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if init_data:
+            user_id = _user_id_from_init_data(init_data)
     if not user_id:
         return web.json_response({"error": "no_user", "p7": get_price_7d(),
                                   "p30": get_price_30d(), "p90": get_price_90d()})
@@ -2749,6 +2782,12 @@ async def _api_webapp_run(request):
     except Exception as exc:
         logger.warning("webapp_run parse: %s", exc)
         return web.json_response({"ok": False, "error": "parse"}, status=400)
+
+    # Резерв: если user_id не пришёл в теле — берём из X-Telegram-Init-Data.
+    if not user_id:
+        init_data = request.headers.get("X-Telegram-Init-Data") or ""
+        if init_data:
+            user_id = _user_id_from_init_data(init_data)
 
     if not user_id or not action:
         return web.json_response({"ok": False, "error": "bad_req"}, status=400)

@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <!-- Мгновенный тёмный старт: фон задаётся ещё до загрузки любых ресурсов — ни миллисекунды белого экрана -->
 <style>html,body{background:#05070D!important;color:#FFFFFF}</style>
-<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
 <meta name="theme-color" content="#05070D"/>
 <title>NeuroBot AI</title>
@@ -803,37 +803,75 @@ function haptic(kind){ vibrateApp(kind||'light'); }
 })();
 
 var init = (tg && tg.initDataUnsafe) || {};
-var T_USER = (init.user || {});
-/* Надёжный user_id из 3 источников: Telegram initDataUnsafe.user, query ?uid=...,
-   и парсинг строки Telegram.WebApp.initData (auth_date в том же объекте). */
-function resolveUid(){
-  var v = '';
-  try{
-    if(init && init.user && init.user.id) v = init.user.id;
-  }catch(e){}
-  if(!v){
+/* Железное определение пользователя Telegram из ЛЮБОГО способа открытия WebApp.
+   Источники (по приоритету):
+   1) window.Telegram.WebApp.initDataUnsafe.user
+   2) парсинг window.Telegram.WebApp.initData (работает даже при открытии
+      через нижнюю кнопку меню / встроенный браузер Telegram)
+   3) параметры URL: ?uid=... и #tgWebAppData=...
+   Возвращает объект { id, first_name, last_name, username, photo_url, ... } либо {}.
+   Сгружает реальные данные Telegram ПОВЕРХ любых подстановок из query. */
+function getTelegramUser(){
+  if(!window.Telegram || !window.Telegram.WebApp) return {};
+  var TW = window.Telegram.WebApp;
+  var user = null;
+  try{ if(TW.initDataUnsafe && TW.initDataUnsafe.user && TW.initDataUnsafe.user.id) user = TW.initDataUnsafe.user; }catch(e){}
+  if(!user && TW.initData){
     try{
-      var __q = new URLSearchParams(window.location.search);
-      var __u = __q.get('uid');
-      if(__u) v = __u;
-    }catch(e){}
-  }
-  if(!v && tg && tg.initData){
-    try{
-      var params = new URLSearchParams(tg.initData);
+      var params = new URLSearchParams(TW.initData);
       var us = params.get('user');
-      if(us){
-        var parsed = JSON.parse(us);
-        if(parsed && parsed.id) v = parsed.id;
-      }
+      if(us){ var parsed = JSON.parse(us); if(parsed && parsed.id) user = parsed; }
     }catch(e){}
   }
-  return String(v).replace(/[^0-9]/g,'') || '0';
+  if(!user){
+    try{
+      var urlStr = window.location.search || '';
+      var hashStr = window.location.hash || '';
+      var m = (urlStr + '&' + hashStr).match(/t[g]WebAppData=([^&#]+)/);
+      var qs = new URLSearchParams(urlStr + '&' + (m ? decodeURIComponent(m[1]) : ''));
+      var uid = qs.get('uid') || qs.get('user_id') || qs.get('id');
+      var fn = qs.get('first_name') || qs.get('name');
+      if(uid){ user = { id: uid, first_name: fn || '', last_name: qs.get('last_name') || '', username: qs.get('username') || '' }; }
+    }catch(e){}
+  }
+  return (user && user.id) ? user : {};
 }
-var RESOLVED_UID = resolveUid();
-if(T_USER && !T_USER.id && RESOLVED_UID && RESOLVED_UID !== '0'){ T_USER.id = RESOLVED_UID; }
+function resolveUid(){
+  var u = getTelegramUser();
+  if(u && u.id) return String(u.id).replace(/[^0-9]/g,'') || '0';
+  return '';
+}
+var T_USER = (init.user || {});
+/* Поверх подстановок ?uid= / серверной разметки накладываем реального пользователя
+   Telegram (первоисточник — getTelegramUser). */
+try{
+  var __realUser = getTelegramUser();
+  if(__realUser && __realUser.id){ T_USER = Object.assign({}, T_USER, __realUser); }
+}catch(e){}
 /* User_id, который гарантированно не пустой и не 0 */
-function uidNum(){ return Number(T_USER && T_USER.id ? T_USER.id : (RESOLVED_UID || 0)); }
+function uidNum(){ return Number(T_USER && T_USER.id ? T_USER.id : 0) || 0; }
+/* Сырая строка initData — нужна для заголовка X-Telegram-Init-Data на сервере. */
+function tgInitData(){
+  try{
+    if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) return window.Telegram.WebApp.initData;
+  }catch(e){}
+  return '';
+}
+/* Единые заголовки для JSON-запросов: всегда прикладываем initData, чтобы сервер
+   мог восстановить user_id даже если в теле он пустой/0. */
+function tgJsonHeaders(){
+  var h = {'Content-Type':'application/json'};
+  var d = tgInitData();
+  if(d) h['X-Telegram-Init-Data'] = d;
+  return h;
+}
+/* Заголовки только для X-Telegram-Init-Data (multipart/FormData не трогаем). */
+function tgAuthHeaders(){
+  var h = {};
+  var d = tgInitData();
+  if(d) h['X-Telegram-Init-Data'] = d;
+  return h;
+}
 var launchMode = 'ephoto';
 var activeStyle = null;
 var userPhotoFile = null;
@@ -1230,7 +1268,7 @@ function post(payload, withFile){
     document.getElementById('modal').classList.remove('open');
     showLoading('🎨 Создаём ваше фото','Нейросеть NeuroBot в работе...');
     startProgress();
-    fetch('/api/webapp_run',{method:'POST',body:fd})
+    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
       .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
       .then(function(res){
         if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
@@ -1448,6 +1486,11 @@ function setGens(gens){
   // Сразу записываем остаток генераций в шапку и профиль.
   try{ document.getElementById('balDays').textContent='💎 '+(gens==='∞'?gens:gens)+' ✦'; }catch(e){}
   try{ var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=(gens==='∞'?'∞':gens)+' ✦'; }catch(e){}
+  if(IS_OWNER){
+    var ownBadge=document.getElementById('ownerBadge');
+    if(ownBadge){ ownBadge.style.display='flex'; }
+    var stEl2=document.getElementById('stars'); if(stEl2) stEl2.textContent='∞ ✦';
+  }
 }
 function showLimitReached(j){
   if(IS_OWNER){ clearInterval(__loadTimer); document.getElementById('loadingOverlay').classList.remove('open'); showToast('♾️ Владелец · безлимит'); return; }
@@ -1465,17 +1508,21 @@ function loadProfile(){
   document.getElementById('pf1b').textContent=(T_USER.first_name||'Пользователь')+' '+(T_USER.last_name||'');
   document.getElementById('pfUn').textContent=T_USER.username?('@'+T_USER.username):('ID: '+(T_USER.id||''));
   try{
-    fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
+    fetch('/api/webapp_profile?user_id='+(T_USER.id||0),{headers:tgAuthHeaders()}).then(function(r){return r.json();}).then(function(j){
       __profileCache = j;
       if(j.first_name && !T_USER.first_name) document.getElementById('pf1b').textContent=j.first_name;
       document.getElementById('balSub').textContent=j.plan_label||'Баланс генераций';
       var gens = (j.gens_left!==undefined && j.gens_left!==null) ? j.gens_left : 1;
-      if(j.is_admin){ gens = Infinity; }
       if(IS_OWNER) gens = Infinity;
+      if(j.is_admin){ gens = Infinity; }
       document.getElementById('balDays').textContent='💎 '+(gens===Infinity?'∞':gens)+' ✦';
       var stEl=document.getElementById('stars'); if(stEl) stEl.textContent=(gens===Infinity?'∞':gens)+' ✦';
       var ownBadge=document.getElementById('ownerBadge');
       if(ownBadge){ ownBadge.style.display=(j.is_admin||IS_OWNER)?'flex':'none'; }
+      // Если сервер подтвердил админа — сразу даём безлимит и рисуем ∞ в шапке.
+      if(j.is_admin || IS_OWNER){
+        setGens('∞');
+      }
       document.getElementById('avgTxt').textContent='Средняя оценка: '+(j.avg_rating||'—');
       document.getElementById('adminCoverBtn').style.display=(j.is_admin?'':'none');
       renderHistory(j.history);
@@ -1557,7 +1604,7 @@ function onAvFile(inp){
 }
 function removeAvatar(i){ var avs=getAvatars(); avs.splice(i,1); saveAvatars(avs); openAvatars(); }
 function claimBonus(){
-  fetch('/api/webapp_bonus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0})})
+  fetch('/api/webapp_bonus',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:T_USER.id||0, first_name:(T_USER.first_name||''), username:(T_USER.username||'')})})
     .then(function(r){return r.json();}).then(function(j){ alert(j.hint||'Бонус'); if(j.ok) setTimeout(loadProfile,500); })
     .catch(function(){ alert('Не удалось получить бонус'); });
 }
@@ -1573,7 +1620,7 @@ function openPromo(){ document.getElementById('promoModal').classList.add('open'
 function submitPromo(){
   var code=document.getElementById('promoInput').value.trim();
   if(!code){ alert('Введите промокод'); return; }
-  fetch('/api/webapp_promo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,code:code})})
+  fetch('/api/webapp_promo',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:T_USER.id||0,code:code})})
     .then(function(r){return r.json();}).then(function(j){ alert(j.message||'Промокод активирован'); if(j.ok){ document.getElementById('promoModal').classList.remove('open'); setTimeout(loadProfile,400); } })
     .catch(function(){ alert('Не удалось активировать промокод'); });
 }
@@ -1581,7 +1628,7 @@ function openSupport(){ document.getElementById('supportModal').classList.add('o
 function submitSupport(){
   var text=document.getElementById('supportMsg').value.trim();
   if(!text){ showToast('Опишите вашу проблему'); return; }
-  fetch('/api/webapp_support',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,text:text})})
+  fetch('/api/webapp_support',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:T_USER.id||0,text:text})})
     .then(function(r){ return r.json(); }).then(function(j){
       if(j.ok){ document.getElementById('supportModal').classList.remove('open'); showToast('Обращение отправлено! Ответим в чате бота.'); }
       else{ showToast(j.error||'Не удалось отправить'); }
@@ -1604,7 +1651,7 @@ function setupStars(){
 function submitReview(){
   var text=document.getElementById('revText').value.trim();
   if(!selectedRating){ alert('Поставьте оценку звёздами'); return; }
-  fetch('/api/webapp_review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:T_USER.id||0,rating:selectedRating,text:text})})
+  fetch('/api/webapp_review',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:T_USER.id||0,rating:selectedRating,text:text})})
     .then(function(r){return r.json();}).then(function(j){ if(j.ok){ alert('Спасибо за отзыв!'); document.getElementById('revModal').classList.remove('open'); } })
     .catch(function(){ alert('Не удалось отправить'); });
 }
@@ -1669,7 +1716,7 @@ function uploadAdminCover(){
   fd.append('user_id', String(T_USER.id||0));
   fd.append('slot', String(__adminSlot));
   fd.append('photo', __adminFile);
-  fetch('/api/webapp_admin_cover',{method:'POST',body:fd})
+  fetch('/api/webapp_admin_cover',{method:'POST',headers:tgAuthHeaders(),body:fd})
     .then(function(r){return r.json();}).then(function(j){
       if(j.ok){ alert('Обложка #'+__adminSlot+' загружена!'); refreshProfileAdmin(); }
       else alert(j.error||'Ошибка загрузки');
@@ -1677,7 +1724,7 @@ function uploadAdminCover(){
     .catch(function(){ alert('Ошибка сети'); });
 }
 function deleteAdminCover(){
-  fetch('/api/webapp_admin_cover_delete',{method:'POST',headers:{'Content-Type':'application/json'},
+  fetch('/api/webapp_admin_cover_delete',{method:'POST',headers:tgJsonHeaders(),
         body:JSON.stringify({user_id:T_USER.id||0, slot:__adminSlot})})
     .then(function(r){return r.json();}).then(function(j){
       if(j.ok){ alert('Обложка #'+__adminSlot+' сброшена'); refreshProfileAdmin(); }
@@ -1686,7 +1733,7 @@ function deleteAdminCover(){
     .catch(function(){ alert('Ошибка сети'); });
 }
 function refreshProfileAdmin(){
-  fetch('/api/webapp_profile?user_id='+(T_USER.id||0)).then(function(r){return r.json();}).then(function(j){
+  fetch('/api/webapp_profile?user_id='+(T_USER.id||0),{headers:tgAuthHeaders()}).then(function(r){return r.json();}).then(function(j){
     __profileCache=j;
     if(j.custom_covers) __renderAdminGrid(j.custom_covers);
   }).catch(function(){});
@@ -1734,8 +1781,8 @@ function pay(item){
   var uid = uidNum();
   fetch('/api/webapp_pay?user_id='+uid+'&item='+encodeURIComponent(selectedPack),{
     method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({ user_id: Number(uid), pack: selectedPack })
+    headers:tgJsonHeaders(),
+    body:JSON.stringify({ user_id: Number(uid), pack: selectedPack, first_name:(T_USER.first_name||''), username:(T_USER.username||'') })
   }).then(function(r){return r.json();}).then(function(j){
     if(j.confirmation_url){
       document.getElementById('payrow').style.display='flex';
@@ -1807,7 +1854,7 @@ function sendEdit(){
     document.getElementById('buildCap').style.display='none';
     showLoading('🎚 Применяем редактор','Нейросеть работает над фото...');
     startProgress();
-    fetch('/api/webapp_edit_photo',{method:'POST',body:fd})
+    fetch('/api/webapp_edit_photo',{method:'POST',headers:tgAuthHeaders(),body:fd})
       .then(function(r){ return r.json().catch(function(){return {};}); })
       .then(function(j){
         if(j && j.limit_reached){ document.getElementById('buildCap').style.display=''; showLimitReached(j); return; }
@@ -1916,10 +1963,11 @@ startOnReady();
 var __OWNER_ID = '7367750298';
 var IS_OWNER = false;
 try{
-  var __myId = String((T_USER&&T_USER.id)||new URLSearchParams(window.location.search).get('uid')||'');
+  var __myId = String(uidNum()||T_USER.id||'');
   if(__myId && __myId.replace(/\D/g,'')===__OWNER_ID){
     IS_OWNER = true;
     var oe=document.getElementById('stars'); if(oe) oe.textContent='∞ ✦';
+    var ob=document.getElementById('ownerBadge'); if(ob) ob.style.display='flex';
   }
 }catch(e){}
 </script>
