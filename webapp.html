@@ -2,23 +2,27 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8"/>
+<!-- Мгновенный тёмный старт: фон задаётся ещё до загрузки любых ресурсов — ни миллисекунды белого экрана -->
+<style>html,body{background:#05070D!important;color:#FFFFFF}</style>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
-<meta name="theme-color" content="#050811"/>
+<meta name="theme-color" content="#05070D"/>
 <title>NeuroBot AI</title>
 <!-- CATALOG_SIZE: 11520 STYLES -->
 <style>
-  :root{--bg:#050811;--bgdark:#050811;--card:#0C1220;--acc:#1D4ED8;--accd:#0EA5E9;--acc2:#38BDF8;--txt:#EAF2FF;--mut:#7D8DB0;--bd:rgba(56,189,248,.14);--shadow:0 8px 24px rgba(14,165,233,.18);--navgrad:linear-gradient(135deg,#1D4ED8,#0EA5E9);--spring:cubic-bezier(0.22,1,0.36,1);}
+  :root{--bg:#05070D;--bgdark:#05070D;--card:#0A0E17;--acc:#2B6BF3;--accd:#0EA5E9;--acc2:#38BDF8;--gold:#E8B339;--txt:#F2F5FB;--mut:#7D8DB0;--bd:rgba(255,255,255,.10);--shadow:0 8px 24px rgba(2,8,20,.5);--navgrad:linear-gradient(135deg,#2B6BF3,#0EA5E9);--spring:cubic-bezier(0.22,1,0.36,1);}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Inter,Roboto,sans-serif;}
-  html,body{min-height:100vh;background:#050811;}
-  body{background:radial-gradient(1200px 800px at 50% -10%,rgba(14,165,233,.12),transparent 60%),var(--bg);background-color:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:120px;overscroll-behavior-y:contain;}
-  .bar{position:sticky;top:0;z-index:8;background:rgba(5,8,17,.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--bd);}
+  html,body{min-height:100vh;background:#05070D;}
+  body{background:radial-gradient(1100px 700px at 50% -8%,rgba(43,107,243,.14),transparent 62%),radial-gradient(900px 600px at 100% 12%,rgba(232,179,57,.05),transparent 55%),var(--bg);background-color:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:116px;overscroll-behavior-y:contain;}
+  .bar{position:sticky;top:0;z-index:8;background:rgba(10,14,22,.55);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);height:52px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.07);}
   .top{display:flex;align-items:center;gap:10px;width:100%;}
-  .logo{width:32px;height:32px;border-radius:10px;background:var(--navgrad);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:10px;box-shadow:0 6px 18px rgba(14,165,233,.5);flex:none;}
-  .ttl{font-size:16px;font-weight:800;white-space:nowrap;line-height:1;}
-  .tright{margin-left:auto;display:flex;align-items:center;gap:7px;}
-  .buyPill{display:flex;align-items:center;gap:5px;background:var(--navgrad);border:none;color:#fff;font-size:12px;font-weight:800;padding:8px 13px;border-radius:999px;cursor:pointer;box-shadow:0 8px 24px rgba(14,165,233,.35);white-space:nowrap;}
-  .balStars{display:flex;align-items:center;gap:4px;background:rgba(56,189,248,.1);border:1px solid var(--bd);color:#fff;font-size:12.5px;font-weight:800;padding:8px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;}
-  .expandBtn{width:30px;height:30px;border-radius:50%;background:rgba(56,189,248,.1);border:1px solid var(--bd);color:#8fa3c6;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;}
+  .brandGlow{display:flex;align-items:center;gap:9px;min-width:0;}
+  .logo{width:34px;height:34px;border-radius:11px;background:conic-gradient(from 210deg,#2B6BF3,#0EA5E9,#E8B339,#2B6BF3);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:10px;box-shadow:0 6px 20px rgba(43,107,243,.55);flex:none;}
+  .ttl{font-size:17px;font-weight:900;white-space:nowrap;line-height:1;letter-spacing:-.2px;background:linear-gradient(100deg,#7facff 0%,#38BDF8 38%,#E8B339 78%,#ffd97a 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
+  .tright{margin-left:auto;display:flex;align-items:center;gap:7px;flex:none;}
+  .buyPill{display:flex;align-items:center;gap:5px;background:linear-gradient(135deg,rgba(232,179,57,.20),rgba(43,107,243,.22));border:1px solid rgba(232,179,57,.42);color:#fff;font-size:12px;font-weight:800;padding:8px 13px;border-radius:999px;cursor:pointer;box-shadow:0 0 18px rgba(232,179,57,.22),0 8px 24px rgba(43,107,243,.3);white-space:nowrap;}
+  .balStars{display:flex;align-items:center;gap:4px;background:rgba(232,179,57,.12);border:1px solid rgba(232,179,57,.38);color:#ffe2a0;font-size:12.5px;font-weight:800;padding:8px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;box-shadow:0 0 16px rgba(232,179,57,.18);}
+  .expandBtn{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#9fb0cf;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;}
   .panel{padding:0 16px;}
   .h2{font-size:18px;font-weight:800;margin:18px 2px 11px;letter-spacing:-.2px;}
   .h2 small{color:var(--mut);font-size:12px;font-weight:500;margin-left:4px;}
@@ -46,6 +50,47 @@
   .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:14px;scrollbar-width:none;}
   .chip{background:var(--card);border:1px solid var(--bd);border-radius:999px;color:#9db0d4;font-size:12.5px;padding:8px 15px;cursor:pointer;white-space:nowrap;flex:none;box-shadow:var(--shadow);}
   .chip.on{background:var(--navgrad);border-color:transparent;color:#fff;font-weight:700;box-shadow:0 4px 12px rgba(14,165,233,.35);}
+
+  /* ===== Премиум-компоненты главного экрана (Lensa / Remini стиль) ===== */
+
+  /* Компактная стеклянная строка быстрой генерации */
+  .quickBar{display:flex;align-items:center;gap:8px;background:rgba(18,24,38,.55);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.10);border-radius:20px;padding:8px;margin:12px 0 14px;box-shadow:0 10px 30px rgba(2,8,20,.5);}
+  .qbPhoto{flex:none;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#EAF2FF;font-size:13px;font-weight:700;padding:10px 12px;border-radius:14px;cursor:pointer;white-space:nowrap;}
+  .qbPhoto:active{transform:scale(.95);background:rgba(255,255,255,.14);}
+  .qbInput{flex:1;min-width:0;position:relative;display:flex;align-items:center;}
+  .qbInput input{flex:1;width:100%;min-width:0;background:transparent;border:none;outline:none;color:#fff;font-size:14px;padding:2px 0;}
+  .qbInput input::placeholder{color:#5c6c90;}
+  .qbInput .caret{position:relative;}
+  .qbCreate{flex:none;background:linear-gradient(135deg,#2B6BF3,#0EA5E9);border:none;color:#fff;font-size:13px;font-weight:800;padding:10px 13px;border-radius:14px;cursor:pointer;white-space:nowrap;box-shadow:0 6px 20px rgba(43,107,243,.5);}
+  .qbCreate:active{transform:scale(.95);}
+
+  /* Горизонтальная лента «сторис-кружков» */
+  .storiesRail{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 14px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
+  .story{flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;}
+  .story:active{transform:scale(.94);}
+  .story .ring{width:62px;height:62px;padding:3px;border-radius:50%;background:conic-gradient(from 180deg,#E8B339,#2B6BF3,#0EA5E9,#E8B339);box-shadow:0 4px 16px rgba(43,107,243,.35);}
+  .story .inner{position:relative;width:100%;height:100%;border-radius:50%;overflow:hidden;border:2px solid #05070D;background:#0A0E17;}
+  .story .inner img{width:100%;height:100%;object-fit:cover;}
+  .story .inner .st-emoji{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:24px;}
+  .story .st-lb{font-size:10.5px;font-weight:700;color:#dce6f7;white-space:nowrap;max-width:70px;overflow:hidden;text-overflow:ellipsis;}
+  .story.on .ring{background:conic-gradient(from 180deg,#E8B339,#ffd97a,#2B6BF3,#E8B339);}
+
+  /* Заголовок журнальной сетки */
+  .magHead{display:flex;align-items:center;justify-content:space-between;margin:2px 2px 12px;}
+  .magHead .mh-t{font-size:18px;font-weight:800;letter-spacing:-.2px;}
+  .magHead .mh-see{font-size:12.5px;color:#8fa3c6;font-weight:700;cursor:pointer;}
+
+  /* Плотная 2-колоночная журнальная сетка карточек */
+  .magGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .style-card{position:relative;border-radius:20px;overflow:hidden;cursor:pointer;aspect-ratio:3/4;box-shadow:0 8px 26px rgba(2,8,20,.55);border:1px solid rgba(255,255,255,.06);background:#0A0E17;}
+  .style-card:active{transform:scale(.97);}
+  .style-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;}
+  .style-card .sc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(5,7,13,.95) 0%,transparent 55%);pointer-events:none;}
+  .style-card .sc-badge{position:absolute;top:10px;left:10px;z-index:3;background:rgba(10,14,24,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.16);color:#fff;font-size:9.5px;font-weight:800;letter-spacing:.6px;border-radius:999px;padding:5px 10px;}
+  .style-card .sc-badge.hot{background:linear-gradient(135deg,rgba(232,179,57,.35),rgba(255,130,40,.30));border-color:rgba(255,200,90,.5);color:#ffd97a;}
+  .style-card .sc-nm{position:absolute;left:12px;right:12px;bottom:44px;z-index:3;font-size:15px;font-weight:700;line-height:1.2;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6);}
+  .style-card .sc-btn{position:absolute;left:12px;right:12px;bottom:11px;z-index:3;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(255,255,255,.14);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.22);color:#fff;font-size:12px;font-weight:800;padding:9px 0;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.3);}
+  .style-card .sc-btn:active{background:rgba(43,107,243,.4);}
 
   /* Сетка трендов — карточки с фото на весь размер */
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
@@ -135,14 +180,14 @@
   .payrow{display:none;align-items:center;gap:12px;margin-top:12px;}
   .pay{flex:1;background:#eef4ff;border:1px solid #cdddfe;border-radius:13px;color:var(--acc);font-size:12.5px;font-weight:700;padding:11px;cursor:pointer;word-break:break-all;text-decoration:none;text-align:center;}
 
-  /* Нижняя навигация — 5 вкладок под большим пальцем */
-  .nav{position:fixed;bottom:0;left:0;right:0;margin:0 auto;max-width:480px;z-index:999;padding:8px 12px calc(8px + env(safe-area-inset-bottom));}
-  .dock{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(10,15,29,.92);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--bd);border-radius:20px;height:62px;padding:5px 6px;box-shadow:0 -6px 26px rgba(0,0,0,.5);}
-  .navItem{flex:1;min-width:0;height:52px;border-radius:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#6e7fa3;cursor:pointer;transition:all .28s var(--spring);background:transparent;border:none;}
+  /* Плавающая стеклянная нижняя панель (Floating Glass Dock) — 5 вкладок */
+  .nav{position:fixed;bottom:0;left:0;right:0;margin:0 auto;max-width:480px;z-index:999;padding:10px 14px calc(14px + env(safe-area-inset-bottom));}
+  .dock{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(14,19,30,.55);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.12);border-radius:26px;height:64px;padding:6px 7px;box-shadow:0 -10px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);}
+  .navItem{flex:1;min-width:0;height:52px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#8b9cc0;cursor:pointer;transition:all .28s var(--spring);background:transparent;border:none;}
   .navItem .ni-ic{font-size:19px;line-height:1;pointer-events:none;}
   .navItem .ni-lb{font-size:9.5px;font-weight:700;white-space:nowrap;letter-spacing:.2px;pointer-events:none;}
   .navItem:active{transform:scale(.94);}
-  .navItem.on{color:#fff;background:linear-gradient(135deg,rgba(29,78,216,.35),rgba(14,165,233,.28));box-shadow:inset 0 0 0 1px rgba(56,189,248,.45);}
+  .navItem.on{color:#fff;background:linear-gradient(135deg,rgba(43,107,243,.32),rgba(14,165,233,.24));box-shadow:inset 0 0 0 1px rgba(56,189,248,.5);}
 
   /* Модалка */
   .modal{position:fixed;inset:0;z-index:2000;background:rgba(2,5,10,.66);backdrop-filter:blur(8px);display:none;align-items:flex-end;justify-content:center;}
@@ -253,54 +298,6 @@
   .baL{left:10px;}
   .baR{right:10px;}
 
-  /* ===== Глубокий синий космос: 3D-сфера ===== */
-  .splash{position:fixed;inset:0;z-index:100;background:radial-gradient(900px 700px at 50% 30%,rgba(14,165,233,.16),transparent 65%),#050811;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;opacity:1;visibility:visible;transition:opacity .45s ease,visibility .45s;}
-  .splash.gone{opacity:0;visibility:hidden;}
-  .splash .brand{font-size:20px;font-weight:800;color:#EAF2FF;letter-spacing:.3px;}
-  .splash .brand small{display:block;font-size:12px;font-weight:500;color:#6f82aa;margin-top:3px;text-align:center;}
-  .orb{position:relative;width:150px;height:150px;border-radius:50%;
-    background:
-      radial-gradient(circle at 32% 28%,rgba(56,189,248,.95),rgba(14,165,233,.7) 28%,rgba(37,99,235,.85) 52%,rgba(2,132,199,.95) 78%,#0284C7 100%);
-    box-shadow:inset 0 0 38px rgba(56,189,248,.65),0 0 46px rgba(14,165,233,.55);overflow:hidden;}
-  .orb::before,.orb::after{content:'';position:absolute;border-radius:50%;mix-blend-mode:screen;filter:blur(2px);}
-  .orb::before{top:-18%;left:-12%;width:70%;height:70%;
-    background:linear-gradient(135deg,rgba(255,255,255,.55),transparent 60%);animation:orbGlint 5s ease-in-out infinite;}
-  .orb::after{inset:0;background:
-      repeating-linear-gradient(0deg,transparent 0 18px,rgba(56,189,248,.35) 18px 19px),
-      repeating-linear-gradient(90deg,transparent 0 22px,rgba(56,189,248,.28) 22px 23px);
-    animation:orbFlow 8s linear infinite;}
-  .orb .orbCore{position:absolute;inset:22%;border-radius:50%;
-
-    background:radial-gradient(circle at 50% 50%,#7dd3fc,#2563EB 55%,#0284C7 90%);animation:orbPulse 3.2s ease-in-out infinite;}
-  @keyframes orbFlow{0%{transform:rotate(0deg) scale(1.15);}100%{transform:rotate(360deg) scale(1.15);}}
-  @keyframes orbGlint{0%,100%{transform:translate(0,0) rotate(0);opacity:.85;}50%{transform:translate(10px,14px) rotate(20deg);opacity:1;}}
-  @keyframes orbPulse{0%,100%{transform:scale(1);}50%{transform:scale(1.06);}}
-  @keyframes orbBreathe{0%,100%{box-shadow:inset 0 0 30px rgba(56,189,248,.5),0 0 30px rgba(2,132,199,.4);transform:scale(1);}50%{box-shadow:inset 0 0 46px rgba(56,189,248,.8),0 0 52px rgba(56,189,248,.6);transform:scale(1.04);}}
-  .orb-sm{width:112px;height:112px;animation:orbBreathe 3.4s ease-in-out infinite;}
-  .orb-wrap{display:flex;flex-direction:column;align-items:center;gap:4px;margin:8px 0 14px;}
-  .orb-wrap .orb-tag{font-size:14px;font-weight:800;color:#EAF2FF;}
-  .orb-wrap .orb-sub{font-size:11.5px;color:#6f82aa;}
-
-  /* ===== Большая верхняя 3D-сфера с названием и строкой ввода внутри ===== */
-  .heroOrb{position:relative;width:min(360px,88vw);aspect-ratio:1/1;margin:2px auto 10px;border-radius:50%;
-    background:radial-gradient(circle at 32% 28%,rgba(56,189,248,.98),rgba(14,165,233,.72) 28%,rgba(37,99,235,.88) 52%,rgba(2,132,199,.96) 78%,#0284C7 100%);
-    box-shadow:inset 0 0 40px rgba(56,189,248,.7),0 0 70px rgba(14,165,233,.6);
-    overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:0 34px;}
-  .heroOrb::before,.heroOrb::after{content:'';position:absolute;border-radius:50%;mix-blend-mode:screen;filter:blur(2px);}
-  .heroOrb::before{top:-18%;left:-12%;width:70%;height:70%;background:linear-gradient(135deg,rgba(255,255,255,.55),transparent 60%);animation:orbGlint 5s ease-in-out infinite;z-index:1;}
-  .heroOrb::after{inset:0;background:
-      repeating-linear-gradient(0deg,transparent 0 18px,rgba(56,189,248,.32) 18px 19px),
-      repeating-linear-gradient(90deg,transparent 0 22px,rgba(56,189,248,.26) 22px 23px);
-    animation:orbFlow 8s linear infinite;z-index:1;}
-  .heroOrb .orbCore{position:absolute;inset:26%;border-radius:50%;
-    background:radial-gradient(circle at 50% 50%,#7dd3fc,#2563EB 55%,#0284C7 90%);animation:orbPulse 3.2s ease-in-out infinite;opacity:.4;z-index:1;}
-  .heroTitle{position:relative;z-index:4;font-size:27px;font-weight:900;text-align:center;color:#EAF2FF;letter-spacing:.5px;line-height:1.1;
-    text-shadow:0 0 12px rgba(56,189,248,.95),0 0 26px rgba(14,165,233,.8),0 0 46px rgba(14,165,233,.5);}
-  .neonTitle{font-size:26px;font-weight:800;color:#fff;
-    text-shadow:0 0 6px rgba(56,189,248,.95),0 0 14px rgba(56,189,248,.9),0 0 26px rgba(14,165,233,.85),0 0 40px rgba(14,165,233,.6);}
-  .heroTitle small{display:block;font-size:12px;font-weight:600;color:#cfe5ff;margin-top:5px;text-align:center;text-shadow:0 0 10px rgba(56,189,248,.6);}
-  .heroOrb .inputBar{position:relative;top:auto;z-index:5;width:100%;max-width:300px;}
-
   /* 4 капсульные кнопки главного экрана (2 ряда по 2) */
   .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0 12px;}
   .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;height:40px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;padding:0 12px;}
@@ -308,16 +305,6 @@
   .modeBtn .m-ic{font-size:16px;pointer-events:none;}
   .modeBtn .m-t{font-size:13px;font-weight:700;white-space:nowrap;pointer-events:none;}
 
-  /* Компактный главный блок */
-  .createCard{position:relative;overflow:hidden;background:var(--card);border:1px solid rgba(56,189,248,.14);border-radius:26px;padding:14px 14px 14px;margin-bottom:6px;}
-  .createCard .orb-sm{position:absolute;right:-16px;top:-24px;opacity:.55;width:150px;height:150px;pointer-events:none;}
-
-  /* Строка ввода внутри карточки (и sticky при скролле) */
-  .inputBar{position:sticky;top:56px;z-index:9;display:flex;align-items:center;gap:6px;background:#0A0F1D;border:1px solid rgba(56,189,248,.22);border-radius:999px;height:46px;padding:0 6px 0 6px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 22px rgba(0,0,0,.35);}
-  .inputBar input{flex:1;background:transparent;border:none;outline:none;color:#fff;font-size:14px;min-width:0;}
-  .inputBar input::placeholder{color:#5c6c90;}
-  .inputBar .addBtn{flex:none;width:38px;height:38px;border-radius:50%;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.25);color:#38BDF8;font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
-  .inputBar .setBtn{flex:none;width:38px;height:38px;border-radius:50%;background:var(--navgrad);border:none;color:#fff;font-size:20px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(14,165,233,.45);}
   .typewriter{letter-spacing:.3px;}
   .caret{display:inline-block;width:2px;height:16px;background:#38BDF8;margin-left:1px;vertical-align:middle;animation:twBlink .9s steps(1) infinite;}
   @keyframes twBlink{0%,49%{opacity:1;}50%,100%{opacity:0;}}
@@ -368,6 +355,7 @@
 <body>
 <div class="bar">
   <div class="top">
+    <div class="brandGlow"><div class="logo">N</div><div class="ttl">NeuroBot AI</div></div>
     <div class="tright">
       <button class="buyPill" onclick="vibrateApp('light');openTariffs()">⚡ Купить</button>
       <button class="balStars" onclick="vibrateApp('light');openTariffs()"><span id="stars">1 ✦</span></button>
@@ -376,27 +364,25 @@
   </div>
 </div>
 
-<!-- Сплэш с синей 3D-сферой -->
-<div class="splash" id="splash">
-  <div class="orb"><div class="orbCore"></div></div>
-  <div class="brand">NeuroBot AI<small>Фото • Ассистент • Улучшение</small></div>
-</div>
-
-<!-- ===== Экран: Что создадим сегодня? ===== -->
+<!-- ===== Главный экран: мгновенная генерация + сторис + журнальная сетка ===== -->
 <div class="panel page" id="pg-create">
-  <div class="heroOrb">
-    <div class="orbCore"></div>
-    <div class="heroTitle"><span class="neonTitle">NeuroBot AI</span><small>Фото • Ассистент • Улучшение</small></div>
-    <div class="inputBar">
-      <button class="addBtn" onclick="document.getElementById('home_photo').click()">+</button>
-      <input id="homeInput" placeholder="Ваш запрос ассистенту" autocomplete="off"/>
+  <div class="quickBar">
+    <button class="qbPhoto" onclick="vibrateApp('light');document.getElementById('home_photo').click()">+ Фото</button>
+    <div class="qbInput">
+      <input id="homeInput" placeholder="Примерь образ у спорткара..." autocomplete="off"/>
       <span class="caret" id="homeCaret"></span>
-      <button class="setBtn" onclick="vibrateApp('light');homeGo()">↑</button>
-      <input type="file" id="home_photo" accept="image/*" style="display:none" onchange="homeAddPhoto(this)"/>
     </div>
+    <button class="qbCreate" onclick="vibrateApp('light');homeGo()">Создать ↑</button>
+    <input type="file" id="home_photo" accept="image/*" style="display:none" onchange="homeAddPhoto(this)"/>
   </div>
 
-  <div id="catRows"></div>
+  <div class="storiesRail" id="storiesRail"></div>
+
+  <div class="magHead">
+    <div class="mh-t">🔥 Образы недели</div>
+    <span class="mh-see" onclick="vibrateApp('light');tab('catalog')">Все →</span>
+  </div>
+  <div class="magGrid" id="magGrid"></div>
 </div>
 
 <!-- ===== Экран: Тарифы ===== -->
@@ -734,7 +720,6 @@
   </div>
 </div>
 
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
 if(tg){ tg.ready(); tg.expand(); tg.setHeaderColor('#050811'); tg.setBackgroundColor('#050811'); }
@@ -1202,7 +1187,7 @@ function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} },250); 
 
 /* ======== Вкладки ======== */
 function tab(name){
-  if(name==='create'){ if(!CATALOG.length) buildCatalog(); renderCatRows(); }
+  if(name==='create'){ if(!CATALOG.length) buildCatalog(); renderStories(); renderMag(); }
   if(name==='catalog'||name==='trends'){ if(!CATALOG.length){ buildCatalog(); renderCats(); } renderGrid(); }
   if(name==='history'){ renderHistoryView(); }
   if(name==='tariffs'){ renderTariffScroll(); }
@@ -1248,6 +1233,75 @@ function renderCatRows(){
 }
 function filterByCat(cat){
   curCat=cat; shown=99; renderGrid(); tab('catalog');
+}
+
+/* ======== Сторис-категории на главном экране ======== */
+var STORIES=[
+  {lb:'Все', emoji:'✨'},
+  {lb:'Хит', emoji:'🔥'},
+  {lb:'Зима', emoji:'❄️'},
+  {lb:'Праздник', emoji:'🎂'},
+  {lb:'Авто и люкс', emoji:'🚗'},
+  {lb:'Пары', emoji:'💑'},
+  {lb:'Бизнес', emoji:'💼'},
+  {lb:'Кино', emoji:'🎬'},
+  {lb:'Арт 3D', emoji:'🎨'}
+];
+var curStory=0;
+function storyCat(i){
+  var lbl=STORIES[i].lb;
+  if(i===0) return null; // Все
+  if(lbl==='Хит') return '🔥 Популярные';
+  if(lbl==='Зима') return '❄️ Зима и праздник';
+  if(lbl==='Праздник') return '🎂 День рождения';
+  if(lbl==='Авто и люкс') return '🚗 Авто и люкс';
+  if(lbl==='Пары') return '💑 Любовь и пары';
+  if(lbl==='Бизнес') return '💼 Бизнес и студии';
+  if(lbl==='Кино') return '🎬 Кино и ретро';
+  if(lbl==='Арт 3D') return '🎨 Арт и 3D';
+  return null;
+}
+function renderStories(){
+  var wrap=document.getElementById('storiesRail'); if(!wrap) return;
+  var baseCvr=[0,8,10,4,6,5,22,19,2]; // мини-превью для сторис
+  wrap.innerHTML = STORIES.map(function(s,i){
+    var cidx=baseCvr[i%baseCvr.length];
+    var url=coverUrl(cidx);
+    return '<div class="story'+(i===curStory?' on':'')+'" onclick="vibrateApp(\'light\');pickStory('+i+')">'+
+      '<div class="ring"><div class="inner"><img src="'+url+'" alt="" onerror="this.remove();this.parentNode.innerHTML=\'<span class=&quot;st-emoji&quot;>'+s.emoji+'</span>\'"/></div></div>'+
+      '<div class="st-lb">'+s.lb+'</div></div>';
+  }).join('');
+}
+function pickStory(i){
+  curStory=i;
+  renderStories();
+  renderMag();
+}
+
+/* ======== Журнальная 2-колоночная сетка карточек (главный экран) ======== */
+function magFilter(){
+  if(!CATALOG.length) buildCatalog();
+  var cat=storyCat(curStory);
+  if(cat===null) return CATALOG.slice();
+  return CATALOG.filter(function(t){ return t.cats && t.cats.indexOf(cat)!==-1; });
+}
+function renderMag(){
+  var g=document.getElementById('magGrid'); if(!g) return;
+  var items=magFilter();
+  var seen=new Set();
+  var out=[];
+  items.forEach(function(t){
+    var cIdx=(typeof t.cvr==='number')?t.cvr:null;
+    if(cIdx!==null){ if(seen.has(cIdx)) return; seen.add(cIdx); }
+    var badge = (storyCat(curStory)===null && (t.cat==='ХИТ'||t.cat==='ЛЮКС')) ? '⚪' : t.cat;
+    out.push('<div class="style-card" onclick="vibrateApp(\'light\');openModal(CATALOG['+t.id.replace(/\D/g,'')+'])">'+
+      '<img src="'+t.cover+'" alt="'+t.name+'" loading="lazy" onerror="var c=this.closest(\'.style-card\');if(c)c.remove();"/>'+
+      '<div class="sc-grad"></div>'+
+      '<div class="sc-badge'+(t.cat==='ХИТ'||t.cat==='ЛЮКС'?' hot':'')+'">'+badge+'</div>'+
+      '<div class="sc-nm">'+t.name+'</div>'+
+      '<div class="sc-btn">Примерить →</div></div>');
+  });
+  g.innerHTML=out.join('');
 }
 
 /* ======== История (Все / Изображения / Видео) ======== */
@@ -1727,20 +1781,19 @@ function twStart(){
     twStep();
   }catch(e){}
 }
-// Гарантированная вибрация при открытии (и повторно через 400мс).
-try{ vibrateApp('medium'); }catch(e){}
-setTimeout(function(){ try{ vibrateApp('medium'); }catch(e){} }, 400);
-// Сплэш с переливающейся синей 3D-сферой — работает ровно 600мс и плавно исчезает (никогда не зависает).
-setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.classList.add('gone'); }, 600);
-setTimeout(function(){ var sp=document.getElementById('splash'); if(sp) sp.style.display='none'; }, 980);
+// Мгновенный запуск без белого экрана: интерфейс открыт сразу, мягкая вибрация.
+try{ vibrateApp('light'); }catch(e){}
+setTimeout(function(){ try{ vibrateApp('light'); }catch(e){} }, 200);
 // ===== Надёжный рендер лент категорий сразу при загрузке =====
 // НЕ зависит от Telegram.WebApp: контент появится даже если tg не ответил.
 function ensureRender(){
   if(!CATALOG.length) buildCatalog();
   var stEl=document.getElementById('stars');
   if(stEl && !/[\d]/.test(stEl.textContent.split(' ')[0]) || /^0 /.test(stEl.textContent)) stEl.textContent='1 ✦';
-  var el=document.getElementById('catRows');
-  if(el && !el.childNodes.length) renderCatRows();
+  var st=document.getElementById('storiesRail');
+  if(st && !st.childNodes.length) renderStories();
+  var g=document.getElementById('magGrid');
+  if(g && !g.childNodes.length) renderMag();
 }
 function startApp(){
   try{
