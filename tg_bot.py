@@ -283,6 +283,17 @@ def _gen_unlock(user_id: int) -> None:
     _ACTIVE_GEN_USERS.discard(user_id)
 
 
+def refund_coin(user_id: int) -> None:
+    """Автоматически возвращает списанный коин на баланс пользователя при сбое."""
+    try:
+        if is_admin(user_id):
+            return
+        with db() as conn:
+            conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + 1 WHERE user_id = ?", (user_id,))
+    except Exception as exc:
+        logger.warning("refund_coin: %s", exc)
+
+
 TARIFF_END_MSG = "⚠️ Ваш тариф закончился, оплатите пакет генераций, чтобы продолжить!"
 
 
@@ -860,16 +871,42 @@ def _start_job(job_id: str, coro):
 
     coro — корутина, которая ВЫПОЛНЯЕТ всю тяжёлую работу (генерация, отправка в чат).
     Задача завершает _JOBS[job_id] = {"status": "done" | "error"}.
+
+    Если генерация завершилась с технической ошибкой (корутина вернула falsy или
+    сработало исключение), списанный коин автоматически возвращается пользователю.
     """
     async def _runner():
+        charge = _JOBS.get(job_id, {}).get("charged_user")
+        success = False
         try:
-            await coro
-            _JOBS[job_id] = {"status": "done"}
+            res = await coro
+            success = bool(res)
         except asyncio.CancelledError:
             _JOBS[job_id] = {"status": "error", "reason": "cancelled"}
+            success = False
         except Exception as exc:
             logger.debug("job %s error: %s", job_id, exc)
-            _JOBS[job_id] = {"status": "error", "reason": str(exc)[:200]}
+            st = dict(_JOBS.get(job_id) or {})
+            st.update({"status": "error", "reason": str(exc)[:200]})
+            _JOBS[job_id] = st
+            success = False
+        if success:
+            st = dict(_JOBS.get(job_id) or {})
+            st.update({"status": "done"})
+            _JOBS[job_id] = st
+        else:
+            # Технический сбой → автовозврат списанного коина.
+            if charge and not is_admin(charge):
+                refund_coin(charge)
+                try:
+                    b = admin_user() or bot
+                    await b.send_message(charge, "⚠️ Произошёл сбой нейросети, коин возвращён на ваш баланс!")
+                except Exception:
+                    pass
+            if _JOBS.get(job_id, {}).get("status") != "error":
+                st = dict(_JOBS.get(job_id) or {})
+                st.update({"status": "error", "reason": "generation_failed"})
+                _JOBS[job_id] = st
     asyncio.create_task(_runner())
 
 
@@ -2156,6 +2193,7 @@ _WEBAPP_DIR = os.path.dirname(os.path.abspath(__file__))
 _WEBAPP_FILE = os.path.join(_WEBAPP_DIR, "webapp.html")
 _ASSETS_DIR = os.path.join(_WEBAPP_DIR, "webapp_assets")
 _CUSTOM_COVERS_DIR = os.path.join(_ASSETS_DIR, "custom_covers")
+_RESULTS_DIR = os.path.join(_ASSETS_DIR, "results")
 
 
 def _list_custom_covers() -> dict:
@@ -2176,6 +2214,52 @@ def _list_custom_covers() -> dict:
 
 def _cover_path(slot: int) -> str:
     return os.path.join(_CUSTOM_COVERS_DIR, f"cover_{int(slot)}.jpg")
+
+
+def _ensure_results_dir() -> str:
+    """Создаёт папку webapp_assets/results/ при необходимости."""
+    try:
+        os.makedirs(_RESULTS_DIR, exist_ok=True)
+    except Exception as exc:
+        logger.warning("results dir: %s", exc)
+    return _RESULTS_DIR
+
+
+def _save_result_image(job_id: str, data: bytes) -> str | None:
+    """Сохраняет готовое фото результата в webapp_assets/results/{job_id}.jpg.
+
+    Возвращает относительный URL (/static/results/{job_id}.jpg) либо None.
+    """
+    try:
+        if not data:
+            return None
+        _ensure_results_dir()
+        path = os.path.join(_RESULTS_DIR, f"{job_id}.jpg")
+        with open(path, "wb") as f:
+            f.write(data)
+        return f"/static/results/{job_id}.jpg"
+    except Exception as exc:
+        logger.warning("save result image: %s", exc)
+        return None
+
+
+def _cleanup_old_results(max_age=3600) -> None:
+    """Удаляет файлы результатов старше max_age секунд (по умолчанию 1 час)."""
+    try:
+        if not os.path.isdir(_RESULTS_DIR):
+            return
+        cutoff = time.time() - max_age
+        for fn in os.listdir(_RESULTS_DIR):
+            if not fn.endswith(".jpg"):
+                continue
+            path = os.path.join(_RESULTS_DIR, fn)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except Exception:
+                pass
+    except Exception as exc:
+        logger.warning("cleanup results: %s", exc)
 
 _webapp_html_cache = None
 
@@ -2466,8 +2550,11 @@ async def _api_webapp_run(request):
                                       "message": TARIFF_END_MSG})
 
     job_id = _new_job_id()
+    charged = (new_gens if isinstance(new_gens, int) and action != "horo" else None)
     _JOBS[job_id] = {"status": "running"}
-    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type))
+    if charged is not None and not is_admin(user_id):
+        _JOBS[job_id]["charged_user"] = user_id
+    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type, job_id))
     gens_resp = new_gens if (action != "horo" and not is_admin(user_id)) else None
     resp = {"ok": True, "job_id": job_id}
     if gens_resp is not None:
@@ -2475,15 +2562,19 @@ async def _api_webapp_run(request):
     return web.json_response(resp)
 
 
-async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, genre="", track_type=""):  # type: ignore[no-untyped-def]
+async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, genre="", track_type="", job_id=""):  # type: ignore[no-untyped-def]
     """Фоновая часть /api/webapp_run: генерирует результат и шлёт в чат.
 
     Потому что AI/image-генерация может длиться десятки секунд — работаем в фоне,
     чтобы не держать HTTP-запрос открытым (иначе webapp «зависает на 95%»).
+
+    Возвращает True при успешной генерации и False при техническом сбое
+    (тогда _start_job возвращает списанный коин).
     """
     from aiohttp import web  # noqa: F401
     import io as _io  # noqa: F401
     b = admin_user() or bot
+    ok = False
 
     if action == "photo":
         p = prompt or "красивая детальная иллюстрация"
@@ -2491,8 +2582,10 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
             await b.send_chat_action(chat_id=user_id, action="upload_photo")
             img = await _generate_image_bytes(p)
             if img:
+                _save_result_image(job_id, img)
                 await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="art.jpg"),
                                    caption="🎨 Готово!\n**Запрос:** " + p[:120])
+                ok = True
             else:
                 await b.send_message(user_id, "⚠️ Не удалось нарисовать. Попробуй описать проще.")
         except Exception as exc:
@@ -2505,9 +2598,11 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 style = prompt or "studio glamour portrait"
                 img_bytes = await _style_user_photo(photo_bytes, style)
                 if img_bytes:
+                    _save_result_image(job_id, img_bytes)
                     await b.send_photo(chat_id=user_id,
                                        photo=BufferedInputFile(img_bytes, filename="styled.jpg"),
                                        caption="🖼 **Ваше стилизованное фото готово!**\nСтиль: " + style[:120])
+                    ok = True
                 else:
                     # Резерв: хотя бы текстовый анализ фото.
                     res = await _analyze_photo_bytes(photo_bytes, style)
@@ -2538,9 +2633,11 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 combined = f"{extra} {style_desc}".strip() if extra else style_desc
                 img_bytes = await _generate_image_bytes(combined)
                 if img_bytes:
+                    _save_result_image(job_id, img_bytes)
                     await b.send_photo(chat_id=user_id,
                                        photo=BufferedInputFile(img_bytes, filename="copy_style.jpg"),
                                        caption="🖼 **Образ в стиле вашей картинки готов!**\nСтиль: " + combined[:120])
+                    ok = True
                 else:
                     res = await _analyze_photo_bytes(photo_bytes, "Опиши этот образ кратко.")
                     await b.send_message(user_id, "🖼 **Стиль картинки:**\n\n" + (res or "Готово!"))
@@ -2579,6 +2676,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                                        f"🎵 **Песня · {g}**\n\n{raw[:900]}")
                     _spawn(_del_file_after(mp4))
                     sent_video = True
+                    ok = True
             except Exception as exc:
                 logger.warning("song clip fail: %s", exc)
             if not sent_video:
@@ -2586,6 +2684,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 if cover:
                     await b.send_photo(chat_id=user_id, photo=BufferedInputFile(cover, filename="song.jpg"),
                                        caption=f"🎵 **Песня · {g}**\n\n{raw[:900]}")
+                    ok = True
                 else:
                     await b.send_message(user_id, f"🎵 **Твоя песня · {g}**\n\n{raw[:1000]}")
         except Exception as exc:
@@ -2602,9 +2701,11 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
             benefits_part = ((prompt or "").split(" | ")[1] if " | " in (prompt or "") else "") or "Высокое качество, быстрая доставка, доступная цена"
             img = await _build_product_card(photo_bytes, name, benefits_part)
             if img:
+                _save_result_image(job_id, img)
                 await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="card.jpg"),
                                    caption="🛍 **Карточка товара готова!**\nМожно публиковать на Wildberries, Ozon и в соцсети.")
                 _spawn(_log_gen(user_id, "edit", f"Карточка товара: {name[:40]}"))
+                ok = True
             else:
                 await b.send_message(user_id, "⚠️ Не удалось создать карточку товара.")
         except Exception as exc:
@@ -2625,6 +2726,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                                    caption="🎬 **Твоё TikTok-видео готово!**")
                 _spawn(_log_gen(user_id, "video", "Видео TikTok: " + (prompt or "")[:60]))
                 _spawn(_del_file_after(mp4))
+                ok = True
             else:
                 await b.send_message(user_id, "⚠️ Не удалось собрать видео. Попробуй ещё раз.")
         except Exception as exc:
@@ -2643,8 +2745,11 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 await b.send_chat_action(chat_id=user_id, action="typing")
                 text = await _generate_horoscope(sign)
                 await b.send_message(user_id, f"🔮 **Гороскоп ({sign})**\n\n{text}", parse_mode="HTML")
+                ok = True
         except Exception as exc:
             logger.exception("webapp horo")
+
+    return ok
 
 
 async def _api_webapp_bonus(request):
@@ -2877,24 +2982,27 @@ async def _api_webapp_edit_photo(request):
                                   "message": TARIFF_END_MSG})
 
     job_id = _new_job_id()
-    _JOBS[job_id] = {"status": "running"}
-    _start_job(job_id, _run_edit_task(user_id, photo_bytes, style, size, action_word))
+    _JOBS[job_id] = {"status": "running", "charged_user": user_id}
+    _start_job(job_id, _run_edit_task(user_id, photo_bytes, style, size, action_word, job_id))
     return web.json_response({"ok": True, "job_id": job_id, "gens_left": new_gens})
 
 
-async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_word: str):  # type: ignore[no-untyped-def]
+async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_word: str, job_id=""):  # type: ignore[no-untyped-def]
     """Фоновая часть /api/webapp_edit_photo: перенос лица + отправка решения в чат."""
     from aiohttp import web  # noqa: F401
     b = admin_user() or bot
+    ok = False
     try:
         await b.send_chat_action(chat_id=user_id, action="upload_photo")
         # 1) Перенос точного лица пользователя + редактирование.
         result = await _transfer_face_identity(photo_bytes, style)
         if result:
             im = Image_wrap(_apply_natural_skin_finish(result), size)
+            _save_result_image(job_id, im)
             await b.send_photo(chat_id=user_id, photo=BufferedInputFile(im, filename="edited.jpg"),
                                caption="🎚 **Ваше фото отредактировано!**")
             _spawn(_log_gen(user_id, "edit", f"Редактор: {action_word}"))
+            ok = True
         else:
             await b.send_message(user_id, "⚠️ Не удалось отредактировать фото. Попробуй ещё раз.")
     except Exception as exc:
@@ -2903,19 +3011,29 @@ async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_wor
             await b.send_message(user_id, "⚠️ Не удалось отредактировать фото.")
         except Exception:
             pass
+    return ok
 
 
 async def _api_webapp_status(request):
-    """GET /api/webapp_status?job_id=... — статус фоновой задачи: running/done/error."""
+    """GET /api/webapp_status?job_id=... — статус фоновой задачи: running/done/error.
+
+    При статусе "done" возвращает image_url (/static/results/{job_id}.jpg), чтобы
+    Mini App мог показать готовое фото прямо внутри окна. Старые файлы результатов
+    (старше 1 часа) удаляются при каждом запросе.
+    """
     from aiohttp import web
     job_id = (request.query.get("job_id") or request.query.get("id") or "").strip()
     if not job_id:
         return web.json_response({"ok": False, "error": "no_job"}, status=400)
+    _cleanup_old_results(max_age=3600)
     st = _JOBS.get(job_id)
     if st is None:
         return web.json_response({"ok": True, "status": "done"})
-    return web.json_response({"ok": True, "status": st.get("status", "running"),
-                              "reason": st.get("reason", "")})
+    status = st.get("status", "running")
+    resp = {"ok": True, "status": status, "reason": st.get("reason", "")}
+    if status == "done" and os.path.isfile(os.path.join(_RESULTS_DIR, f"{job_id}.jpg")):
+        resp["image_url"] = f"/static/results/{job_id}.jpg"
+    return web.json_response(resp)
 
 
 def Image_wrap(data: bytes, size) -> bytes:
@@ -4227,6 +4345,30 @@ async def cmd_access(message: Message):
                          reply_markup=ReplyKeyboardRemove())
 
 
+RULES_TEXT = (
+    "📜 **Правила сервиса и оферта**\n\n"
+    "1. Бот предоставляет доступ к фичам по подписке/пакетам генераций. "
+    "Оплата пакета — невозвращаемая при его использовании.\n"
+    "2. Коин списывается за каждую генерацию. При техническом сбое нейросети "
+    "списанный коин автоматически возвращается на баланс.\n"
+    "3. Готовые изображения, тексты и видео создаются нейросетью и могут "
+    "незначительно отличаться от ожидания — реквизит качества не гарантируется.\n"
+    "4. Запрещено использовать сервис для создания материалов, нарушающих "
+    "законодательство РФ: оскорбления, мошенничество, экстремизм, обход блокировок.\n"
+    "5. Бот не хранит ваши загруженные фото дольше, чем нужно для обработки. "
+    "Файлы результатов удаляются автоматически через 1 час.\n"
+    "6. Администрация может ограничить доступ при нарушении правил.\n"
+    "7. Покупая пакет, вы принимаете настоящие правила сервиса."
+)
+
+
+@_router.message(Command("rules"))
+async def cmd_rules(message: Message):
+    if not _is_allowed(message):
+        return
+    await message.answer(RULES_TEXT, parse_mode="HTML", reply_markup=ReplyKeyboardRemove())
+
+
 @_router.callback_query(F.data == "main_menu")
 async def cb_main_menu(call: CallbackQuery):
     await call.message.answer("Главное меню:", reply_markup=ReplyKeyboardRemove())
@@ -4430,6 +4572,7 @@ async def main():
             BotCommand(command="horoscope", description="🔮 Гороскоп на сегодня"),
             BotCommand(command="games", description="🎭 Фишки и игры"),
             BotCommand(command="access", description="⏳ Мой доступ и тарифы"),
+BotCommand(command="rules", description="📜 Правила сервиса и оферта"),
         ])
     except Exception as exc:
         logger.warning("Не удалось установить команды бота: %s", exc)

@@ -227,3 +227,4 @@ __marimo__/
 *.db-shm
 *.db-wal
 app/data/
+webapp_assets/results/

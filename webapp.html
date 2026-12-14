@@ -124,6 +124,8 @@
   .planBadge{display:inline-block;background:rgba(56,189,248,.14);color:var(--acc2);border-radius:999px;font-size:11px;font-weight:700;padding:4px 10px;margin-top:8px;}
   .ref{background:rgba(56,189,248,.08);border:1px solid var(--bd);border-radius:12px;color:var(--acc2);font-size:12.5px;font-weight:700;padding:11px;margin-top:11px;word-break:break-all;cursor:pointer;}
   .tarr{display:flex;flex-direction:column;gap:10px;}
+  .rulesBody{font-size:13.5px;line-height:1.55;color:var(--txt);}
+  .rulesBody p{margin:0 0 9px;}
   .tc{background:var(--card);border-radius:16px;padding:14px 15px;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);}
   .tc .days{font-size:15px;font-weight:800;flex:1;} .tc .pr{font-size:14px;color:var(--acc);font-weight:800;}
   .tc .btn{background:var(--acc);color:#fff;border:none;border-radius:12px;padding:10px 13px;font-size:12.5px;font-weight:700;cursor:pointer;flex:none;}
@@ -160,26 +162,28 @@
   .loadBox{width:100%;max-width:400px;text-align:center;}
   .loadTitle{font-size:17px;font-weight:800;margin-bottom:6px;}
   .loadSub{font-size:13px;color:var(--mut);margin-bottom:26px;}
-  .pct{font-size:42px;font-weight:800;color:var(--acc);letter-spacing:-1px;margin-bottom:14px;font-variant-numeric:tabular-nums;}
-  .pbar{width:100%;height:12px;border-radius:999px;background:#e3eaf6;overflow:hidden;position:relative;margin-bottom:26px;}
-  .pbar .fill{position:absolute;top:0;left:0;height:100%;border-radius:999px;width:0%;transition:width .4s ease;background:linear-gradient(90deg,#2B6BF3,#7a5bff,#2f9e6e);overflow:hidden;}
-  .pbar .fill::after{content:'';position:absolute;top:0;left:-60%;height:100%;width:40%;border-radius:999px;background:linear-gradient(105deg,transparent,rgba(255,255,255,.7),transparent);animation:shimmer 1.6s infinite;}
+  .pct{font-size:58px;font-weight:800;color:#8ab6ff;letter-spacing:-2px;margin-bottom:14px;font-variant-numeric:tabular-nums;text-shadow:0 0 22px rgba(72,140,255,.55);}
+  .pbar{width:100%;height:16px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;position:relative;margin-bottom:28px;box-shadow:inset 0 1px 3px rgba(0,0,0,.4);}
+  .pbar .fill{position:absolute;top:0;left:0;height:100%;border-radius:999px;width:0%;transition:width .3s ease;background:linear-gradient(90deg,#2B6BF3,#7a5bff,#2f9e6e);box-shadow:0 0 16px rgba(82,140,255,.75),0 0 34px rgba(122,91,255,.4);overflow:hidden;}
+  .pbar .fill::after{content:'';position:absolute;top:0;left:-60%;height:100%;width:40%;border-radius:999px;background:linear-gradient(105deg,transparent,rgba(255,255,255,.65),transparent);animation:shimmer 1.6s infinite;}
   @keyframes shimmer{0%{left:-60%}100%{left:130%}}
-  .steps{display:flex;flex-direction:column;gap:10px;text-align:left;}
-  .stp{display:flex;align-items:center;gap:12px;padding:9px 13px;border-radius:13px;background:#fff;border:1px solid var(--bd);color:var(--mut);}
-  .stp .sp-ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;background:#eef2fa;flex:none;}
-  .stp .sp-t{font-size:13px;font-weight:700;color:var(--txt);}
-  .stp .sp-p{margin-left:auto;font-size:12px;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums;}
-  .stp.done{background:#f0f7ff;border-color:#cdddfe;}
-  .stp.done .sp-ic{background:var(--acc);color:#fff;}
-  .stp.active{background:#e8efff;border-color:var(--acc);box-shadow:0 4px 12px rgba(43,107,243,.15);}
-  .stp.active .sp-ic{background:var(--acc);color:#fff;animation:pulse 1.4s infinite;}
+  .loadSpinner{width:52px;height:52px;margin:0 auto 18px;border-radius:50%;border:4px solid rgba(255,255,255,.14);border-top-color:#4a8dff;animation:spin 1s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .stageBox{display:flex;flex-direction:column;gap:9px;text-align:left;margin-bottom:20px;}
+  .stage{display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:13px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#9fb3d9;}
+  .stage .stg-ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;background:rgba(255,255,255,.09);flex:none;}
+  .stage .stg-tx{font-size:13.5px;font-weight:700;}
+  .stage .stg-cnt{color:#6f8fc4;font-weight:800;margin-right:2px;}
+  .stage.active{border-color:rgba(74,141,255,.6);background:rgba(74,141,255,.10);color:#dfe9ff;box-shadow:0 0 14px rgba(74,141,255,.20);}
+  .stage.active .stg-ic{background:rgba(74,141,255,.25);color:#fff;animation:pulse 1.4s infinite;}
+  .stage.done{border-color:rgba(47,158,110,.5);background:rgba(47,158,110,.12);color:#d6ffe9;}
+  .stage.done .stg-ic{background:rgba(47,158,110,.35);color:#fff;}
   @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
   .resultBox{width:100%;max-width:400px;text-align:center;}
   .resTitle{font-size:18px;font-weight:800;margin-bottom:4px;}
   .resSub{font-size:13px;color:var(--mut);margin-bottom:20px;}
-  .resImgWrap{width:100%;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 8px 24px rgba(15,23,42,.12);margin-bottom:22px;}
-  .resImg{width:100%;height:300px;object-fit:cover;display:block;}
+  .resImgWrap{width:100%;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 8px 24px rgba(15,23,42,.12);margin-bottom:0;}
+  .resImg{width:100%;height:auto;max-height:50vh;object-fit:contain;display:block;margin:0 auto;background:#0b1020;}
 
   /* ===== Профиль: баланс-карточка ===== */
   .balCard{background:linear-gradient(135deg,#1e4fd6,#2B6BF3);border-radius:18px;padding:18px 18px 16px;margin:2px 0 14px;color:#fff;box-shadow:0 8px 20px rgba(43,107,243,.35);overflow:hidden;}
@@ -493,6 +497,7 @@
   <div class="row" onclick="editEmail()"><div class="icbox">🧾</div><div class="mt"><div class="t">Email для чеков</div><div class="d" id="emailVal">не указан</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openPromo()"><div class="icbox">🎟</div><div class="mt"><div class="t">Ввести промокод</div><div class="d">Активируйте промокод на бонус</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openRefer()"><div class="icbox">👥</div><div class="mt"><div class="t">Реферальная программа</div><div class="d">+2 ✦ за каждого приглашённого друга</div></div><div class="arr">›</div></div>
+  <div class="row" onclick="openRules()"><div class="icbox">📜</div><div class="mt"><div class="t">Правила сервиса и оферта</div><div class="d">Условия использования и оплаты</div></div><div class="arr">›</div></div>
   <div class="row" onclick="openSupport()"><div class="icbox">💬</div><div class="mt"><div class="t">Поддержка</div><div class="d">Свяжитесь с нами при любой проблеме</div></div><div class="arr">›</div></div>
 
   <div class="h2" style="margin-top:16px;">Настройки</div>
@@ -572,6 +577,24 @@
     <div class="h2" style="margin-top:0;">✉️ Email</div>
     <div class="field"><label>Ваш email</label><input class="inp" id="emailInput" placeholder="you@example.com" type="email"/></div>
     <button class="big" onclick="saveEmail()">Сохранить</button>
+  </div>
+</div>
+
+<!-- Модалка правил сервиса -->
+<div class="modal" id="rulesModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('rulesModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">📜 Правила сервиса и оферта</div>
+    <div id="rulesText" class="rulesBody">
+      <p><b>1.</b> Бот предоставляет доступ к фичам по подписке/пакетам генераций. Оплата пакета — невозвращаемая при его использовании.</p>
+      <p><b>2.</b> Коин списывается за каждую генерацию. При техническом сбое нейросети списанный коин автоматически возвращается на баланс.</p>
+      <p><b>3.</b> Готовые изображения, тексты и видео создаются нейросетью и могут незначительно отличаться от ожидания — реквизит качества не гарантируется.</p>
+      <p><b>4.</b> Запрещено использовать сервис для создания материалов, нарушающих законодательство РФ: оскорбления, мошенничество, экстремизм, обход блокировок.</p>
+      <p><b>5.</b> Бот не хранит ваши загруженные фото дольше, чем нужно для обработки. Файлы результатов удаляются автоматически через 1 час.</p>
+      <p><b>6.</b> Администрация может ограничить доступ при нарушении правил.</p>
+      <p><b>7.</b> Покупая пакет, вы принимаете настоящие правила сервиса.</p>
+    </div>
+    <button class="big" onclick="document.getElementById('rulesModal').classList.remove('open')">Понятно</button>
   </div>
 </div>
 
@@ -691,19 +714,19 @@
   </div>
 </div>
 
-<!-- Оверлей загрузки -->
+<!-- Оверлей прогресса генерации -->
 <div class="overlay" id="loadingOverlay">
   <div class="loadBox">
-    <div class="loadTitle" id="loadTitle">🎨 Создаём ваше фото</div>
-    <div class="loadSub" id="loadSub">Нейросеть NeuroBot в работе...</div>
+    <div class="loadSpinner"></div>
     <div class="pct" id="loadPct">0%</div>
     <div class="pbar"><div class="fill" id="loadFill"></div></div>
-    <div class="steps">
-      <div class="stp" id="stp0"><div class="sp-ic">🔍</div><div class="sp-t">Анализ запроса и фото</div><div class="sp-p">0%</div></div>
-      <div class="stp" id="stp1"><div class="sp-ic">🎨</div><div class="sp-t">Композиция и стиль</div><div class="sp-p">25%</div></div>
-      <div class="stp" id="stp2"><div class="sp-ic">✨</div><div class="sp-t">Прорисовка деталей 8K</div><div class="sp-p">55%</div></div>
-      <div class="stp" id="stp3"><div class="sp-ic">💎</div><div class="sp-t">Финальная обработка</div><div class="sp-p">85%</div></div>
+    <div class="loadTitle" id="loadTitle">🎨 Создаём ваше фото</div>
+    <div class="stageBox" id="stageBox">
+      <div class="stage active" id="stage1"><div class="stg-ic">🔍</div><div class="stg-tx"><span class="stg-cnt">1/3</span> <span id="stage1tx">Анализируем фото...</span></div></div>
+      <div class="stage" id="stage2"><div class="stg-ic">🎨</div><div class="stg-tx"><span class="stg-cnt">2/3</span> <span id="stage2tx">Нейросеть рисует образ...</span></div></div>
+      <div class="stage" id="stage3"><div class="stg-ic">✨</div><div class="stg-tx"><span class="stg-cnt">3/3</span> <span id="stage3tx">Финишная обработка...</span></div></div>
     </div>
+    <div class="loadSub" id="loadSub">Нейросеть NeuroBot в работе...</div>
   </div>
 </div>
 
@@ -711,13 +734,16 @@
 <div class="overlay" id="resultOverlay">
   <div class="resultBox">
     <div class="resTitle">✨ Изображение готово!</div>
-    <div class="resSub">Результат уже отправлен в ваш чат с NeuroBot AI</div>
-    <div class="resImgWrap"><img class="resImg" id="resImg" src="" alt="результат" onclick="editResult()" style="cursor:pointer;display:none"/>
+    <div class="resSub">Ваше фото отправлено прямо в чат с NeuroBot AI</div>
+    <div class="resImgWrap"><img class="resImg" id="resImg" src="" alt="результат" style="display:none"/>
       <video id="resVideo" controls autoplay loop playsinline style="display:none;width:100%;height:300px;object-fit:cover;border-radius:18px;"></video>
     </div>
     <div style="display:flex;gap:10px;">
-      <button class="big" style="margin-top:0;flex:1" onclick="editResult()">🎚 Открыть в редакторе</button>
-      <button class="big" style="margin-top:0;flex:1;background:linear-gradient(135deg,#25c9a3,#7be0c2);box-shadow:0 8px 18px rgba(37,201,163,.3)" onclick="openInChat()">💬 Открыть в чате</button>
+      <button class="big" style="margin-top:0;flex:1;background:linear-gradient(135deg,#25c9a3,#7be0c2);box-shadow:0 8px 18px rgba(37,201,163,.3)" onclick="sendToChat()">💾 В чат Telegram</button>
+      <button class="big" style="margin-top:0;flex:1" onclick="again()">🔄 Ещё вариант</button>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:10px;">
+      <button class="big" style="margin-top:0;flex:1;background:#e8efff;color:var(--acc);box-shadow:none" onclick="closeResult()">✕ Закрыть</button>
     </div>
   </div>
 </div>
@@ -752,7 +778,7 @@ var HEROES = [
   {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
-/* ===== Проверенный каталог: ровно 11 карточек, 1:1 привязанных к cover_0.jpg ... cover_10.jpg ===== */
+/* ===== Проверенный каталог: карточки, 1:1 привязанных к cover_*.jpg ===== */
 var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
 var STYLES50 = [
 {n:'Зимнее селфи со снежинками',cats:['🔥 Популярные','❄️ Зима и праздник'],s:'девушка в шапке со снегом',cvr:10,pr:'candid close-up of a girl taking a winter selfie with falling snowflakes, cozy fur hat, soft pink-blue winter glow, natural skin texture, cinematic winter light'},
@@ -765,11 +791,19 @@ var STYLES50 = [
 {n:'Деловой студийный портрет',cats:['💼 Бизнес и студии'],s:'бизнес и студия',cvr:9,pr:'confident corporate studio portrait in an elegant suit, polished studio lighting, clean neutral background, professional presence'},
 {n:'Ночной киберпанк в неоне',cats:['🎬 Кино и ретро'],s:'неон и дождь',cvr:2,pr:'dramatic neon city night portrait, cyberpunk look, rain reflections, magenta and cyan glow, dark cinematic vibe'},
 {n:'Утро в Париже у Эйфелевой башни',cats:['🎬 Кино и ретро'],s:'парижское утро',cvr:3,pr:'cozy Paris morning scene with a girl having coffee and croissant with Eiffel Tower view, soft natural daylight, chic timeless retro mood'},
-{n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'}
+{n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
+{n:'Спорткар на закате · стиль и авто',cats:['🚗 Авто и люкс','🔥 Популярные'],s:'закат и спорткар',cvr:19,pr:'elegant woman in a beige trench coat with sunglasses by a white luxury sports car on a rooftop at sunset, golden hour light, high-end style, luxury editorial mood'},
+{n:'Неоновый образ в кожаной куртке',cats:['🔥 Популярные','🎬 Кино и ретро'],s:'неон и ночь',cvr:20,pr:'stylish man in a black leather jacket on a neon-lit rainy night street, warm street lamps, cinematic urban mood, cool evening vibe'},
+{n:'Торт с бенгальскими огнями · мужской праздник',cats:['🎂 День рождения','🔥 Популярные'],s:'искры и торт',cvr:21,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'},
+{n:'Вечерний гламур с шарами',cats:['🎂 День рождения','💑 Любовь и пары'],s:'гламур и праздник',cvr:22,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
+{n:'Деловая леди с кофе',cats:['💼 Бизнес и студии','🔥 Популярные'],s:'бизнес и стиль',cvr:23,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
+{n:'Деловой мужской портрет',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:24,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
+{n:'Аниме-девушка на крыше на закате',cats:['🎨 Арт и 3D','💑 Любовь и пары'],s:'аниме и закат',cvr:25,pr:'anime girl standing on a rooftop watching a pink-orange sunset over a city skyline, dramatic clouds and warm pinks, dreamy anime illustration mood'},
+{n:'Зимний портрет в меховой шапке',cats:['❄️ Зима и праздник','🔥 Популярные'],s:'зима и снег',cvr:26,pr:'cozy girl in a white fur hat and sweater on a snowy winter evening, sparkling snow bokeh and warm festive lights, soft dreamy winter mood'}
 ];
 
 var coverIdx = 0;
-var COVER_COUNT = 11; // 11 уникальных обложек cover_0.jpg ... cover_10.jpg (Shedevrum)
+var COVER_COUNT = 27; // 27 обложек cover_0.jpg ... cover_26.jpg (Shedevrum)
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
@@ -789,7 +823,7 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
-var PAIR_COVER_COUNT = 11; // парные обложки: fallback на cover_*.jpg (cover_0..cover_10)
+var PAIR_COVER_COUNT = 27; // парные обложки: fallback на cover_*.jpg (cover_0..cover_26)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
 /* Индекс уникальной обложки для каждого стиля: каждый стиль 1:1 привязан к своей cover_X.jpg
    (cover_0..cover_10), с точным названием и списком категорий (cats). */
@@ -1021,47 +1055,66 @@ function go(){
 }
 
 /* ======== Прогресс / отправка ======== */
-var __loadTimer=null, __loadPct=0;
+var __loadTimer=null, __loadPct=0, __resultImageUrl='';
 function showLoading(title, sub){
-  __loadPct=0;
+  __loadPct=0; __resultImageUrl='';
   document.getElementById('resultOverlay').classList.remove('open');
   if(title) document.getElementById('loadTitle').textContent=title;
   if(sub) document.getElementById('loadSub').textContent=sub;
-  [0,1,2,3].forEach(function(i){ var s=document.getElementById('stp'+i); s.className='stp'; s.querySelector('.sp-p').textContent=[0,25,55,85][i]+'%'; });
+  ['stage1','stage2','stage3'].forEach(function(id){ document.getElementById(id).className='stage'; });
+  document.getElementById('stage1').className='stage active';
   document.getElementById('loadPct').textContent='0%';
   document.getElementById('loadFill').style.width='0%';
   document.getElementById('loadingOverlay').classList.add('open');
   if(tg&&tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
 }
+function setStage(n){
+  ['stage1','stage2','stage3'].forEach(function(id,i){
+    var el=document.getElementById(id);
+    el.className = (i+1 < n) ? 'stage done' : ((i+1===n) ? 'stage active' : 'stage');
+  });
+}
 function updateProgress(p){
-  __loadPct=Math.min(p,99);
+  __loadPct=Math.min(p,100);
   document.getElementById('loadFill').style.width=__loadPct+'%';
-  document.getElementById('loadPct').textContent=__loadPct+'%';
-  var st=[0,25,55,85], en=[24,54,84,98];
-  for(var i=0;i<4;i++){ var s=document.getElementById('stp'+i); var sp=s.querySelector('.sp-p');
-    if(__loadPct>en[i]){ s.className='stp done'; sp.textContent='✓'; }
-    else if(__loadPct>=st[i]){ s.className='stp active'; sp.textContent=__loadPct+'%'; }
-    else { s.className='stp'; sp.textContent=st[i]+'%'; } }
+  document.getElementById('loadPct').textContent=Math.round(__loadPct)+'%';
+  var s = (__loadPct<38) ? 1 : ((__loadPct<75) ? 2 : 3);
+  setStage(s);
 }
 function startProgress(){
   clearInterval(__loadTimer);
-  __loadTimer=setInterval(function(){ __loadPct += (95-__loadPct)*0.04+0.6; if(__loadPct>=95)__loadPct=95; updateProgress(__loadPct); if(__loadPct>=95)clearInterval(__loadTimer); },160);
+  __loadTimer=setInterval(function(){
+    __loadPct += (90-__loadPct)*0.035+0.9;
+    if(__loadPct>=90) __loadPct=90;
+    updateProgress(__loadPct);
+  },120);
 }
-function finishLoading(success){
+function finishLoading(success, imageUrl){
   clearInterval(__loadTimer); updateProgress(100);
   setTimeout(function(){
     document.getElementById('loadingOverlay').classList.remove('open');
     if(success){
-      var img=document.getElementById('resImg'); var mv=document.getElementById('mPreview');
-      var src = (mv && mv.src) ? mv.src : '';
-      if(src){ img.src=src; img.style.display='block'; }
-      else { img.style.display='none'; }
-      document.getElementById('resVideo').style.display='none';
-      document.getElementById('resultOverlay').classList.add('open');
-      if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    } else { if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error'); alert('Не удалось сгенерировать. Попробуйте ещё раз.'); }
-  },500);
+      showResult(imageUrl);
+    } else {
+      if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+      alert('Не удалось сгенерировать. Попробуйте ещё раз.');
+    }
+  },420);
 }
+function showResult(imageUrl){
+  var src = imageUrl || __resultImageUrl || '';
+  var img=document.getElementById('resImg'); var mv=document.getElementById('resVideo');
+  try{ vibrateApp('heavy'); }catch(e){}
+  if(src){
+    img.src=src; img.style.display='block';
+    __resultImageUrl=src;
+  } else { img.style.display='none'; }
+  mv.style.display='none';
+  document.getElementById('resultOverlay').classList.add('open');
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+}
+function sendToChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
+function closeResult(){ document.getElementById('resultOverlay').classList.remove('open'); }
 function post(payload, withFile){
   var f = withFile ? (launchMode==='product' ? productPhotoFile : (userPhotoFile || buildPhotoFile)) : null;
   var doPost = function(photo){
@@ -1078,7 +1131,8 @@ function post(payload, withFile){
         if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
         if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
         if(res.ok && res.j && typeof res.j.gens_left==='number'){ setGens(res.j.gens_left); }
-        else { finishLoading(!!res.ok); }
+        else if(res.ok){ finishLoading(true); }
+        else { finishLoading(false); }
       })
       .catch(function(){ finishLoading(false); });
   };
@@ -1095,11 +1149,16 @@ function pollJob(jobId){
       .then(function(j){
         if(j.status==='running' || j.status==='pending' || j.status==='started'){ return; } // ждём
         clearInterval(timer);
-        finishLoading(j.status==='done');
+        if(j.status==='done'){
+          __resultImageUrl = (j.image_url || '');
+          finishLoading(true, __resultImageUrl);
+        } else {
+          finishLoading(false);
+        }
       })
       .catch(function(){ /* временная сеть: продолжаем опрашивать */ });
-    if(tries>120){ clearInterval(timer); finishLoading(false); }
-  },2000);
+    if(tries>150){ clearInterval(timer); finishLoading(false); }
+  },800);
 }
 function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
 function openInChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
@@ -1252,6 +1311,7 @@ function renderTariffs(tars){
   modal.innerHTML = (tars||[]).map(htmlFor).join('');
 }
 function openTariffs(){ renderTariffScroll(); tab('tariffs'); }
+function openRules(){ document.getElementById('rulesModal').classList.add('open'); }
 function renderHistory(h){
   var el=document.getElementById('histList');
   if(!h || !h.length){ el.innerHTML='<div class="histItem"><div class="hmt">Пока нет генераций</div></div>'; return; }
@@ -1548,17 +1608,17 @@ function pollEditJob(j){
         .then(function(st){
           if(st.status==='running' || st.status==='pending' || st.status==='started'){ return; }
           clearInterval(timer);
-          showEditDone();
+          showEditDone(st.status==='done' ? st.image_url : '');
         })
         .catch(function(){});
       if(tries>120){ clearInterval(timer); showEditDone(); }
-    },2000);
+    },800);
   } else { showEditDone(); }
 }
-function showEditDone(){
+function showEditDone(imageUrl){
   // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
   editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
-  finishLoading(true);
+  finishLoading(true, imageUrl || (typeof mPreview!=='undefined' && mPreview && mPreview.src ? mPreview.src : ''));
   var bw=document.getElementById('baWrap'); bw.style.display='block';
   document.getElementById('baBefore').src=editorBefore; document.getElementById('baAfter').src=editorAfter;
   setupSlider();
