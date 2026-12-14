@@ -752,49 +752,20 @@ var HEROES = [
   {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
-/* ===== 50 лучших стилей по 7 категориям (курируемый каталог) ===== */
+/* ===== Проверенный каталог: ровно 11 карточек, 1:1 привязанных к cover_0.jpg ... cover_10.jpg ===== */
 var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
 var STYLES50 = [
-{n:'Снежное сияние на рассвете',c:'❄️ Зима и праздник',s:'девушка в зимней шапке со снегом',cvr:10,pr:'candid close-up portrait at snowy dawn, soft pink-blue sky glow, natural skin texture, no airbrush, cinematic winter light'},
-{n:'Студийный портрет деловой леди',c:'💼 Бизнес и студии',s:'бизнес и студия',cvr:9,pr:'studio portrait in soft flowing daylight, 85mm lens, gentle skin texture, clean elegant background, editorial'},
-{n:'Кофе с круассаном у Эйфелевой башни',c:'💑 Любовь и пары',s:'парижское утро',cvr:3,pr:'cozy morning scene of a girl having coffee and croissant by a window with Eiffel Tower view, natural light, candid lifestyle editorial'},
-{n:'Киберпанк-вечер в неоне города',c:'🎨 Арт и 3D',s:'неон и дождь',cvr:2,pr:'dynamic urban evening portrait lit by neon signs, cyberpunk look, rain reflections, magenta and cyan glow, editorial'},
-{n:'Яхтенный люкс на бирюзовом море',c:'🚗 Авто и люкс',s:'люкс на воде',cvr:1,pr:'glamorous portrait of a woman on a yacht deck, turquoise sea and sky, luxury summer lifestyle, bright editorial light'},
-{n:'Хрустальный зимний портрет',c:'❄️ Зима и праздник',s:'девушка в шапке со снегом',cvr:10,pr:'frosty crystal portrait, tiny ice crystals catching light on skin and hair, cold winter backlight, raw unedited film look'},
-{n:'Девушка у авто на закате',c:'🚗 Авто и люкс',s:'закат и спорткар',cvr:6,pr:'portrait of a woman in an elegant beige trench coat standing by a white sports car at sunset, warm golden city light, luxury mood'},
-{n:'Пара в зимних свитерах у гирлянд',c:'💑 Любовь и пары',s:'праздник вдвоём',cvr:4,pr:'cozy festive couple in winter sweaters holding warm drinks, snow and garland bokeh, intimate warm atmosphere'},
-{n:'Чёрный Mercedes ночью в неоне',c:'🚗 Авто и люкс',s:'премиум и неон',cvr:7,pr:'man in a dark coat standing by a black Mercedes G-Class on a neon-lit night street, cinematic noir reflections, luxury mood'},
-{n:'Новогодний уют со снегом',c:'❄️ Зима и праздник',s:'девушка в шапке со снегом',cvr:10,pr:'cozy winter portrait of a girl in a fluffy fur hat with falling snow and warm festive lights, intimate warm atmosphere'},
-{n:'Торт с бенгальскими огнями',c:'🎂 День рождения',s:'искры праздника',cvr:8,pr:'birthday girl happily holding a cake with lit sparklers, warm celebratory glow, festive bokeh, joyful party atmosphere'},
-{n:'Праздничный всплеск радости',c:'🎂 День рождения',s:'торт и свечи',cvr:8,pr:'burst of colorful confetti and bokeh lights at a birthday party, bright happy colors, celebratory energy'},
-{n:'Сюрприз с подарками',c:'🎂 День рождения',s:'праздник',cvr:8,pr:'birthday surprise with sparklers and festive treat, bright pastel colors, festive mood'},
-{n:'Праздничный вечер в сиянии',c:'🎂 День рождения',s:'праздник',cvr:8,pr:'regal birthday portrait in a sparkling tiara, elegant ballroom background, soft glamour lighting'},
-{n:'Сладкий праздничный стол',c:'🎂 День рождения',s:'торт и свечи',cvr:8,pr:'delicate dessert table with cupcakes and sparklers, pastel tones, soft natural light, sweet celebration'},
-{n:'Премиум-авто в ночном неоне',c:'🚗 Авто и люкс',s:'чёрный Mercedes ночью',cvr:7,pr:'evening portrait near a premium car on a neon-lit city street, luxury lifestyle, cinematic reflections'},
-{n:'Девушка на яхте в белом',c:'🚗 Авто и люкс',s:'люкс и море',cvr:1,pr:'elegant portrait of a woman in a white blazer on a yacht deck, turquoise sea, soft bright light, luxury success mood'},
-{n:'Ключи от автомобиля мечты',c:'🚗 Авто и люкс',s:'девушка у авто',cvr:6,pr:'woman holding luxury car keys standing by a sports car at sunset, showroom glow, aspirational lifestyle shot'},
-{n:'Девушка у спорткара на закате',c:'🚗 Авто и люкс',s:'закат и авто',cvr:6,pr:'lifestyle portrait of a woman by a sports car at sunset, panoramic city view, exclusive architectural elegance'},
-{n:'Гоночный Mercedes ночью',c:'🚗 Авто и люкс',s:'премиум ночью',cvr:7,pr:'driver portrait near a black luxury SUV at night, dramatic neon light and cinematic reflections'},
-{n:'Двое на закате у моря',c:'💑 Любовь и пары',s:'закат вдвоём',cvr:5,pr:'romantic couple silhouetted at sunset by the sea, warm golden glow, gentle embrace, dreamy atmosphere'},
-{n:'Поцелуй в заснеженном парке',c:'💑 Любовь и пары',s:'нежность зимой',cvr:4,pr:'couple sharing a kiss in a snowy park, soft winter light, falling snowflakes, tender romantic mood'},
-{n:'Уютный вечер вдвоём',c:'💑 Любовь и пары',s:'праздник и уют',cvr:4,pr:'cozy couple evening by warm glowing garlands, blankets, gentle closeness, festive intimate mood'},
-{n:'Танец под луной на веранде',c:'💑 Любовь и пары',s:'пара на закате',cvr:5,pr:'couple dancing on a terrace under moonlight, warm golden glow, elegant romantic silhouette'},
-{n:'Свадебный момент в мягком свете',c:'💑 Любовь и пары',s:'пара на закате',cvr:5,pr:'romantic wedding couple in soft natural light, elegant attire, tender moment, timeless romance'},
-{n:'Пикник на двоих на закате',c:'💑 Любовь и пары',s:'романтика на траве',cvr:5,pr:'couple embracing by the sea at sunset, golden hour glow, carefree happiness, dreamy atmosphere'},
-{n:'Пара у моста вечером',c:'💑 Любовь и пары',s:'городская прогулка',cvr:5,pr:'couple embracing at warm evening light, golden glow, gentle connection, cinematic romance'},
-{n:'Парижское свидание у кофе',c:'💑 Любовь и пары',s:'город любви',cvr:3,pr:'a woman with coffee and croissant by an open window with Eiffel Tower view, soft daylight, chic and timeless Paris mood'},
-{n:'Деловой портрет уверенности',c:'💼 Бизнес и студии',s:'бизнес и студия',cvr:9,pr:'confident corporate portrait in an elegant suit, polished studio lighting, clean background, professional presence'},
-{n:'Женщина-лидер в деловом стиле',c:'💼 Бизнес и студии',s:'бизнес и студия',cvr:9,pr:'female executive portrait in a crisp business blazer, modern office setting, confident stance, editorial business light'},
-{n:'Портрет в стиле бизнес-леди',c:'💼 Бизнес и студии',s:'студийный портрет',cvr:9,pr:'sophisticated studio portrait with soft light, clean neutral background, thoughtful professional mood'},
-{n:'Студийная съёмка с боке',c:'💼 Бизнес и студии',s:'студийный портрет',cvr:9,pr:'polished studio portrait with soft bokeh background, rim lighting, crisp skin detail, high-end editorial quality'},
-{n:'Неоновый нуар в ночном городе',c:'🎬 Кино и ретро',s:'неон и дождь',cvr:2,pr:'dramatic noir portrait on a rainy neon street, deep shadows and cyan-magenta contrast, mysterious cinematic mood'},
-{n:'Киберпанк-дива ночного города',c:'🎬 Кино и ретро',s:'неоновый нуар',cvr:2,pr:'moody portrait under neon lights, night rain reflections, glamorous yet dark cinematic atmosphere'},
-{n:'Ретро-снимок на закате',c:'🎬 Кино и ретро',s:'винтаж и память',cvr:3,pr:'retro snapshot, warm sunset tones and cozy mood, nostalgic authentic vintage feel'},
-{n:'Джазовый вечер приглушённого света',c:'🎬 Кино и ретро',s:'неон и ночь',cvr:2,pr:'portrait in a smoky jazz club at night, moody neon lighting, vintage microphone, late-night nostalgic atmosphere'},
-{n:'3D-девушка в тёплом свитере',c:'🎨 Арт и 3D',s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale light'},
-{n:'Неоновый киберпанк-образ',c:'🎨 Арт и 3D',s:'неон и дождь',cvr:2,pr:'neon cyberpunk portrait, vivid futuristic city glow, magenta and cyan lights, electric atmosphere'},
-{n:'3D-анимация с большими глазами',c:'🎨 Арт и 3D',s:'3D и Pixar-стиль',cvr:0,pr:'Pixar/Disney-style 3D animation portrait, cartoonish girl with big eyes, warm cozy color palette'},
-{n:'3D-фэнтези в эльфийском свете',c:'🎨 Арт и 3D',s:'3D и Pixar-стиль',cvr:0,pr:'3D fantasy character render, ethereal dreamlike atmosphere, vibrant artistic color, stylized big-eyed look'}
+{n:'Зимнее селфи со снежинками',cats:['🔥 Популярные','❄️ Зима и праздник'],s:'девушка в шапке со снегом',cvr:10,pr:'candid close-up of a girl taking a winter selfie with falling snowflakes, cozy fur hat, soft pink-blue winter glow, natural skin texture, cinematic winter light'},
+{n:'Зимняя сказка вдвоём у гирлянд',cats:['❄️ Зима и праздник','💑 Любовь и пары'],s:'праздник вдвоём',cvr:4,pr:'festive couple in cozy winter sweaters by warm glowing garlands, snow and garland bokeh, intimate warm affectionate atmosphere'},
+{n:'Торт с бенгальскими огнями',cats:['🔥 Популярные','🎂 День рождения'],s:'искры праздника',cvr:8,pr:'birthday girl happily holding a cake with lit sparklers, warm celebratory glow, festive bokeh, joyful party atmosphere'},
+{n:'Спорткар на закате · Old Money',cats:['🚗 Авто и люкс'],s:'закат и спорткар',cvr:6,pr:'portrait of an elegant woman in a beige trench coat by a white luxury sports car at sunset, warm golden light, old money aesthetic, luxury mood'},
+{n:'У чёрного G-Class в ночном неоне',cats:['🔥 Популярные','🚗 Авто и люкс'],s:'премиум и неон',cvr:7,pr:'man in a dark coat standing by a black Mercedes G-Class on a neon-lit night street, cinematic noir reflections, premium luxury mood'},
+{n:'Люкс-отдых на белоснежной яхте',cats:['🚗 Авто и люкс'],s:'люкс на воде',cvr:1,pr:'glamorous portrait of a woman in white on a pristine white yacht deck, turquoise sea and sky, luxury summer lifestyle, bright editorial light'},
+{n:'Романтичная пара на закате у моря',cats:['🔥 Популярные','💑 Любовь и пары'],s:'закат вдвоём',cvr:5,pr:'romantic couple silhouetted at sunset by the sea, warm golden glow, gentle embrace, dreamy romantic atmosphere'},
+{n:'Деловой студийный портрет',cats:['💼 Бизнес и студии'],s:'бизнес и студия',cvr:9,pr:'confident corporate studio portrait in an elegant suit, polished studio lighting, clean neutral background, professional presence'},
+{n:'Ночной киберпанк в неоне',cats:['🎬 Кино и ретро'],s:'неон и дождь',cvr:2,pr:'dramatic neon city night portrait, cyberpunk look, rain reflections, magenta and cyan glow, dark cinematic vibe'},
+{n:'Утро в Париже у Эйфелевой башни',cats:['🎬 Кино и ретро'],s:'парижское утро',cvr:3,pr:'cozy Paris morning scene with a girl having coffee and croissant with Eiffel Tower view, soft natural daylight, chic timeless retro mood'},
+{n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'}
 ];
 
 var coverIdx = 0;
@@ -820,17 +791,17 @@ function catTag(cat){
 var CATALOG = [];
 var PAIR_COVER_COUNT = 11; // парные обложки: fallback на cover_*.jpg (cover_0..cover_10)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
-/* Индекс уникальной обложки для каждого стиля: каждый стиль привязан к той cover_X.jpg,
-   которая соответствует смыслу его названия и категории (поле cvr у стиля, 0..10). */
+/* Индекс уникальной обложки для каждого стиля: каждый стиль 1:1 привязан к своей cover_X.jpg
+   (cover_0..cover_10), с точным названием и списком категорий (cats). */
 function buildCatalog(){
   if(CATALOG.length) return;
-  var idx = 0;
-  CATALOG = STYLES50.map(function(s){
+  CATALOG = STYLES50.map(function(s, idx){
     var cIdx = (typeof s.cvr==='number') ? s.cvr : (idx % COVER_COUNT);
     var cover = coverUrl(cIdx), coverFb = cover;
-    var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, g:catGrad(s.c), sub:s.s, name:s.n, cat:catTag(s.c),
-               catF:s.c, prompt:s.pr, fav:false, id:'s'+idx};
-    idx++;
+    var cats = (s.cats && s.cats.length) ? s.cats.slice() : [];
+    var primary = cats[0] || '🎨 Арт и 3D';
+    var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, g:catGrad(primary), sub:s.s, name:s.n, cat:catTag(primary),
+               cats:cats, catF:primary, prompt:s.pr, fav:false, id:'s'+idx};
     return cur;
   });
 }
@@ -852,7 +823,7 @@ function applyFilter(){
   filtered = CATALOG.filter(function(t){
     if(curCat==='Избранное'){ if(favs.indexOf(t.id)<0) return false; }
     else if(curCat.indexOf('Все')!==-1){ /* показать всё */ }
-    else if(t.catF!==curCat) return false;
+    else if(!(t.cats && t.cats.indexOf(curCat)!==-1)) return false;
     if(curQ && (t.name.toLowerCase().indexOf(curQ)<0 && t.prompt.toLowerCase().indexOf(curQ)<0)) return false;
     return true;
   });
@@ -1176,7 +1147,7 @@ function renderCatRows(){
   if(!CATALOG.length) buildCatalog();
   var html='';
   CAT_ROWS.forEach(function(row){
-    var items=CATALOG.filter(function(t){ return t.catF===row.cat; });
+    var items=CATALOG.filter(function(t){ return t.cats && t.cats.indexOf(row.cat)!==-1; });
     if(!items.length) return;
     var cards=items.map(function(t,i){
       return '<div class="catCard" onclick="vibrateApp(\'light\');openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
