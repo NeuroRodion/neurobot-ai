@@ -321,21 +321,23 @@
   .catCard .cc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(4,7,15,.9) 0%,transparent 55%);pointer-events:none;}
   .catCard .cc-txt{position:absolute;left:8px;right:8px;bottom:8px;color:#fff;font-size:12px;font-weight:800;line-height:1.18;pointer-events:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 3px rgba(0,0,0,.5);}
 
-  /* Экран тарифов: карусель */
+  /* Экран тарифов: сетка 2×2 */
   .payToggle{display:flex;gap:4px;background:#0b1220;border:1px solid var(--bd);border-radius:12px;padding:3px;margin-bottom:16px;}
   .payToggle button{flex:1;border:none;background:transparent;border-radius:9px;padding:9px;font-size:13px;font-weight:700;color:#6f82aa;cursor:pointer;}
   .payToggle button.on{background:var(--navgrad);color:#fff;box-shadow:0 3px 10px rgba(14,165,233,.35);}
-  .tariffScroll{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 10px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
-  .tariffCard{flex:none;width:150px;border-radius:18px;padding:16px 14px;background:rgba(18,32,64,0.78);border:1px solid rgba(130,190,255,.2);box-shadow:var(--shadow);position:relative;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);}
-  .tariffCard.hot,.tariffCard.sel{border-color:transparent;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);box-shadow:0 0 0 1px rgba(253,230,138,.7),0 0 26px rgba(251,191,36,.45),0 8px 24px rgba(2,8,20,.5);}
-  .tariffCard .t-badge{position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);color:#090D16;font-size:10px;font-weight:800;padding:3px 9px;border-radius:999px;box-shadow:0 0 12px rgba(251,191,36,.5);}
-  .tariffCard .t-name{font-size:14px;font-weight:800;}
-  .tariffCard .t-stars{font-size:26px;font-weight:800;color:#38BDF8;margin:6px 0 2px;}
-  .tariffCard.hot .t-stars,.tariffCard .t-stars{color:#090D16;}
-  .tariffCard .t-stars small{font-size:12px;color:#6f82aa;}
-  .tariffCard.hot .t-stars small,.tariffCard .t-stars small{color:#6b4d00;}
-  .tariffCard .t-price{font-size:15px;font-weight:800;color:#090D16;}
-  .tariffCard .t-old{font-size:11px;color:#5c6c90;text-decoration:line-through;margin-left:4px;}
+  .tariffGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:2px 2px 8px;}
+  .tariffCard{position:relative;border-radius:18px;padding:16px 14px;background:rgba(22,38,74,0.92);border:1px solid rgba(147,197,253,0.25);box-shadow:var(--shadow);cursor:pointer;transition:transform .2s var(--spring),border-color .2s,box-shadow .2s;}
+  .tariffCard:active{transform:scale(.97);}
+  .tariffCard .t-name{font-size:13px;font-weight:800;color:#93C5FD;line-height:1.2;}
+  .tariffCard .t-stars{font-size:26px;font-weight:800;color:#FFFFFF;margin:6px 0 2px;}
+  .tariffCard .t-stars small{font-size:11px;color:#93C5FD;font-weight:600;}
+  .tariffCard .t-price{font-size:15px;font-weight:800;color:#FFFFFF;}
+  .tariffCard .t-old{font-size:11px;color:#93C5FD;text-decoration:line-through;margin-left:4px;}
+  .tariffCard .t-badge{position:absolute;top:-8px;right:8px;background:rgba(251,191,36,.18);border:1px solid rgba(251,191,36,.55);color:#FFD97A;font-size:9px;font-weight:800;letter-spacing:.4px;padding:3px 8px;border-radius:999px;}
+  .tariffCard .sel-badge{display:none;}
+  .tariffCard.sel{border:2px solid #FBBF24;background:linear-gradient(135deg,rgba(43,107,243,.25),rgba(22,38,74,0.92));box-shadow:0 0 0 1px rgba(251,191,36,.5),0 0 26px rgba(251,191,36,.4),var(--shadow);}
+  .tariffCard.sel .sel-badge{display:inline-block;position:absolute;top:-9px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);color:#090D16;font-size:9px;font-weight:800;padding:3px 9px;border-radius:999px;box-shadow:0 0 12px rgba(251,191,36,.5);white-space:nowrap;letter-spacing:.3px;}
+  .tariffCard.sel .t-badge{display:none;}
   .pg-card{pointer-events:none;}
   /* ===== Мгновенная отзывчивость касаний ===== */
   button, .tab, .modeBtn, .catCard, .tr, .tariffCard, .chip, .row, .seeAll{
@@ -429,12 +431,12 @@
 <div class="panel page hidden" id="pg-tariffs">
   <div class="h2">💎 Тарифы NeuroBot</div>
   <div class="subtitle">Оплата пакетов генераций в рублях через ЮKassa.</div>
-  <div class="tariffScroll" id="tariffScroll"></div>
+  <div class="tariffGrid" id="tariffScroll"></div>
   <label style="display:flex;align-items:flex-start;gap:8px;margin:14px 2px 2px;font-size:12.5px;line-height:1.45;color:var(--txt,#aebbd6);cursor:pointer;">
     <input type="checkbox" id="agreeOffer" checked style="width:18px;height:18px;flex:0 0 auto;margin-top:1px;accent-color:#2f7bff;"/>
     <span>Я согласен с условиями <a href="javascript:void(0)" onclick="openRules()" style="color:#5aa2ff;text-decoration:underline;">Публичной оферты</a> и <a href="javascript:void(0)" onclick="openRules()" style="color:#5aa2ff;text-decoration:underline;">Политикой обработки ПДн</a></span>
   </label>
-  <button class="big" style="margin-top:10px;" onclick="paySelected()">💳 Оплатить через ЮKassa</button>
+  <button class="big" id="payBtn" style="margin-top:10px;" onclick="paySelected()">💳 Оплатить 449 ₽ через ЮKassa</button>
 </div>
 
 <!-- ===== Экран: История ===== -->
@@ -1479,12 +1481,22 @@ var TARIFFS=[
 function renderTariffScroll(){
   var el=document.getElementById('tariffScroll'); if(!el) return;
   el.innerHTML=TARIFFS.map(function(t,i){
-    return '<div class="tariffCard'+(t.hot?' hot':'')+(i===selTariff?' sel':'')+'" onclick="selTariff='+i+';renderTariffScroll()">'+
+    return '<div class="tariffCard'+(i===selTariff?' sel':'')+'" onclick="selectTariff('+i+')">'+
+      (i===selTariff?'<div class="sel-badge">✓ ВЫБРАНО</div>':'')+
       (t.hot?'<div class="t-badge">ХИТ</div>':'')+
       '<div class="t-name">'+t.name+'</div><div class="t-stars">'+t.stars+' ✦<small> пакет</small></div>'+
       '<div class="t-price">'+t.rub+' ₽</div>'+
       '</div>';
   }).join('');
+  var btn=document.getElementById('payBtn');
+  if(btn){
+    var t=TARIFFS[selTariff]||TARIFFS[0];
+    btn.textContent='💳 Оплатить '+t.rub+' ₽ через ЮKassa';
+  }
+}
+function selectTariff(i){
+  selTariff=i;
+  renderTariffScroll();
 }
 function paySelected(){
   var agree=document.getElementById('agreeOffer');
