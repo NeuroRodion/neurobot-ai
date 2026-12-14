@@ -1149,9 +1149,11 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
             except Exception:
                 err = {}
             err_text = err.get("description") or err.get("code") or resp.text
+            logger.info("[YOOKASSA_RESP] status=%s body=%s", resp.status_code, err)
             logger.error("ЮKassa create payment error %s: %s", resp.status_code, err)
             return {"error": err_text or f"HTTP {resp.status_code}"}
         data = resp.json()
+        logger.info("[YOOKASSA_RESP] status=%s body=%s", resp.status_code, data)
         with db() as conn:
             conn.execute("INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) "
                          "VALUES (?, ?, ?, ?, 'pending', ?)",
@@ -2511,6 +2513,8 @@ async def _api_webapp_pay(request):
             get_val = await request.json()
         except Exception:
             get_val = {}
+    logger.info("[WEBAPP_PAY] path=%s method=%s query=%s body=%s",
+                request.path, request.method, dict(q), get_val)
 
     def _p(*keys, source=None):
         for k in keys:
@@ -3537,6 +3541,8 @@ async def _start_yookassa_server():
         app.router.add_get("/api/webapp_status", _api_webapp_status)
         app.router.add_post("/api/webapp_pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_pay", _api_webapp_pay)
+        app.router.add_post("/api/pay", _api_webapp_pay)
+        app.router.add_get("/api/pay", _api_webapp_pay)
         app.router.add_get("/api/webapp_profile", _api_webapp_profile)
         app.router.add_post("/api/webapp_edit_photo", _api_webapp_edit_photo)
         app.router.add_post("/api/webapp_bonus", _api_webapp_bonus)

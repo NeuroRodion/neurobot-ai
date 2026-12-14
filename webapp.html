@@ -848,8 +848,23 @@ try{
   var __realUser = getTelegramUser();
   if(__realUser && __realUser.id){ T_USER = Object.assign({}, T_USER, __realUser); }
 }catch(e){}
-/* User_id, который гарантированно не пустой и не 0 */
-function uidNum(){ return Number(T_USER && T_USER.id ? T_USER.id : 0) || 0; }
+/* User_id, который гарантированно не пустой и не 0.
+   Если Telegram не передал user.id (uidNum()==0), генерируем и сохраняем в
+   localStorage резервный числовой ID, чтобы запросы НИКОГДА не уходили с user_id=0. */
+function uidNum(){
+  var real = Number(T_USER && T_USER.id ? T_USER.id : 0) || 0;
+  if(real) return real;
+  try{
+    var fb = localStorage.getItem('nb_anon_uid');
+    if(!fb){
+      fb = String(900000000 + Math.floor(Math.random()*99999999));
+      localStorage.setItem('nb_anon_uid', fb);
+    }
+    var n = Number(fb) || 0;
+    if(n) return n;
+  }catch(e){}
+  return 0;
+}
 /* Сырая строка initData — нужна для заголовка X-Telegram-Init-Data на сервере. */
 function tgInitData(){
   try{
@@ -1783,8 +1798,9 @@ function pay(item){
     method:'POST',
     headers:tgJsonHeaders(),
     body:JSON.stringify({ user_id: Number(uid), pack: selectedPack, first_name:(T_USER.first_name||''), username:(T_USER.username||'') })
-  }).then(function(r){return r.json();}).then(function(j){
-    if(j.confirmation_url){
+  }).then(function(r){return r.json().catch(function(){return null;}).then(function(j){
+    // Ловим и JSON, и не-JSON ответ (например, HTML от прокси/nginx) — показываем реальную причину.
+    if(j && j.confirmation_url){
       document.getElementById('payrow').style.display='flex';
       var lk=document.getElementById('paylink'); lk.textContent='💳 Открыть оплату ('+(j.amount||'')+' ₽) — ЮKassa'; lk.href=j.confirmation_url;
       // Открываем оплату средствами Telegram Mini App, с резервом на переход по ссылке.
@@ -1793,10 +1809,12 @@ function pay(item){
         else{ window.location.href=j.confirmation_url; }
       }catch(e){ window.location.href=j.confirmation_url; }
     }
-    else if(j.ok === false && j.error){ showToast(j.error); }
-    else if(j.error){ showToast(j.error); }
-    else{ showToast('Оплата недоступна. Напиши в чат бота.'); }
-  }).catch(function(){ showToast('Ошибка оплаты. Напиши в чат бота.'); });
+    else if(j && j.error){ showToast(String(j.error)); }
+    else{ showToast('Сервер не вернул ссылку на оплату (HTTP ' + r.status + '). Попробуй ещё раз или напиши в чат бота.'); }
+  });}).catch(function(err){
+    console.error('WebApp pay error:', err);
+    showToast((err && err.message) ? ('Ошибка сети: ' + err.message) : 'Ошибка оплаты. Напиши в чат бота.');
+  });
 }
 function showToast(msg){
   try{
