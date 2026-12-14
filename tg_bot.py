@@ -19,6 +19,12 @@ from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
 
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.filters import CommandStart, Command
+from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, BotCommand,
+                           InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
+                           ContentType, ReplyKeyboardRemove, WebAppInfo, MenuButtonWebApp)
+
 import httpx
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -1119,12 +1125,6 @@ async def _send_admin(text: str) -> None:
 
 
 # ============================== AIOGRAM: КЛАВИАТУРЫ ==============================
-from aiogram import Bot, Dispatcher, F, Router
-from aiogram.filters import CommandStart, Command
-from aiogram.types import (Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, BotCommand,
-                           InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, BufferedInputFile,
-                           ContentType, ReplyKeyboardRemove, WebAppInfo, MenuButtonWebApp)
-
 _router = Router()
 
 
