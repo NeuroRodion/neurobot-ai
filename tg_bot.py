@@ -1116,72 +1116,41 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
     Возвращает dict: {"confirmation_url": str, "payment_id": str} при успехе,
     либо {"error": "Текст ошибки"} при неудаче.
 
-    Магазин ЮKassa (1554195) по настройкам требует чек, поэтому сначала запрос
-    отправляется С ПОЛНЫМ блоком receipt (54-ФЗ). Если ЮKassa всё же вернёт
-    ошибку на чек — платёж автоматически повторяется БЕЗ receipt. Любая ошибка
-    возвращается клиенту с точным текстом (description/code) ответа API.
+    Владелец — самозанятый: чеки (54-ФЗ) формируются через интеграцию «Мой налог»,
+    поэтому блок receipt в платёж НЕ передаётся (ЮKassa отклоняет запрос с этим полем).
+    Отправляется чистый валидный payload. Точный текст ошибки (description/code)
+    возвращается клиенту в поле "error".
     """
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
         return {"error": "Ключи ЮKassa не заданы в настройках Bothost"}
     auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
     headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
+    pack_id = item_type
+    gens = _pack_coins(pack_id)
     payload = {
         "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
-        "confirmation": {"type": "redirect", "return_url": f"{PUBLIC_URL.rstrip('/')}/tg_success"},
         "capture": True,
-        "description": description,
-        "metadata": {"user_id": str(user_id), "item_type": item_type, "source": "tg"},
+        "confirmation": {
+            "type": "redirect",
+            "return_url": os.getenv("PUBLIC_URL", "https://t.me").strip(),
+        },
+        "description": f"NeuroBot AI: пакет {gens} генераций (user {user_id})",
+        "metadata": {"user_id": str(user_id), "pack": str(pack_id), "gens": str(gens)},
     }
-    # Полный блок чека (54-ФЗ) — обязателен для магазина ЮKassa 1554195.
-    gens = _pack_coins(item_type)
-    receipt_payload = dict(payload)
-    receipt_payload["receipt"] = {
-        "customer": {"email": os.getenv("RECEIPT_FALLBACK_EMAIL", "receipts@neurobot-ai.ru")},
-        "items": [{
-            "description": f"Пакет {gens} генераций NeuroBot AI",
-            "quantity": "1.00",
-            "amount": {"value": f"{amount:.2f}", "currency": "RUB"},
-            "vat_code": 1,
-            "payment_mode": "full_prepayment",
-            "payment_subject": "service",
-        }],
-    }
-
-    async def _post(data):
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            return await client.post(
-                "https://api.yookassa.ru/v3/payments",
-                auth=auth, headers=headers, json=data)
-
-    def _err_message(err_data, status_code):
-        return (err_data.get("description") or err_data.get("code")
-                or err_data.get("message") or err_data.get("raw")
-                or f"HTTP {status_code}")
 
     try:
-        # 1) Сначала с полным чекоем.
-        resp = await _post(receipt_payload)
-        if resp.status_code >= 400:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                "https://api.yookassa.ru/v3/payments",
+                auth=auth, headers=headers, json=payload)
+        if resp.status_code != 200:
             try:
-                err_data = resp.json()
+                err = resp.json()
             except Exception:
-                err_data = {"raw": resp.text}
-            logger.error("ЮKassa create payment (with receipt) error %s: %s",
-                         resp.status_code, err_data)
-            # 2) Не вышло с чеком — пробуем без него.
-            resp2 = await _post(payload)
-            if resp2.status_code >= 400:
-                try:
-                    err_data2 = resp2.json()
-                except Exception:
-                    err_data2 = {"raw": resp2.text}
-                logger.error("ЮKassa create payment (no receipt) error %s: %s",
-                             resp2.status_code, err_data2)
-                # Возвращаем точный текст ответа ЮKassa (сначала ошибку с чекоем,
-                # т.к. ретрай произошёл из-за него; иначе первую).
-                return {"error": _err_message(err_data, resp.status_code),
-                        "detail": _err_message(err_data2, resp2.status_code)}
-            resp = resp2
+                err = {}
+            err_text = err.get("description") or err.get("code") or resp.text
+            logger.error("ЮKassa create payment error %s: %s", resp.status_code, err)
+            return {"error": err_text or f"HTTP {resp.status_code}"}
         data = resp.json()
         with db() as conn:
             conn.execute("INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) "
@@ -2583,11 +2552,10 @@ async def _api_webapp_pay(request):
             return web.json_response({"ok": True, "confirmation_url": result["confirmation_url"],
                                       "amount": price, "item": norm_item})
         # ЮKassa вернула ошибку — возвращаем точный text (description/code) из
-        # ответа API, а не общую фразу, и логируем весь ответ в консоль.
+        # ответа API прямо в поле "error", чтобы его сразу было видно в Mini App.
         error = result.get("error") or "Оплата недоступна."
         logger.error("ЮKassa webapp_pay error (user=%s item=%s): %s", user_id, norm_item, error)
-        return web.json_response({"ok": False, "error": f"ЮKassa: {error}",
-                                  "detail": result.get("detail") or error})
+        return web.json_response({"ok": False, "error": error})
     return web.json_response(
         {"ok": False, "error": "Не передан user_id и/или неизвестный тариф.",
          "p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
