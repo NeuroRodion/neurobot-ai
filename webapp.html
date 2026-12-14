@@ -274,6 +274,24 @@
   .orb-wrap .orb-tag{font-size:14px;font-weight:800;color:#EAF2FF;}
   .orb-wrap .orb-sub{font-size:11.5px;color:#6f82aa;}
 
+  /* ===== Большая верхняя 3D-сфера с названием и строкой ввода внутри ===== */
+  .heroOrb{position:relative;width:min(360px,88vw);aspect-ratio:1/1;margin:2px auto 10px;border-radius:50%;
+    background:radial-gradient(circle at 32% 28%,rgba(56,189,248,.98),rgba(14,165,233,.72) 28%,rgba(37,99,235,.88) 52%,rgba(2,132,199,.96) 78%,#0284C7 100%);
+    box-shadow:inset 0 0 40px rgba(56,189,248,.7),0 0 70px rgba(14,165,233,.6);
+    overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:0 34px;}
+  .heroOrb::before,.heroOrb::after{content:'';position:absolute;border-radius:50%;mix-blend-mode:screen;filter:blur(2px);}
+  .heroOrb::before{top:-18%;left:-12%;width:70%;height:70%;background:linear-gradient(135deg,rgba(255,255,255,.55),transparent 60%);animation:orbGlint 5s ease-in-out infinite;z-index:1;}
+  .heroOrb::after{inset:0;background:
+      repeating-linear-gradient(0deg,transparent 0 18px,rgba(56,189,248,.32) 18px 19px),
+      repeating-linear-gradient(90deg,transparent 0 22px,rgba(56,189,248,.26) 22px 23px);
+    animation:orbFlow 8s linear infinite;z-index:1;}
+  .heroOrb .orbCore{position:absolute;inset:26%;border-radius:50%;
+    background:radial-gradient(circle at 50% 50%,#7dd3fc,#2563EB 55%,#0284C7 90%);animation:orbPulse 3.2s ease-in-out infinite;opacity:.4;z-index:1;}
+  .heroTitle{position:relative;z-index:4;font-size:27px;font-weight:900;text-align:center;color:#EAF2FF;letter-spacing:.5px;line-height:1.1;
+    text-shadow:0 0 12px rgba(56,189,248,.95),0 0 26px rgba(14,165,233,.8),0 0 46px rgba(14,165,233,.5);}
+  .heroTitle small{display:block;font-size:12px;font-weight:600;color:#cfe5ff;margin-top:5px;text-align:center;text-shadow:0 0 10px rgba(56,189,248,.6);}
+  .heroOrb .inputBar{position:relative;top:auto;z-index:5;width:100%;max-width:300px;}
+
   /* 4 капсульные кнопки главного экрана (2 ряда по 2) */
   .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0 12px;}
   .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;height:40px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;padding:0 12px;}
@@ -357,8 +375,9 @@
 
 <!-- ===== Экран: Что создадим сегодня? ===== -->
 <div class="panel page" id="pg-create">
-  <div class="createCard">
-    <div class="orb orb-sm"><div class="orbCore"></div></div>
+  <div class="heroOrb">
+    <div class="orbCore"></div>
+    <div class="heroTitle">NeuroBot AI<small>Фото • Ассистент • Улучшение</small></div>
     <div class="inputBar">
       <button class="addBtn" onclick="document.getElementById('home_photo').click()">+</button>
       <input id="homeInput" placeholder="Ваш запрос ассистенту" autocomplete="off"/>
@@ -777,7 +796,7 @@ var STYLES50 = [
 ];
 
 var coverIdx = 0;
-var COVER_COUNT = 40; // 40 уникальных обложек cover_0.jpg ... cover_39.jpg (Shedevrum)
+var COVER_COUNT = 11; // 11 уникальных обложек cover_0.jpg ... cover_10.jpg (Shedevrum)
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
@@ -797,17 +816,14 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
-var PAIR_COVER_COUNT = 5; // число доступных парных обложек pair_0..4.jpg (fallback на cover_*.jpg)
+var PAIR_COVER_COUNT = 11; // парные обложки: fallback на cover_*.jpg (cover_0..cover_10)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
-/* Индекс уникальной обложки для каждого стиля: у пар — отдельная пара pair_*, остальным — cover_0..cover_39 каждому своя */
+/* Индекс уникальной обложки для каждого стиля: всем стилям назначаем cover_0..cover_10 */
 function buildCatalog(){
   if(CATALOG.length) return;
   var idx = 0;
   CATALOG = STYLES50.map(function(s){
-    var isPair = (s.c==='💑 Любовь и пары');
-    var cover, coverFb;
-    if(isPair){ var p = pairCoverIdx(idx); cover = '/static/custom_covers/pair_' + p + '.jpg'; coverFb = coverUrl(idx); }
-    else { cover = coverUrl(idx); coverFb = cover; }
+    var cover = coverUrl(idx), coverFb = cover;
     idx++;
     return {icon:s.i||'', cover:cover, coverFb:coverFb, g:catGrad(s.c), sub:s.s, name:s.n, cat:catTag(s.c),
             catF:s.c, prompt:s.pr, fav:false, id:'s'+(idx-1)};
