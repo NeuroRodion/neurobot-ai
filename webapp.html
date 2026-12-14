@@ -494,7 +494,7 @@
 
   <!-- Админ-панель загрузки обложек (только для владельца) -->
   <div id="adminCoverBtn" style="display:none;margin-bottom:11px;">
-    <button class="adminCoverBtn" onclick="openAdminCovers()">👑 Админ-панель: Загрузить обложки</button>
+    <button class="adminCoverBtn" onclick="openAdminCovers()">👑 Загрузить свои обложки</button>
   </div>
 
   <!-- Строки профиля -->
@@ -586,7 +586,7 @@
   <div class="sheet">
     <span class="backlink" onclick="document.getElementById('adminCoversModal').classList.remove('open')">← Назад</span>
     <div class="h2" style="margin-top:0;">👑 Админ-панель: Обложки</div>
-    <div class="subtitle">Выберите карточку, загрузите фото — оно станет обложкой тренда.</div>
+    <div class="subtitle">Выберите слот cover_0..cover_49, загрузите фото — оно станет обложкой тренда.</div>
     <div class="adminCoversGrid" id="adminCoversGrid"></div>
     <div class="field" style="margin-top:14px;"><label>Текущий слот</label><input class="inp" id="adminSlot" readonly value="#1"/></div>
     <div class="uploadZone" id="adminCoverZone" onclick="document.getElementById('adminCoverFile').click()">
@@ -764,7 +764,7 @@ var HEROES = [
   {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
-/* ===== Каталог карточек: 19 уникальных стилей, по 1 карточке на обложку cover_0..cover_18 ===== */
+/* ===== Каталог карточек: 50 уникальных стилей, по 1 карточке на обложку cover_0..cover_49 ===== */
 var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
 var STYLES50 = [
 {n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
@@ -779,17 +779,48 @@ var STYLES50 = [
 {n:'Деловой студийный портрет',cats:['💼 Бизнес и студии'],s:'бизнес и студия',cvr:9,pr:'confident corporate studio portrait in an elegant suit, polished studio lighting, clean neutral background, professional presence'},
 {n:'Зимнее селфи со снежинками',cats:['🔥 Популярные','❄️ Зима и праздник'],s:'девушка в шапке со снегом',cvr:10,pr:'candid close-up of a girl taking a winter selfie with falling snowflakes, cozy fur hat, soft pink-blue winter glow, natural skin texture, cinematic winter light'},
 {n:'Аниме-закат на крыше',cats:['🎨 Арт и 3D'],s:'аниме и закат',cvr:11,pr:'anime girl standing on a rooftop watching a pink-orange sunset over a city skyline, dramatic clouds and warm pinks, dreamy anime illustration mood'},
-{n:'3D-персонаж в стиле Pixar',cats:['🎨 Арт и 3D'],s:'3D и уют',cvr:12,pr:'3D Pixar-style character in a cozy scene, big expressive eyes, warm fairytale friendly light, soft pastel tones'},
-{n:'Чёрно-белый ретро-глянец',cats:['🎬 Кино и ретро'],s:'ч/б глянец',cvr:13,pr:'black-and-white retro glamour portrait, classic Hollywood styling, soft studio light, timeless editorial elegance'},
-{n:'Ночной кадр на плёнку 90-х',cats:['🎬 Кино и ретро'],s:'ночь и плёнка',cvr:14,pr:'vintage 90s film look night shot, grainy analog texture, warm street glow, nostalgic retro mood'},
-{n:'Бизнес-образ Old Money с кофе',cats:['💼 Бизнес и студии'],s:'бизнес и стиль',cvr:15,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
-{n:'Мужской портрет в стиле GQ',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:16,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
-{n:'Вечерний гламур в золотых шарах',cats:['🎂 День рождения'],s:'гламур и праздник',cvr:17,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
-{n:'Праздничный торт и огни',cats:['🎂 День рождения'],s:'торт и огни',cvr:18,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'}
+{n:'Акварельная зимняя иллюстрация',cats:['🎨 Арт и 3D'],s:'акварель и зима',cvr:12,pr:'soft watercolor illustration of a snowy winter town at dusk, a girl in a scarf walking under glowing lamplights, gentle pastel wash, cozy storybook art mood'},
+{n:'Милая 3D-девушка в снегу',cats:['🎨 Арт и 3D'],s:'3D и уют',cvr:13,pr:'cute 3D render of a young woman in a cozy coat standing in falling snow, warm winter glow, big friendly eyes, soft pastel Pixar-like mood'},
+{n:'Сказочный замок в небе',cats:['🎨 Арт и 3D'],s:'фэнтези и замок',cvr:14,pr:'fairy-tale floating castle above pink clouds at sunrise, warm golden light, airship silhouette, magical dreamy fantasy illustration mood'},
+{n:'Портрет в стиле поп-арт',cats:['🎨 Арт и 3D'],s:'поп-арт и цвет',cvr:15,pr:'vibrant pop-art portrait of a woman with bold color blocks, halftone dots, bright red and cyan, graphic retro poster mood'},
+{n:'Чёрно-белый ретро-глянец',cats:['🎬 Кино и ретро'],s:'ч/б глянец',cvr:16,pr:'black-and-white retro glamour portrait, classic Hollywood styling, soft studio light, timeless editorial elegance'},
+{n:'Ночной кадр на плёнку 90-х',cats:['🎬 Кино и ретро'],s:'ночь и плёнка',cvr:17,pr:'vintage 90s film look night shot, grainy analog texture, warm street glow, nostalgic retro mood'},
+{n:'Винтажный кадр 60-х годов',cats:['🎬 Кино и ретро'],s:'винтаж 60-х',cvr:18,pr:'vintage 1960s film photograph, faded Kodak colors, woman by a classic car at golden hour, retro fashion, nostalgic analog mood'},
+{n:'Классический нуар в дожде',cats:['🎬 Кино и ретро'],s:'нуар и дождь',cvr:19,pr:'classic noir scene of a man in a long coat under a streetlamp in the rain, dramatic shadows, black-and-white cinematic mood'},
+{n:'Кинематографичный рассвет в городе',cats:['🎬 Кино и ретро'],s:'рассвет и кино',cvr:20,pr:'cinematic city sunrise with a silhouetted figure on a rooftop, warm orange haze over skyline, film frame composition, epic mood'},
+{n:'Успешная CEO в офисном лофте',cats:['💼 Бизнес и студии'],s:'CEO и лофт',cvr:21,pr:'confident businesswoman in a tailored suit standing in a modern industrial loft office, bright windows, polished professional editorial mood'},
+{n:'Бизнес-образ Old Money с кофе',cats:['💼 Бизнес и студии'],s:'бизнес и стиль',cvr:22,pr:'confident businesswoman in a stylish beige suit holding a coffee cup in front of modern glass office building, bright daylight, professional corporate mood'},
+{n:'Мужской портрет в стиле GQ',cats:['💼 Бизнес и студии'],s:'деловой образ',cvr:23,pr:'professional young man in a dark blue business suit with a pocket square, elegant tie-free look, bright studio interior, polished corporate presence'},
+{n:'Деловая пара за переговорами',cats:['💼 Бизнес и студии'],s:'бизнес и команда',cvr:24,pr:'professional man and woman collaborating at a glass conference table, modern office interior, natural light, confident corporate mood'},
+{n:'Портрет на фоне небоскрёбов',cats:['💼 Бизнес и студии'],s:'город и карьера',cvr:25,pr:'corporate portrait of a young professional against a glass skyscraper at blue hour, elegant business suit, upward city perspective, ambitious mood'},
+{n:'Частный джет над облаками',cats:['🚗 Авто и люкс'],s:'джет и небо',cvr:26,pr:'private jet flying above a sea of white clouds at sunset, warm golden light on fuselage, luxurious travel lifestyle, aspirational mood'},
+{n:'Ночной спортбайк в неоне',cats:['🚗 Авто и люкс'],s:'байк и неон',cvr:27,pr:'sleek sport motorcycle at night on a neon-lit street, cyan and magenta reflections on wet asphalt, premium urban mood'},
+{n:'Кабриолет на трассе заката',cats:['🚗 Авто и люкс'],s:'кабриолет и закат',cvr:28,pr:'open-top luxury convertible driving on a coastal road at sunset, warm orange sky, elegant driver, free-spirit luxury mood'},
+{n:'Элегантный лимузин у отеля',cats:['🚗 Авто и люкс'],s:'лимузин и отель',cvr:29,pr:'long elegant black limousine waiting in front of a grand luxury hotel at dusk, warm golden lights, refined premium mood'},
+{n:'Prestige на фоне небоскрёба',cats:['🚗 Авто и люкс'],s:'премиум и город',cvr:30,pr:'luxury sedan parked by a reflective glass skyscraper at twilight, city lights bokeh, high-end automotive lifestyle, dark premium mood'},
+{n:'Вечерний гламур в золотых шарах',cats:['🎂 День рождения'],s:'гламур и праздник',cvr:31,pr:'glamorous woman in a shimmering gold evening dress against black bokeh with gold and silver balloons, celebration night, festive sparkling mood'},
+{n:'Праздничный торт и огни',cats:['🎂 День рождения'],s:'торт и огни',cvr:32,pr:'young man holding lit sparklers next to a birthday cake with candles, warm festive glow, joyful celebration party mood'},
+{n:'Именинница с воздушными шарами',cats:['🎂 День рождения'],s:'шары и праздник',cvr:33,pr:'birthday girl holding a bouquet of pastel balloons, confetti falling, warm celebratory bokeh lights, joyful festive mood'},
+{n:'Праздничная фотосессия на вечеринке',cats:['🎂 День рождения'],s:'вечеринка и свет',cvr:34,pr:'festive birthday photoshoot at a party with string lights and colorful bokeh, laughing friends, warm party atmosphere, candid celebration mood'},
+{n:'Торт с надписью и свечами',cats:['🎂 День рождения'],s:'свечи и слова',cvr:35,pr:'elegant birthday cake with glowing numbered candles and a festive table setting, shallow depth of field, warm golden bokeh, joyful close-up mood'},
+{n:'Осенняя прогулка вдвоём',cats:['💑 Любовь и пары'],s:'осень вдвоём',cvr:36,pr:'romantic couple walking on an autumn park path under golden maple leaves, warm afternoon light, cozy knitwear, tender affectionate mood'},
+{n:'Зимняя прогулка влюблённых',cats:['💑 Любовь и пары'],s:'зима вдвоём',cvr:37,pr:'couple in love walking through a snowy park by warm glowing lanterns, falling snow, cozy winter coats, romantic intimate mood'},
+{n:'Пара в белых рубашках на закате',cats:['💑 Любовь и пары'],s:'закат и стиль',cvr:38,pr:'elegant couple in crisp white shirts standing close at golden sunset, clean minimal background, soft warm glow, fashion editorial mood'},
+{n:'Поцелуй под дождём',cats:['💑 Любовь и пары'],s:'дождь и нежность',cvr:39,pr:'cinematic couple sharing a kiss under rain at night, glowing shop lights and wet street reflections, deep emotional romantic mood'},
+{n:'Свидание с видом на город',cats:['💑 Любовь и пары'],s:'город и свидание',cvr:40,pr:'couple on a dinner date at a rooftop restaurant overlooking a glittering city at night, candlelit table, distant lights bokeh, romantic mood'},
+{n:'Зимний вечер в пальто',cats:['❄️ Зима и праздник'],s:'пальто и снег',cvr:41,pr:'young woman in an elegant winter coat walking through softly falling snow at dusk, warm street lights, cozy festive atmosphere, cinematic winter portrait'},
+{n:'Снежный вечер у окон с огоньками',cats:['❄️ Зима и праздник'],s:'снег и окна',cvr:42,pr:'cozy winter evening scene by warmly lit windows with falling snow outside, glowing garlands, hot cocoa mug, intimate festive mood'},
+{n:'Девушка на лыжах на закате',cats:['❄️ Зима и праздник'],s:'лыжи и закат',cvr:43,pr:'young woman skier on a snowy alpine slope at golden sunset, warm pink-orange light on snow, energetic winter sport mood'},
+{n:'Каток и тёплые огни',cats:['❄️ Зима и праздник'],s:'каток и огни',cvr:44,pr:'festive ice skating rink at night with warm string lights and falling snow, people skating, fairytale winter atmosphere'},
+{n:'Новогодняя ёлка и подарки',cats:['❄️ Зима и праздник'],s:'ёлка и подарки',cvr:45,pr:'cozy living room with a decorated Christmas tree, glowing lights and wrapped gifts, warm golden bokeh, joyful holiday mood'},
+{n:'Снеговик в свете гирлянд',cats:['❄️ Зима и праздник'],s:'снеговик и свет',cvr:46,pr:'playful snowman in a snowy yard glowing under warm holiday garlands, sparkling snow, cheerful winter night mood'},
+{n:'Ретро-пленочный снимок друзей',cats:['🎬 Кино и ретро'],s:'плёнка и друзья',cvr:47,pr:'candid 35mm film snapshot of a group of friends laughing at sunset, grainy analog texture, warm faded colors, nostalgic retro mood'},
+{n:'Старый Голливуд на плёнке',cats:['🎬 Кино и ретро'],s:'Голливуд и классика',cvr:48,pr:'classic old-Hollywood style portrait with soft key lighting, elegant retro hairdo, warm film grain, timeless cinematic glamour'},
+{n:'Гоночный болид в треке',cats:['🚗 Авто и люкс'],s:'гонки и спид',cvr:49,pr:'high-performance racing car at speed on a track, motion blur, dramatic track lights, adrenaline-filled premium motorsport mood'}
 ];
 
 var coverIdx = 0;
-var COVER_COUNT = 11; // 11 обложек cover_0.jpg .. cover_10.jpg (cover_11..18 не загружены)
+var COVER_COUNT = 50; // 50 обложек cover_0.jpg .. cover_49.jpg
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
@@ -809,7 +840,7 @@ function catTag(cat){
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
-var PAIR_COVER_COUNT = 11; // парные обложки: fallback на cover_*.jpg (cover_0..cover_10)
+var PAIR_COVER_COUNT = 50; // парные обложки: fallback на cover_*.jpg (cover_0..cover_49)
 function pairCoverIdx(i){ return i % PAIR_COVER_COUNT; }
 /* Индекс уникальной обложки для каждого стиля: каждый стиль 1:1 привязан к своей cover_X.jpg
    (cover_0..cover_10), с точным названием и списком категорий (cats). */
@@ -825,7 +856,9 @@ function buildCatalog(){
     return cur;
   });
 }
-function coverAttr(t){ return 'src="'+t.cover+'" onerror="this.onerror=null;this.src=\''+t.coverFb+'\'"'; }
+/* Жёсткое правило: при ошибке загрузки обложки карточка физически удаляется из
+   ленты (никаких запасных/дублирующих fallback-картинок cover_0). */
+function coverAttr(t){ return 'src="'+t.cover+'" onerror="this.closest(\'.tr\')?this.closest(\'.tr\').remove():this.remove()"'; }
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
@@ -853,7 +886,15 @@ function renderGrid(){
   var g=document.getElementById('trendGrid'); g.innerHTML='';
   var favs=getFavs();
   var slice=filtered.slice(0, shown);
+  /* Железная защита от дублей фото: одна и та же обложка не может появиться в
+     категории дважды. Set уже показанных cvr, лишние карточки пропускаем. */
+  var seenCvr=new Set();
   slice.forEach(function(t){
+    var cvr=(typeof t.cvr==='number')?t.cvr:null;
+    if(cvr!==null){
+      if(seenCvr.has(cvr)) return;
+      seenCvr.add(cvr);
+    }
     var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
     c.onclick=function(){ vibrateApp('light'); openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
@@ -1424,20 +1465,20 @@ function expandApp(){ try{ if(tg){ tg.expand(); tg.requestFullscreen && tg.reque
 /* ======== Админ-панель обложек (только владелец) ======== */
 var __adminSlot = 1, __adminFile = null, __adminPrev = null;
 function openAdminCovers(){
-  __adminSlot = 1; __adminFile = null; __adminPrev = null;
+  __adminSlot = 0; __adminFile = null; __adminPrev = null;
   document.getElementById('adminCoverFile').value='';
   var pz=document.getElementById('adminCoverZone');
   pz.classList.remove('hasImg'); pz.innerHTML='<div class="uzttl">🖼 Выберите фото обложки</div>';
   document.getElementById('adminCoverPreview').style.display='none';
   __renderAdminGrid((__profileCache && __profileCache.custom_covers)||{});
-  document.getElementById('adminSlot').value='#1';
+  document.getElementById('adminSlot').value='#0';
   document.getElementById('adminCoversModal').classList.add('open');
 }
 function __renderAdminGrid(covers){
   var grid=document.getElementById('adminCoversGrid');
   if(!covers) covers=__profileCache.custom_covers||{};
   var slots=[];
-  for(var i=1;i<=30;i++){
+  for(var i=0;i<50;i++){
     var url=covers[i]||'';
     var on=(i===__adminSlot)?' on':'';
     slots.push('<div class="acSlot'+on+'" data-slot="'+i+'" onclick="pickAdminSlot('+i+',this)">'+

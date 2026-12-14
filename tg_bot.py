@@ -46,6 +46,7 @@ MIASS_TZ = timezone(timedelta(hours=5))  # UTC+5, часовой пояс Миа
 TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or "").strip()
 
 ADMIN_ID = int(os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ADMIN_ID") or "0")
+OWNER_ID = int(os.getenv("OWNER_ID") or "0")
 ADMIN_IDS = [s.strip() for s in os.getenv("ADMIN_IDS", "").split(",") if s.strip()]
 
 # GigaChat
@@ -1108,14 +1109,15 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
     """Создаёт платёж ЮKassa.
 
     Возвращает dict: {"confirmation_url": str, "payment_id": str} при успехе,
-    либо {"error": "Текст ошибки"} при неудаче (в т.ч. если ЮKassa не сконфигурирована).
+    либо {"error": "Текст ошибки"} при неудаче.
 
-    Внимание: чек (receipt) в платёж НЕ передаётся — владелец оформляет его как
-    самозанятый через «Мой налог» (54-ФЗ), поэтому платёж создаётся без поля
-    customer.email/receipt (ЮKassa не потребует email для приёма платежа).
+    Умная оплата: сначала запрос отправляется БЕЗ блока receipt. Если ЮKassa
+    отклоняет платёж именно из-за отсутствия чека (54-ФЗ) — платёж автоматически
+    повторяется с минимальным блоком receipt. Любая другая ошибка возвращается
+    клиенту с точным текстом ответа API.
     """
     if not YOOKASSA_SHOP_ID or not YOOKASSA_SECRET_KEY:
-        return {"error": "Оплата недоступна: ЮKassa не настроена."}
+        return {"error": "Ключи ЮKassa не заданы в настройках Bothost"}
     auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
     headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
     payload = {
@@ -1125,18 +1127,57 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
         "description": description,
         "metadata": {"user_id": str(user_id), "item_type": item_type, "source": "tg"},
     }
-    try:
+    # Минимальный блок чека для автоматического повтора при отказе по 54-ФЗ.
+    receipt_payload = dict(payload)
+    receipt_payload["receipt"] = {
+        "customer": {"email": "receipts@neurobot-ai.ru"},
+        "items": [{
+            "description": description[:128],
+            "quantity": "1.00",
+            "amount": {"value": f"{amount}.00", "currency": "RUB"},
+            "vat_code": 1,
+        }],
+        "tax_system_code": 1,
+    }
+
+    async def _post(data):
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post("https://api.yookassa.ru/v3/payments", auth=auth, headers=headers, json=payload)
+            return await client.post(
+                "https://api.yookassa.ru/v3/payments",
+                auth=auth, headers=headers, json=data)
+
+    try:
+        resp = await _post(payload)
+        if resp.status_code >= 400:
+            try:
+                err_data = resp.json()
+            except Exception:
+                err_data = {"raw": resp.text}
+            # Если ЮKassa требует чек (54-ФЗ) — повторяем с минимальным receipt.
+            err_text = (err_data.get("description") or "").lower() + " " + (err_data.get("code") or "").lower()
+            needs_receipt = (
+                "receipt" in err_text or "54-фз" in err_text
+                or "чек" in err_text or "customer" in err_text)
+            if needs_receipt:
+                resp2 = await _post(receipt_payload)
+                if resp2.status_code < 400:
+                    resp = resp2
+                else:
+                    try:
+                        err_data2 = resp2.json()
+                    except Exception:
+                        err_data2 = {"raw": resp2.text}
+                    logger.error("ЮKassa create payment (with receipt) error %s: %s",
+                                 resp2.status_code, err_data2)
+                    message2 = (err_data2.get("description") or err_data2.get("message")
+                                or err_data2.get("raw") or f"HTTP {resp2.status_code}")
+                    return {"error": message2}
             if resp.status_code >= 400:
-                try:
-                    err_data = resp.json()
-                except Exception:
-                    err_data = {"raw": resp.text}
                 logger.error("ЮKassa create payment error %s: %s", resp.status_code, err_data)
-                message = err_data.get("description") or err_data.get("message") or err_data.get("raw") or f"HTTP {resp.status_code}"
-                return {"error": f"ЮKassa: {message}"}
-            data = resp.json()
+                message = (err_data.get("description") or err_data.get("message")
+                           or err_data.get("raw") or f"HTTP {resp.status_code}")
+                return {"error": message}
+        data = resp.json()
         with db() as conn:
             conn.execute("INSERT INTO payments (payment_id, user_id, item_type, amount, status, created_at) "
                          "VALUES (?, ?, ?, ?, 'pending', ?)",
@@ -1601,6 +1642,30 @@ async def on_text(message: Message):
     st = _get_ui_state(uid)
     wait = st.get("wait")
 
+    # Ответ владельца клиенту из «Поддержки» (кнопка «✍️ Ответить клиенту»).
+    if wait == "reply_user":
+        target_id = st.get("target_user_id")
+        if not (is_admin(uid) or (ADMIN_ID and uid == ADMIN_ID) or (OWNER_ID and uid == OWNER_ID)):
+            _set_ui_state(uid, None)
+            await message.answer("Команда доступна только владельцу.", reply_markup=admin_keyboard())
+            return
+        if target_id:
+            _set_ui_state(uid, None)
+            try:
+                await message.bot.send_message(
+                    target_id, f"📨 **Ответ владельца**\n\n{text[:2000]}",
+                    reply_markup=app_launch_keyboard(target_id))
+                await message.answer(f"✅ Ответ доставлен клиенту (ID {target_id}).",
+                                     reply_markup=admin_keyboard())
+            except Exception as exc:
+                logger.error("Ответ клиенту %s не доставлен: %s", target_id, exc)
+                await message.answer(f"❌ Не удалось доставить ответ клиенту ID {target_id}. "
+                                     f"Убедитесь, что человек начал диалог с ботом.",
+                                     reply_markup=admin_keyboard())
+        else:
+            _set_ui_state(uid, None)
+        return
+
     # Ожидание текста документа.
     if wait == "doc_topic":
         _set_ui_state(uid, None)
@@ -2014,6 +2079,31 @@ async def _transcribe_audio(data: bytes) -> str:
 
 
 # ============================== ОПЛАТА (inline) ==============================
+@_router.callback_query(F.data.startswith("reply_user:"))
+async def cb_reply_user(call: CallbackQuery):
+    """Владелец нажимает «✍️ Ответить клиенту» на обращении в поддержку.
+
+    Переводит бота в режим ответа: следующее сообщение владельца уйдёт этому
+    пользователю напрямую.
+    """
+    try:
+        target_id = int(call.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await call.answer("Не удалось распознать получателя", show_alert=True)
+        return
+    if not (is_admin(call.from_user.id)
+            or (ADMIN_ID and call.from_user.id == ADMIN_ID)
+            or (OWNER_ID and call.from_user.id == OWNER_ID)):
+        await call.answer("Только владелец может отвечать клиентам", show_alert=True)
+        return
+    _set_ui_state(call.from_user.id, {"wait": "reply_user", "target_user_id": target_id})
+    await call.message.edit_text(
+        text=(call.message.text or "") + "\n\n✍️ Введите ответ клиенту..."
+        if call.message and call.message.text else "✍️ Введите ответ клиенту...",
+        reply_markup=None)
+    await call.answer()
+
+
 @_router.callback_query(F.data.startswith("buy:"))
 async def cb_buy(callback: CallbackQuery):
     item = callback.data.split(":")[1]
@@ -2895,7 +2985,12 @@ async def _api_webapp_review(request):
 
 
 async def _api_webapp_support(request):
-    """POST /api/webapp_support — пересылает обращение из Mini App владельцу (ADMIN_ID)."""
+    """POST /api/webapp_support — пересылает обращение из Mini App лично владельцу.
+
+    Сообщение отправляется напрямую на ADMIN_ID (резервно OWNER_ID) через
+    bot.send_message, с inline-кнопкой «✍️ Ответить клиенту», чтобы владелец мог
+    сразу написать ответ в чате бота.
+    """
     from aiohttp import web
     try:
         body = await request.json()
@@ -2908,11 +3003,37 @@ async def _api_webapp_support(request):
     if not text:
         return web.json_response({"ok": False, "error": "empty_text"}, status=400)
     u = get_user_by_id(user_id) or {"first_name": "?", "username": ""}
-    uname = f" @{u.get('username')}" if u.get("username") else ""
+    name = (u.get("first_name") or "Без имени").strip() or "Без имени"
+    uname = u.get("username")
+    user_ref = f"@{uname}" if uname else f"tg://user?id={user_id}"
     msg = (f"🆘 **Обращение в поддержку**\n"
-           f"Пользователь: {u.get('first_name') or 'Без имени'}{uname}\n"
-           f"ID: <code>{user_id}</code>\n\n{text[:2000]}")
-    await _send_admin(msg)
+           f"👤 Имя: {name}\n"
+           f"🔗 {user_ref}\n"
+           f"🆔 ID: <code>{user_id}</code>\n\n"
+           f"💬 Вопрос:\n{text[:2000]}")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✍️ Ответить клиенту",
+                              callback_data=f"reply_user:{user_id}")]
+    ])
+    target = ADMIN_ID or OWNER_ID
+    b = admin_user()
+    sent = False
+    if b and target and target != 0:
+        try:
+            await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb)
+            sent = True
+        except Exception as exc:
+            logger.error("Владельцу не отправить обращение в поддержку: %s", exc)
+    if not sent and b and ADMIN_ID and ADMIN_ID != 0 and OWNER_ID and OWNER_ID != ADMIN_ID:
+        try:
+            await b.send_message(OWNER_ID, msg, parse_mode="HTML", reply_markup=kb)
+            sent = True
+        except Exception as exc:
+            logger.error("Обращение владельцу (OWNER_ID) не отправлено: %s", exc)
+    # Fallback: если никого не настроили, сообщение публикуем в журнал и
+    # не блокируем пользователя.
+    if not sent:
+        logger.warning("Обращение в поддержку от user_id=%s не доставлено (админ не настроен): %s", user_id, text[:200])
     return web.json_response({"ok": True})
 
 
