@@ -1801,8 +1801,8 @@ function pay(item){
   }).then(function(r){return r.json().catch(function(){return null;}).then(function(j){
     // Ловим и JSON, и не-JSON ответ (например, HTML от прокси/nginx) — показываем реальную причину.
     if(j && j.confirmation_url){
-      document.getElementById('payrow').style.display='flex';
-      var lk=document.getElementById('paylink'); lk.textContent='💳 Открыть оплату ('+(j.amount||'')+' ₽) — ЮKassa'; lk.href=j.confirmation_url;
+      var pr=document.getElementById('payrow'); if(pr) pr.style.display='flex';
+      var lk=document.getElementById('paylink'); if(lk){ lk.textContent='💳 Открыть оплату ('+(j.amount||'')+' ₽) — ЮKassa'; lk.href=j.confirmation_url; }
       // Открываем оплату средствами Telegram Mini App, с резервом на переход по ссылке.
       try{
         if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openLink){ window.Telegram.WebApp.openLink(j.confirmation_url); }
