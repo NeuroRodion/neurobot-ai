@@ -786,9 +786,9 @@
     <div class="pbar"><div class="fill" id="loadFill"></div></div>
     <div class="loadTitle" id="loadTitle">🎨 Создаём ваше фото</div>
     <div class="stageBox" id="stageBox">
-      <div class="stage active" id="stage1"><div class="stg-ic">🔍</div><div class="stg-tx"><span class="stg-cnt">1/3</span> <span id="stage1tx">Анализируем фото...</span></div></div>
-      <div class="stage" id="stage2"><div class="stg-ic">🎨</div><div class="stg-tx"><span class="stg-cnt">2/3</span> <span id="stage2tx">Нейросеть рисует образ...</span></div></div>
-      <div class="stage" id="stage3"><div class="stg-ic">✨</div><div class="stg-tx"><span class="stg-cnt">3/3</span> <span id="stage3tx">Финишная обработка...</span></div></div>
+      <div class="stage active" id="stage1"><div class="stg-ic">🔍</div><div class="stg-tx"><span class="stg-cnt">1/3</span> <span id="stage1tx">Подготавливаем кадр...</span></div></div>
+      <div class="stage" id="stage2"><div class="stg-ic">🎨</div><div class="stg-tx"><span class="stg-cnt">2/3</span> <span id="stage2tx">Нейросеть прорисовывает детали...</span></div></div>
+      <div class="stage" id="stage3"><div class="stg-ic">✨</div><div class="stg-tx"><span class="stg-cnt">3/3</span> <span id="stage3tx">Финальная обработка...</span></div></div>
     </div>
     <div class="loadSub" id="loadSub">Нейросеть NeuroBot в работе...</div>
   </div>
@@ -1254,6 +1254,7 @@ function onAnimateFile(inp){
   rd.readAsDataURL(f);
 }
 function sendAnimate(){
+  if(genBusy()) return;
   if(animateMode==='trend'){
     var trend = document.getElementById('trendPrompt').value.trim();
     if(!trend){ alert('Напишите, что должно происходить в трендовом видео 9:16'); return; }
@@ -1263,16 +1264,18 @@ function sendAnimate(){
     fd.append('action','trend_video');
     fd.append('prompt', trend);
     document.getElementById('modal').classList.remove('open');
-    showLoading('🔥 Генерируем тренд','Собираем вертикальное видео 9:16...');
+    setGenLoading(true);
+    showLoading('📽️ Генерируем тренд-видео 9:16','Собираем вертикальный ролик...','video');
     startProgress();
-    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
+    var abs = armTimeout('video');
+    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd, signal:(abs&&abs.signal)||undefined})
       .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
       .then(function(res){
         if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
         if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
-        else { finishLoading(false); }
+        else { failLoading(); }
       })
-      .catch(function(){ finishLoading(false); });
+      .catch(function(err){ if(err&&err.name==='AbortError'){return;} failLoading(); });
     return;
   }
   if(!animatePhotoFile){ alert('Загрузите фото для оживления'); return; }
@@ -1286,17 +1289,19 @@ function sendAnimate(){
   fd.append('prompt', prompt);
   fd.append('photo', animatePhotoFile);
   document.getElementById('modal').classList.remove('open');
-  showLoading('🎬 Оживляем ваше фото','Делаем живое видео 9:16...');
+  setGenLoading(true);
+  showLoading('📽️ Оживляем ваше фото','Собираем живое видео 9:16...','video');
   startProgress();
-  fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
+  var abs2 = armTimeout('video');
+  fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd, signal:(abs2&&abs2.signal)||undefined})
     .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
     .then(function(res){
       if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
       if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
       else if(res.ok){ finishLoading(false); }
-      else { finishLoading(false); }
+      else { failLoading(); }
     })
-    .catch(function(){ finishLoading(false); });
+    .catch(function(err){ if(err&&err.name==='AbortError'){return;} failLoading(); });
 }
 function resetUpload(){
   userPhotoFile=null;
@@ -1354,12 +1359,41 @@ function go(){
 }
 
 /* ======== Прогресс / отправка ======== */
-var __loadTimer=null, __loadPct=0, __resultImageUrl='';
-function showLoading(title, sub){
-  __loadPct=0; __resultImageUrl='';
+var __loadTimer=null, __loadPct=0, __resultImageUrl='', __loadMode='photo', __genBusy=false;
+var __abortCtrl=null; // AbortController текущей генерации
+var __genButtons=['qbCreate','bc-btn','animateSendBtn'];
+
+/* Кнопки генерации: блокируем на время запроса, чтобы не было двойных запросов */
+function setGenLoading(loading){
+  __genBusy=loading;
+  [].forEach.call(document.querySelectorAll('button'),function(b){
+    if(~__genButtons.indexOf(b.id)){ b.disabled=loading; b.style.opacity=loading?0.65:''; b.style.pointerEvents=loading?'none':''; }
+  });
+}
+/* Единый сторож запуска: если генерация уже идёт — игнорируем повторный клик */
+function genBusy(){ return __genBusy; }
+function abortCurrentGen(){
+  try{ if(__abortCtrl){ __abortCtrl.abort(); __abortCtrl=null; } }catch(e){}
+}
+function showLoading(title, sub, mode){
+  abortCurrentGen();
+  __loadPct=0; __resultImageUrl=''; __loadMode=(mode||'photo');
   document.getElementById('resultOverlay').classList.remove('open');
   if(title) document.getElementById('loadTitle').textContent=title;
   if(sub) document.getElementById('loadSub').textContent=sub;
+  // Этапы: фото и видео — разные подписи и тайминги
+  var p1=document.getElementById('stage1tx'),
+      p2=document.getElementById('stage2tx'),
+      p3=document.getElementById('stage3tx');
+  if(__loadMode==='video'){
+    if(p1) p1.textContent='Рендерим сцены видео 9:16...';
+    if(p2) p2.textContent='Собираем MP4-ролик...';
+    if(p3) p3.textContent='Финализируем звук и движение...';
+  } else {
+    if(p1) p1.textContent='Подготавливаем кадр...';
+    if(p2) p2.textContent='Нейросеть прорисовывает детали...';
+    if(p3) p3.textContent='Финальная обработка...';
+  }
   ['stage1','stage2','stage3'].forEach(function(id){ document.getElementById(id).className='stage'; });
   document.getElementById('stage1').className='stage active';
   document.getElementById('loadPct').textContent='0%';
@@ -1380,25 +1414,63 @@ function updateProgress(p){
   var s = (__loadPct<38) ? 1 : ((__loadPct<75) ? 2 : 3);
   setStage(s);
 }
+/* Плавная асимптотика до 95%: до 80% идёт бодро, затем замедляется, но продолжает тикать по 0.5% */
 function startProgress(){
   clearInterval(__loadTimer);
   __loadTimer=setInterval(function(){
-    __loadPct += (90-__loadPct)*0.035+0.9;
-    if(__loadPct>=90) __loadPct=90;
+    if(__loadPct>=95){ return; }
+    if(__loadPct<80){
+      // бодрый участок 0 -> 80
+      __loadPct += (80-__loadPct)*0.035+0.9;
+      if(__loadPct>80) __loadPct=80;
+    } else if(__loadPct<90){
+      // переходное замедление
+      __loadPct += (90-__loadPct)*0.02;
+      if(__loadPct>90) __loadPct=90;
+    } else {
+      // медленный «живой» участок 90 -> 95, тикает по ~0.5%
+      __loadPct += 0.5;
+      if(__loadPct>95) __loadPct=95;
+    }
     updateProgress(__loadPct);
-  },120);
+  },180);
 }
 function finishLoading(success, imageUrl){
-  clearInterval(__loadTimer); updateProgress(100);
+  // Останавливаем таймер и мгновенно доводим шкалу до 100%
+  clearInterval(__loadTimer);
+  updateProgress(100);
+  setGenLoading(false);
+  // Пауза 300 мс, чтобы пользователь увидел завершение прогресса
   setTimeout(function(){
     document.getElementById('loadingOverlay').classList.remove('open');
     if(success){
       showResult(imageUrl);
     } else {
       if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
-      alert('Не удалось сгенерировать. Попробуйте ещё раз.');
+      showToast('⚠️ Не удалось сгенерировать. Попробуйте ещё раз.');
     }
-  },420);
+  },300);
+}
+/* Единый централизованный обработчик ошибки: останавливает таймер, скрывает шкалу, разблокирует кнопку и показывает уведомление.
+   Гарантирует, что интерфейс никогда не зависнет в бесконечной загрузке. */
+function failLoading(message){
+  clearInterval(__loadTimer);
+  try{ abortCurrentGen(); }catch(e){}
+  setGenLoading(false);
+  document.getElementById('loadingOverlay').classList.remove('open');
+  if(tg&&tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+  showToast(message||'⚠️ Ошибка генерации. Проверьте соединение и попробуйте ещё раз.');
+}
+/* Таймаут всей генерации: 90 сек для фото, 240 сек для видео. При срабатывании — принудительная остановка. */
+function armTimeout(mode){
+  try{ abortCurrentGen(); }catch(e){}
+  var ms = (mode==='video') ? 240000 : 90000;
+  __abortCtrl=new AbortController();
+  var abs=__abortCtrl;
+  setTimeout(function(){
+    if(__abortCtrl===abs){ failLoading('⏱️ Превышено время генерации. Проверьте соединение и попробуйте ещё раз.'); }
+  }, ms);
+  return abs;
 }
 function showResult(imageUrl){
   var src = imageUrl || __resultImageUrl || '';
@@ -1421,6 +1493,8 @@ function showResult(imageUrl){
 function sendToChat(){ document.getElementById('resultOverlay').classList.remove('open'); closeMe(); }
 function closeResult(){ document.getElementById('resultOverlay').classList.remove('open'); }
 function post(payload, withFile){
+  if(genBusy()) return; // защита от двойного запуска
+  var isVideo = /animate|trend_video/i.test(payload.action||'');
   var f = withFile ? (launchMode==='product' ? productPhotoFile : (userPhotoFile || buildPhotoFile)) : null;
   var doPost = function(photo){
     var fd=new FormData();
@@ -1428,18 +1502,25 @@ function post(payload, withFile){
     for(var k in payload){ if(payload[k]!=null) fd.append(k,payload[k]); }
     if(photo) fd.append('photo', photo);
     document.getElementById('modal').classList.remove('open');
-    showLoading('🎨 Создаём ваше фото','Нейросеть NeuroBot в работе...');
+    setGenLoading(true);
+    showLoading(isVideo? '📽️ Генерируем видео 9:16' : '🎨 Создаём ваше фото',
+                 isVideo? 'Собираем вертикальный ролик...' : 'Нейросеть NeuroBot в работе...',
+                 isVideo?'video':'photo');
     startProgress();
-    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd})
+    var abs = armTimeout(isVideo?'video':'photo'); // таймаут 90с/240с на весь запрос
+    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd, signal:(abs&&abs.signal)||undefined})
       .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
       .then(function(res){
         if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
-        if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); }
+        if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); return; }
         if(res.ok && res.j && typeof res.j.gens_left==='number'){ setGens(res.j.gens_left); }
-        else if(res.ok){ finishLoading(true); }
+        if(res.ok){ finishLoading(true); }
         else { finishLoading(false); }
       })
-      .catch(function(){ finishLoading(false); });
+      .catch(function(err){
+        if(err && err.name==='AbortError'){ return; } // уже обработан таймаутом/новой генерацией
+        failLoading();
+      });
   };
   if(f){
     compressPhotoFilePromise(f,1600,0.88).then(function(cf){ doPost(cf); });
@@ -1447,22 +1528,30 @@ function post(payload, withFile){
 }
 function pollJob(jobId){
   var tries=0;
+  var mode = document.getElementById('loadTitle') && /видео|Оживля|9:16/i.test(document.getElementById('loadTitle').textContent) ? 'video' : 'photo';
+  var abs = armTimeout(mode); // включаем таймаут на этапе опроса
   var timer=setInterval(function(){
     tries++;
-    fetch('/api/webapp_status?job_id='+encodeURIComponent(jobId))
+    var s = abs ? abs.signal : undefined;
+    fetch('/api/webapp_status?job_id='+encodeURIComponent(jobId), {signal:s})
       .then(function(r){ return r.json().catch(function(){return {status:'running'}; }); })
       .then(function(j){
+        if(__abortCtrl!==abs) return; // генерация отменена / сменилась
         if(j.status==='running' || j.status==='pending' || j.status==='started'){ return; } // ждём
-        clearInterval(timer);
+        clearInterval(timer); abortCurrentGen();
         if(j.status==='done'){
           __resultImageUrl = (j.video_url || j.image_url || '');
           finishLoading(true, __resultImageUrl);
         } else {
-          finishLoading(false);
+          failLoading('⚠️ Сервер не завершил обработку. Попробуйте ещё раз.');
         }
       })
-      .catch(function(){ /* временная сеть: продолжаем опрашивать */ });
-    if(tries>150){ clearInterval(timer); finishLoading(false); }
+      .catch(function(err){
+        if(err && err.name==='AbortError'){ return; } // таймаут уже обработан
+        /* временная сеть: продолжаем опрашивать, но после исчерпания попыток — стоп */
+        if(tries % 20 === 0){ /* тихо */ }
+      });
+    if(tries>150){ clearInterval(timer); abortCurrentGen(); failLoading('⏱️ Генерация заняла слишком много времени. Попробуйте ещё раз.'); }
   },800);
 }
 function again(){ document.getElementById('resultOverlay').classList.remove('open'); tab('trends'); }
@@ -1665,9 +1754,11 @@ function setGens(gens){
   }
 }
 function showLimitReached(j){
-  if(IS_OWNER){ clearInterval(__loadTimer); document.getElementById('loadingOverlay').classList.remove('open'); showToast('♾️ Владелец · безлимит'); return; }
   clearInterval(__loadTimer);
+  try{ abortCurrentGen(); }catch(e){}
+  setGenLoading(false);
   document.getElementById('loadingOverlay').classList.remove('open');
+  if(IS_OWNER){ showToast('♾️ Владелец · безлимит'); return; }
   var msg = (j && j.message) ? j.message : '⚠️ Ваш тариф закончился, оплатите!';
   alert(msg);
   // Сразу открываем витрину тарифов.
@@ -2019,6 +2110,7 @@ function updateEditorCap(){
   document.getElementById('bcTags').textContent = editorBefore ? 'Фото готово • '+editFmt : 'Загрузите фото...';
 }
 function sendEdit(){
+  if(genBusy()) return;
   if(!editTool){ alert('Сначала выберите инструмент'); return; }
   if(!editorBefore){ alert('Загрузите фото для редактирования'); return; }
   var cmd=document.getElementById('editorCmd').value.trim();
@@ -2028,32 +2120,36 @@ function sendEdit(){
     fd.append('prompt',cmd);
     fd.append('photo', bb);
     document.getElementById('buildCap').style.display='none';
-    showLoading('🎚 Применяем редактор','Нейросеть работает над фото...');
+    setGenLoading(true);
+    showLoading('🎚 Применяем редактор','Нейросеть работает над фото...','photo');
     startProgress();
-    fetch('/api/webapp_edit_photo',{method:'POST',headers:tgAuthHeaders(),body:fd})
+    var abs = armTimeout('photo');
+    fetch('/api/webapp_edit_photo',{method:'POST',headers:tgAuthHeaders(),body:fd, signal:(abs&&abs.signal)||undefined})
       .then(function(r){ return r.json().catch(function(){return {};}); })
       .then(function(j){
         if(j && j.limit_reached){ document.getElementById('buildCap').style.display=''; showLimitReached(j); return; }
         if(j && typeof j.gens_left==='number'){ setGens(j.gens_left); }
-        pollEditJob(j);
+        pollEditJob(j, abs);
       })
-      .catch(function(){ finishLoading(false); document.getElementById('buildCap').style.display=''; });
+      .catch(function(err){ if(err&&err.name==='AbortError'){return;} failLoading(); document.getElementById('buildCap').style.display=''; });
   });
 }
-function pollEditJob(j){
+function pollEditJob(j, abs){
   if(j && j.job_id){
     var tries=0;
     var timer=setInterval(function(){
       tries++;
-      fetch('/api/webapp_status?job_id='+encodeURIComponent(j.job_id))
+      var s = (abs&&abs.signal)||undefined;
+      fetch('/api/webapp_status?job_id='+encodeURIComponent(j.job_id), {signal:s})
         .then(function(r){ return r.json().catch(function(){return {status:'running'}; }); })
         .then(function(st){
+          if(__abortCtrl!==abs) return;
           if(st.status==='running' || st.status==='pending' || st.status==='started'){ return; }
-          clearInterval(timer);
+          clearInterval(timer); abortCurrentGen();
           showEditDone(st.status==='done' ? st.image_url : '');
         })
         .catch(function(){});
-      if(tries>120){ clearInterval(timer); showEditDone(); }
+      if(tries>120){ clearInterval(timer); abortCurrentGen(); failLoading('⏱️ Редактирование заняло слишком много времени.'); }
     },800);
   } else { showEditDone(); }
 }
