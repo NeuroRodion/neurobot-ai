@@ -244,11 +244,13 @@
   .balDays small{font-size:12px;font-weight:600;opacity:.8;}
   .topupBtn{background:#fff;color:#1e4fd6;border:none;border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;cursor:pointer;margin-top:6px;}
   .adminCoverBtn{width:100%;background:linear-gradient(135deg,#f0a500,#ffc94a);border:none;border-radius:16px;color:#3a2c00;font-size:14px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 18px rgba(240,165,0,.35);}
-  .adminCoversGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:6px;max-height:260px;overflow-y:auto;}
-  .adminCoversGrid .acSlot{position:relative;aspect-ratio:4/5;border-radius:12px;overflow:hidden;cursor:pointer;background:linear-gradient(150deg,#2B6BF3,#7a5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:11px;text-align:center;padding:4px;border:2px solid transparent;}
+  .adminCoversGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px;height:auto;max-height:none;overflow:visible;}
+  .adminCoversGrid .acSlot{position:relative;aspect-ratio:3/4;border-radius:12px;overflow:hidden;cursor:pointer;background:linear-gradient(150deg,#2B6BF3,#7a5bff);border:2px solid transparent;}
   .adminCoversGrid .acSlot.on{border-color:#f0a500;}
-  .adminCoversGrid .acSlot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55;}
-  .adminCoversGrid .acSlot span{position:relative;z-index:2;background:rgba(0,0,0,.5);padding:3px 7px;border-radius:8px;}
+  .adminCoversGrid .acSlot .acImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;}
+  .adminCoversGrid .acSlot .acMeta{position:absolute;left:0;right:0;bottom:0;z-index:2;background:linear-gradient(180deg,rgba(5,7,13,0),rgba(5,7,13,.78));padding:20px 8px 7px;display:flex;flex-direction:column;gap:2px;}
+  .adminCoversGrid .acSlot .acNum{font-size:12.5px;font-weight:800;color:#ffc94a;line-height:1;}
+  .adminCoversGrid .acSlot .acName{font-size:10.5px;font-weight:600;color:#fff;line-height:1.15;word-break:break-word;}
   .balBar{height:6px;background:rgba(255,255,255,.25);border-radius:999px;margin:14px 0 8px;overflow:hidden;}
   .balBarFill{height:100%;background:#fff;border-radius:999px;transition:width .5s;}
   .balSub{font-size:12px;font-weight:700;opacity:.9;}
@@ -1940,11 +1942,14 @@ function __renderAdminGrid(covers){
   var grid=document.getElementById('adminCoversGrid');
   if(!covers) covers=__profileCache.custom_covers||{};
   var slots=[];
-  for(var i=0;i<50;i++){
-    var url=covers[i]||'';
+  for(var i=0;i<STYLES50.length;i++){
+    var st=STYLES50[i];
+    var cIdx=(typeof st.cvr==='number')?st.cvr:(i%COVER_COUNT);
+    var url=covers[i]||coverUrl(cIdx);
     var on=(i===__adminSlot)?' on':'';
     slots.push('<div class="acSlot'+on+'" data-slot="'+i+'" onclick="pickAdminSlot('+i+',this)">'+
-      (url?'<img src="'+url+'" alt=""/>':'')+'<span>#'+i+'</span></div>');
+      '<img class="acImg" src="'+url+'" alt="" onerror="this.style.opacity=0"/>'+
+      '<div class="acMeta"><span class="acNum">#'+i+'</span><span class="acName">'+st.n+'</span></div></div>');
   }
   grid.innerHTML=slots.join('');
 }
