@@ -178,19 +178,21 @@ POLZA_API_KEY = os.getenv("POLZA_API_KEY", "").strip()
 POLZA_API_BASE = os.getenv("POLZA_API_BASE", "https://api.polza.ai/api/v1").rstrip("/")
 # Приоритетные модели Polza.ai для фото и видео 9:16:
 #  - фото: google/nano-banana-3 (главная для POLZA_API_KEY);
-#  - видео 9:16: google/veo-3.1-lite.
+#  - видео: google/veo-3.1, kling/kling-v2-0-master, kling/kling-v1-6-pro,
+#    bytedance/seedance-2.5-pro (перебор по очереди).
 POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "google/nano-banana-3").strip()
 POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "google/nano-banana-3").strip()
-POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "google/veo-3.1-lite").strip()
+POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "google/veo-3.1").strip()
 # Запасные модели, если основная недоступна (перебор по очереди).
 #  - фото: qwen/qwen-image-3-pro, kling/kling-image-4.0, openai/gpt-image-1
-#  - видео 9:16: bytedance/seedance-2.5-flash (имеет значение ОСНОВНОЙ fallback для вео)
+#  - видео 9:16: kling/kling-v2-0-master, kling/kling-v1-6-pro,
+#    bytedance/seedance-2.5-pro, google/veo-3.1
 POLZA_IMAGE_MODELS = [m.strip() for m in os.getenv(
     "POLZA_IMAGE_MODELS",
     "google/nano-banana-3,qwen/qwen-image-3-pro,kling/kling-image-4.0,openai/gpt-image-1").split(",") if m.strip()] or ["google/nano-banana-3"]
 POLZA_VIDEO_MODELS = [m.strip() for m in os.getenv(
     "POLZA_VIDEO_MODELS",
-    "google/veo-3.1-lite,bytedance/seedance-2.5-flash").split(",") if m.strip()] or ["google/veo-3.1-lite"]
+    "kling/kling-v2-0-master,kling/kling-v1-6-pro,bytedance/seedance-2.5-pro,google/veo-3.1").split(",") if m.strip()] or ["google/veo-3.1"]
 
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
@@ -2593,8 +2595,9 @@ async def _webapp_handler(request):
                         "window.ADMIN_IDS = " + json.dumps(_admin_ids_js, ensure_ascii=False) + ";")
     html = html.replace("</body>", f"<!-- build: {int(time.time())} --></body>")
     return web.Response(text=html, content_type="text/html",
-                        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-                                 "Pragma": "no-cache"})
+                        headers={"Cache-Control": "public, max-age=3600",
+                                 "Pragma": "public",
+                                 "X-Build": str(int(time.time()))})
 
 
 def _user_id_from_init_data(init_data: str) -> int:
@@ -3865,7 +3868,10 @@ async def _static_handler(request):
         ctype = "video/mp4"
     if filename.endswith(".webm"):
         ctype = "video/webm"
-    return web.Response(body=data, content_type=ctype)
+    # Долгосрочное кэширование картинок/видео, чтобы мини-апп не тормозил первый показ.
+    cache_age = 86400 if ctype.startswith("image/") else 3600
+    return web.Response(body=data, content_type=ctype,
+                        headers={"Cache-Control": f"public, max-age={cache_age}"})
 
 
 async def _start_yookassa_server():
@@ -3885,7 +3891,7 @@ async def _start_yookassa_server():
         app.router.add_get("/", _webapp_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
-        app.router.add_static("/static", _ASSETS_DIR)
+        app.router.add_static("/static", _ASSETS_DIR, max_age=86400)
         app.router.add_get("/static/{filename}", _static_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
         app.router.add_get("/api/webapp_status", _api_webapp_status)
@@ -4790,14 +4796,14 @@ async def _polza_edit_image(photo_bytes: bytes, style_prompt: str) -> bytes | No
 async def _polza_animate_video(photo_bytes: bytes, prompt: str) -> bytes | None:
     """«Оживить фото»: видео 9:16 из фото через Polza.ai.
 
-    Пробует модели по очереди: kling/kling-v1-6-standard, minimax/video-01-live,
-    luma/ray-2 (настраивается POLZA_VIDEO_MODEL / POLZA_VIDEO_MODELS). Возвращает MP4-байты.
+    Пробует модели по очереди: kling/kling-v2-0-master, kling/kling-v1-6-pro,
+    bytedance/seedance-2.5-pro, google/veo-3.1 (настраивается POLZA_VIDEO_MODEL /
+    POLZA_VIDEO_MODELS). Возвращает MP4-байты.
     """
     if not POLZA_API_KEY or not photo_bytes:
         return None
     models = list(dict.fromkeys(POLZA_VIDEO_MODELS))
     models += ["minimax/video-01-live", "luma/ray-2"]
-    models = list(dict.fromkeys(models))
     image_b64 = await _polza_image_base64(photo_bytes, max_side=1280)
     for model in models:
         try:
