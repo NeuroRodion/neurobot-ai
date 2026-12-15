@@ -2501,12 +2501,12 @@ def _save_result_image(job_id: str, data: bytes) -> str | None:
         return None
 
 
-def _cleanup_old_results(max_age=3600) -> None:
-    """Удаляет файлы результатов старше max_age секунд (по умолчанию 1 час)."""
+def _cleanup_old_results() -> None:
+    """Удаляет файлы результатов старше 1 часа."""
     try:
         if not os.path.isdir(_RESULTS_DIR):
             return
-        cutoff = time.time() - max_age
+        cutoff = time.time() - 3600
         for fn in os.listdir(_RESULTS_DIR):
             if not fn.endswith(".jpg"):
                 continue
@@ -3656,7 +3656,7 @@ async def _api_webapp_status(request):
     job_id = (request.query.get("job_id") or request.query.get("id") or "").strip()
     if not job_id:
         return web.json_response({"ok": False, "error": "no_job"}, status=400)
-    _cleanup_old_results(max_age=3600)
+    _cleanup_old_results()
     st = _JOBS.get(job_id)
     if st is None:
         return web.json_response({"ok": True, "status": "done"})
