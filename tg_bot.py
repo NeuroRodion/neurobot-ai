@@ -176,9 +176,12 @@ FAL_FLUX_URL = os.getenv("FAL_FLUX_URL", "https://fal.run/fal-ai/flux-pro/kontex
 # ИИ-редактор, «Оживить фото»). Приоритет до GIGACHAT_CREDENTIALS / FAL_KEY.
 POLZA_API_KEY = os.getenv("POLZA_API_KEY", "").strip()
 POLZA_API_BASE = os.getenv("POLZA_API_BASE", "https://api.polza.ai/api/v1").rstrip("/")
-POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "openai/gpt-image-1").strip()
-POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "black-forest-labs/flux-kontext-pro").strip()
-POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "kling/kling-v1-6-standard").strip()
+# Приоритетные модели Polza.ai для фото и видео 9:16:
+#  - фото: google/nano-banana-3 (главная для POLZA_API_KEY);
+#  - видео 9:16: google/veo-3.1-lite.
+POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "google/nano-banana-3").strip()
+POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "google/nano-banana-3").strip()
+POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "google/veo-3.1-lite").strip()
 
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
@@ -1403,6 +1406,19 @@ def app_launch_keyboard(user_id: int = 0) -> ReplyKeyboardMarkup:
     ], resize_keyboard=True)
 
 
+def greeting_keyboard(user_id: int = 0) -> ReplyKeyboardMarkup:
+    """Киньклавиатура приглашения в студию с кнопкой WebAppInfo."""
+    if not PUBLIC_URL:
+        return ReplyKeyboardRemove()
+    uid = str(user_id or "").strip()
+    url = f"{PUBLIC_URL.rstrip('/')}/webapp?{_webapp_version_qs()}"
+    if uid:
+        url += f"&uid={uid}"
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="✨ Открыть NeuroBot AI", web_app=WebAppInfo(url=url))]
+    ], resize_keyboard=True)
+
+
 def main_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     # Чистый чат: только кнопка запуска приложения (никаких лишних кнопок).
     return ReplyKeyboardRemove()
@@ -1970,10 +1986,20 @@ async def on_text(message: Message):
         await message.answer("Меню:", reply_markup=ReplyKeyboardRemove())
         return
 
-    # Произвольный обычный текст в личном чате игнорируется: бот не отвечает
-    # на свободные сообщения («привет», вопросы, AI-чат по тексту). Всё, чего
-    # не разобрали служебные UI-ветки выше (меню, документ, отзыв, промокод,
-    # игра и т.п.), молча пропускаем.
+    # Приветствие и любой обычный текст в личном чате: мгновенно отправляем
+    # стильное приглашение в студию с кнопкой WebAppInfo. Бот не молчит.
+    # Служебные UI-ветки выше (меню, документ, отзыв, промокод, игра и т.п.)
+    # уже отработаны — сюда падает только свободный текст пользователя.
+    invitation = (
+        "✨ Привет! Рады видеть тебя в **{bot}** 🎉\n\n"
+        "Здесь ты сможешь:\n"
+        "📸 Примерять стили и образы по своему фото\n"
+        "💑 Делать романтичные парные снимки\n"
+        "🎬 Оживлять фото и создавать тренды 9:16\n"
+        "🎨 Генерировать красивые изображения по описанию\n\n"
+        "👇 Нажми кнопку ниже и открой студию прямо сейчас!"
+    ).format(bot=BOT_NAME)
+    await message.answer(invitation, parse_mode="HTML", reply_markup=greeting_keyboard(uid))
     return
 
 
@@ -2868,6 +2894,7 @@ async def _api_webapp_run(request):
     genre = ""
     track_type = ""
     photo_bytes = None
+    photo2_bytes = None
     try:
         ctype = request.headers.get("Content-Type", "")
         if "application/json" in ctype:
@@ -2896,6 +2923,8 @@ async def _api_webapp_run(request):
                     track_type = (await part.read()).decode("utf-8", "ignore").strip()
                 elif name == "photo":
                     photo_bytes = await part.read()
+                elif name == "photo2":
+                    photo2_bytes = await part.read()
     except Exception as exc:
         logger.warning("webapp_run parse: %s", exc)
         return web.json_response({"ok": False, "error": "parse"}, status=400)
@@ -2972,7 +3001,7 @@ async def _api_webapp_run(request):
     _JOBS[job_id]["charged_cost"] = cost
     if not is_admin(user_id) and isinstance(new_gens, int) and action != "horo":
         _JOBS[job_id]["charged_remaining"] = new_gens
-    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, genre, track_type, job_id))
+    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, photo2_bytes, genre, track_type, job_id))
     gens_resp = new_gens if (action != "horo" and not is_admin(user_id)) else None
     resp = {"ok": True, "job_id": job_id}
     if gens_resp is not None:
@@ -2980,7 +3009,7 @@ async def _api_webapp_run(request):
     return web.json_response(resp)
 
 
-async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, genre="", track_type="", job_id=""):  # type: ignore[no-untyped-def]
+async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, photo2_bytes=None, genre="", track_type="", job_id=""):  # type: ignore[no-untyped-def]
     """Фоновая часть /api/webapp_run: генерирует результат и шлёт в чат.
 
     Потому что AI/image-генерация может длиться десятки секунд — работаем в фоне,
@@ -3205,6 +3234,31 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 await b.send_message(user_id, "⚠️ Не удалось собрать видео.")
             except Exception:
                 pass
+
+    elif action in ("pair", "pair_photo"):
+        # 💑 Парное фото: объединяем два фото в романтичный снимок пары.
+        if not photo_bytes or not photo2_bytes:
+            await b.send_message(user_id, "💑 Загрузите оба фото (ваше и партнёра), чтобы создать парный снимок.")
+        else:
+            try:
+                await b.send_chat_action(chat_id=user_id, action="upload_photo")
+                pair_prompt = prompt or "романтичный снимок пары вместе, нежный кадр"
+                img_bytes = await _make_pair_photo(photo_bytes, photo2_bytes, pair_prompt)
+                if img_bytes:
+                    _save_result_image(job_id, img_bytes)
+                    await b.send_photo(chat_id=user_id,
+                                       photo=BufferedInputFile(img_bytes, filename="pair.jpg"),
+                                       caption=_done_caption(user_id, job_id, "💑 **Ваш парный снимок готов!**"))
+                    _spawn(_log_gen(user_id, "pair", "Парное фото"))
+                    ok = True
+                else:
+                    await b.send_message(user_id, "⚠️ Не удалось создать парное фото. Попробуйте другие фото или позже.")
+            except Exception as exc:
+                logger.exception("webapp pair")
+                try:
+                    await b.send_message(user_id, "⚠️ Не удалось создать парное фото.")
+                except Exception:
+                    pass
 
     elif action == "horo":
         try:
@@ -3638,6 +3692,44 @@ async def _describe_person_for_style(data: bytes) -> str:
             "позу и одежду. Только факты, на английском, до 20 слов.")
     except Exception:
         return "a person"
+
+
+async def _make_pair_photo(photo1: bytes, photo2: bytes, prompt: str = "") -> bytes | None:
+    """Создаёт романтичный парный снимок из двух фото.
+
+    Через Polza.ai (images/edits / chat/completions) передаёт обе картинки и описание,
+    чтобы получить единый кадр пары. Резерв — генерация по описанию.
+    """
+    try:
+        if not photo1 or not photo2:
+            return None
+        p = prompt or "романтичный снимок пары вместе, нежный кадр"
+        # 1) Polza.ai: редактирование по двум фото с сохранением лиц.
+        if POLZA_API_KEY:
+            headers = await _polza_headers()
+            img1 = await _polza_image_base64(photo1)
+            img2 = await _polza_image_base64(photo2)
+            chat_payload = {
+                "model": POLZA_IMAGE_EDIT_MODEL,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": p},
+                    {"type": "image_url", "image_url": {"url": img1}},
+                    {"type": "image_url", "image_url": {"url": img2}},
+                ]}],
+            }
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
+                decoded = _extract_image_from_polza_response(resp)
+                if decoded:
+                    return _apply_natural_skin_finish(decoded)
+        # 2) Резерв: генерация по описанию пары.
+        img = await _generate_image_bytes(p)
+        if img:
+            return img
+        return None
+    except Exception as exc:
+        logger.exception("make_pair_photo error")
+        return None
 
 
 async def _style_user_photo(data: bytes, style_prompt: str = "") -> bytes | None:

@@ -100,6 +100,8 @@
   .fav{position:absolute;top:9px;right:9px;width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:2;color:#fff;transition:transform .15s;}
   .fav:active{transform:scale(.9);}
   .tr .cat{position:absolute;top:9px;left:9px;background:rgba(0,0,0,.4);color:#fff;font-size:9px;font-weight:800;letter-spacing:.5px;border-radius:999px;padding:4px 10px;z-index:2;}
+  .tr .pop{position:absolute;right:9px;bottom:9px;background:rgba(0,0,0,.42);color:#ffd875;font-size:10.5px;font-weight:800;border-radius:999px;padding:4px 9px;z-index:2;display:inline-flex;align-items:center;gap:3px;backdrop-filter:blur(3px);}
+  .quickFilter{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:12px;scrollbar-width:none;}
   .tr .tc-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;}
   .tr .tc-grad{position:absolute;inset:0;z-index:1;background:linear-gradient(to top,rgba(10,12,20,.85) 0%,rgba(0,0,0,.12) 42%,transparent 70%);}
   .moreBtn{width:100%;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:16px;color:var(--acc);font-size:14px;font-weight:700;padding:14px;cursor:pointer;box-shadow:var(--shadow);}
@@ -199,10 +201,27 @@
   .sheet{background:var(--bg);border-top:1px solid var(--bd);width:100%;max-width:480px;max-height:92vh;overflow-y:auto;border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));}
   .modal .sheet{padding-bottom:100px;}
   .backlink{color:var(--acc2);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-bottom:12px;}
-  .stylePreview{width:100%;height:210px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);}
-  .styleTitle{font-size:17px;font-weight:800;margin-top:10px;}
-  .stylePrompt{background:rgba(56,189,248,.07);border:1px solid var(--bd);border-radius:10px;color:#c4d2ec;font-size:12px;padding:9px 11px;margin:8px 0;line-height:1.4;}
-  .styleDesc{color:var(--mut);font-size:12.5px;margin:3px 0;line-height:1.4;}
+  .stylePreview{width:100%;aspect-ratio:3/4;max-height:300px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);}
+  .styleHero{position:relative;}
+  .styleHero .stylePreview{width:100%;aspect-ratio:3/4;max-height:300px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);box-shadow:0 14px 34px rgba(14,165,233,.18);}
+  .mMetaRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;}
+  .mTag{background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.4);color:var(--acc2);font-size:11px;font-weight:800;letter-spacing:.4px;border-radius:999px;padding:5px 12px;}
+  .mCounter{color:#d9b54a;font-size:12px;font-weight:800;display:inline-flex;align-items:center;gap:4px;}
+  .styleTitle{font-size:19px;font-weight:800;margin-top:10px;}
+  .stylePrompt{display:none;}
+  .styleDesc{color:var(--mut);font-size:13px;margin:4px 0 0;line-height:1.5;}
+  .cutmBtn{min-height:50px;font-size:15px;}
+  .dzLead{font-size:13px;font-weight:800;margin-bottom:3px;}
+  .dzSub{font-size:11.5px;color:var(--mut);}
+  /* Парное фото: две зоны загрузки */
+  .pairGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;}
+  .pairUpload{position:relative;overflow:hidden;border:2px dashed rgba(56,189,248,.35);border-radius:14px;background:rgba(56,189,248,.06);color:#8fb4e8;text-align:center;padding:16px 10px;cursor:pointer;min-height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;}
+  .pairUpload.hasImg{border-style:solid;border-color:var(--acc2);display:flex;flex-direction:column;}
+  .pairUpload .p-ic{font-size:22px;}
+  .pairUpload .p-lb{font-size:12px;font-weight:800;line-height:1.2;}
+  .pairUpload .p-sub{font-size:10.5px;color:var(--mut);}
+  .pairUpload img.thumb{width:100%;height:120px;object-fit:cover;border-radius:9px;flex:none;}
+  .pairCost{font-size:11.5px;color:var(--mut);margin:2px 0 0;text-align:center;}
   .inp{background:#0b1220;border:1px solid var(--bd);border-radius:14px;font-size:14px;padding:13px;outline:none;width:100%;color:#fff;}
   .inp:focus{border-color:var(--acc2);}
   .field{margin-top:11px;}
@@ -429,7 +448,7 @@
   <!-- Быстрые режимы: Фото-образы / Парное / Оживить / Редактор -->
   <div class="modeGrid">
     <button class="modeBtn" onclick="vibrateApp('light');tab('catalog')"><span class="m-ic">📸</span><span class="m-t">Фото-образы</span></button>
-    <button class="modeBtn" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="m-ic">💑</span><span class="m-t">Парное фото</span></button>
+    <button class="modeBtn" onclick="vibrateApp('light');openPairModal()"><span class="m-ic">💑</span><span class="m-t">Парное фото</span></button>
     <button class="modeBtn" onclick="vibrateApp('light');openAnimateModal()"><span class="m-ic">🎬</span><span class="m-t">Оживить фото</span></button>
     <button class="modeBtn" onclick="vibrateApp('light');tab('build')"><span class="m-ic">✨</span><span class="m-t">ИИ-редактор</span></button>
   </div>
@@ -468,6 +487,7 @@
   <div class="h2">🔥 Каталог</div>
   <div class="subtitle">Выберите стиль и загрузите своё фото — получите себя в этом образе</div>
   <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 18 образов..." oninput="onSearch(this.value)"/></div>
+  <div class="quickFilter" id="quickFilter"></div>
   <div class="chips" id="catChips"></div>
   <div class="grid" id="trendGrid"></div>
 </div>
@@ -671,7 +691,7 @@
   <div class="dock">
     <button class="navItem on" id="tab-cat" onclick="vibrateApp('light');tab('create')"><span class="ni-ic">🏠</span><span class="ni-lb">Главная</span></button>
     <button class="navItem" id="tab-trends" onclick="vibrateApp('light');tab('catalog')"><span class="ni-ic">📸</span><span class="ni-lb">Образы</span></button>
-    <button class="navItem" id="tab-pair" onclick="vibrateApp('light');openModalSheet(null,null,'💑 Парное фото','Загрузите два фото — получите романтичный снимок пары.', 'photo')"><span class="ni-ic">💑</span><span class="ni-lb">Парное</span></button>
+    <button class="navItem" id="tab-pair" onclick="vibrateApp('light');openPairModal()"><span class="ni-ic">💑</span><span class="ni-lb">Парное</span></button>
     <button class="navItem" id="tab-animate" onclick="vibrateApp('light');openAnimateModal()"><span class="ni-ic">🎬</span><span class="ni-lb">Оживить</span></button>
     <button class="navItem" id="tab-build" onclick="vibrateApp('light');tab('build')"><span class="ni-ic">✨</span><span class="ni-lb">Редактор</span></button>
     <button class="navItem" id="tab-prof" onclick="vibrateApp('light');tab('profil')"><span class="ni-ic">👤</span><span class="ni-lb">Профиль</span></button>
@@ -697,12 +717,19 @@
 <div class="modal" id="modal">
   <div class="sheet">
     <span class="backlink" onclick="closeModal()">← Назад</span>
-    <img class="stylePreview" id="mPreview" src="" alt=""/>
+    <div class="styleHero">
+      <img class="stylePreview" id="mPreview" src="" alt=""/>
+    </div>
     <div class="styleTitle" id="mTitle"></div>
-    <div class="stylePrompt" id="mPrompt"></div>
+    <div class="mMetaRow">
+      <span class="mTag" id="mTag"></span>
+      <span class="mCounter" id="mCounter"></span>
+    </div>
     <div class="styleDesc" id="mDesc"></div>
+    <div class="stylePrompt" id="mPrompt"></div>
     <div class="uploadZone" id="uploadZone" onclick="document.getElementById('file_input').click()">
-      <div class="uzttl">📷 Нажмите, чтобы вставить ваше фото (необязательно)</div>
+      <div class="dzLead">📸 Загрузить ваше селфи</div>
+      <div class="dzSub">Приложите фото — получится вы в этом образе</div>
     </div>
     <input type="file" id="file_input" accept="image/*" style="display:none" onchange="onFile(this)"/>
     <div class="field"><label>Уточнение</label><input class="inp" id="lp" placeholder="Уточните детали..."/></div>
@@ -740,7 +767,32 @@
       <textarea class="inp" id="productBenefits" rows="2" placeholder="Например: увлажняет 24ч, подходит для чувствительной кожи, без парабенов"></textarea>
     </div>
 
-    <button class="big" onclick="go()">🚀 Сгенерировать</button>
+    <button class="big cutmBtn" onclick="go()">✨ Использовать стиль (1 ✦)</button>
+  </div>
+</div>
+
+<!-- 💑 Парное фото -->
+<div class="modal" id="pairModal">
+  <div class="sheet">
+    <span class="backlink" onclick="closePairModal()">← Назад</span>
+    <div class="h2" style="margin-top:0;">💑 Парное фото</div>
+    <div class="subtitle" id="pairDesc">Загрузите два фото — получите романтичный снимок пары</div>
+    <div class="pairGrid">
+      <div class="pairUpload" id="pairUpload1" onclick="document.getElementById('pairFile1').click()">
+        <div class="p-ic">🙋</div>
+        <div class="p-lb">Фото 1 (Ваше)</div>
+        <div class="p-sub">нажмите, чтобы выбрать</div>
+      </div>
+      <div class="pairUpload" id="pairUpload2" onclick="document.getElementById('pairFile2').click()">
+        <div class="p-ic">💑</div>
+        <div class="p-lb">Фото 2 (Партнёра)</div>
+        <div class="p-sub">нажмите, чтобы выбрать</div>
+      </div>
+    </div>
+    <input type="file" id="pairFile1" accept="image/*" style="display:none" onchange="onPairFile(0,this)"/>
+    <input type="file" id="pairFile2" accept="image/*" style="display:none" onchange="onPairFile(1,this)"/>
+    <div class="pairCost">Стоимость: 2 ✦</div>
+    <button class="big" onclick="goPair()">💑 Создать парное фото (2 ✦)</button>
   </div>
 </div>
 
@@ -950,6 +1002,8 @@ var userPhotoFile = null;
 var buildPhotoFile = null;
 var curGenre = 'Поп', curTrackType = 'words';
 var productPhotoFile = null;
+/* Парное фото */
+var pairPhotos = [null, null];
 
 /* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
@@ -958,6 +1012,16 @@ var HEROES = [
 ];
 /* ===== Каталог карточек: 50 уникальных стилей, по 1 карточке на обложку cover_0..cover_49 ===== */
 var CATS7 = ['✨ Все образы', '🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D' ];
+var QUICK_FILTERS = [
+  {label:'Все', cat:'✨ Все образы'},
+  {label:'🔥 Хит', cat:'🔥 Популярные'},
+  {label:'❄️ Зима', cat:'❄️ Зима и праздник'},
+  {label:'🎄 Праздник', cat:'🎂 День рождения'},
+  {label:'💎 Люкс', cat:'🚗 Авто и люкс'},
+  {label:'🎨 Арт', cat:'🎨 Арт и 3D'},
+  {label:'🎞 Ретро', cat:'🎬 Кино и ретро'},
+  {label:'🚗 Авто', cat:'🚗 Авто и люкс'}
+];
 var STYLES50 = [
 {n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
 {n:'Люкс-отдых на белоснежной яхте',cats:['🚗 Авто и люкс'],s:'люкс на воде',cvr:1,pr:'glamorous portrait of a woman in white on a pristine white yacht deck, turquoise sea and sky, luxury summer lifestyle, bright editorial light'},
@@ -1040,13 +1104,18 @@ function buildCatalog(){
     var cats = (s.cats && s.cats.length) ? s.cats.slice() : [];
     var primary = cats[0] || '🎨 Арт и 3D';
     var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, g:catGrad(primary), sub:s.s, name:s.n, cat:catTag(primary),
-               cats:cats, catF:primary, prompt:s.pr, fav:false, id:'s'+idx};
+               cats:cats, catF:primary, prompt:s.pr, fav:false, id:'s'+idx, pop:popFor(idx)};
     return cur;
   });
 }
 /* Жёсткое правило: при ошибке загрузки обложки карточка физически удаляется из
    ленты (никаких запасных/дублирующих fallback-картинок cover_0). */
 function coverAttr(t){ return 'src="'+t.cover+'" onerror="this.closest(\'.tr\')?this.closest(\'.tr\').remove():this.remove()"'; }
+function popFor(idx){
+  // Стабильный «органический» счётчик популярности для обложек (niid для карточки).
+  var base=[324,487,256,612,398,743,289,531,412,368,655,302,514,470,227,689,341,583,436,275,520,391,604,348,262,456,708,319,577,444,299,633,372,548,416,360,521,277,658,343,592,418,466,310,539,274,628,391,455,502];
+  return base[idx % base.length];
+}
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
@@ -1055,8 +1124,33 @@ function renderCats(){
   var c=document.getElementById('catChips'); c.innerHTML='';
   CATS7.forEach(function(cat){
     var d=document.createElement('div'); d.className='chip'+(cat===curCat?' on':'');
-    d.textContent=cat; d.onclick=function(){ curCat=cat; shown=PAGE; document.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on');}); d.classList.add('on'); renderGrid(); };
+    d.textContent=cat; d.onclick=function(){ setCat(cat); };
     c.appendChild(d);
+  });
+  renderQuickFilters();
+}
+function renderQuickFilters(){
+  var wrap=document.getElementById('quickFilter'); if(!wrap) return;
+  wrap.innerHTML='';
+  QUICK_FILTERS.forEach(function(q){
+    var d=document.createElement('div'); d.className='chip qf'+(q.cat===curCat?' on':'');
+    d.textContent=q.label;
+    d.onclick=function(){ setCat(q.cat); };
+    wrap.appendChild(d);
+  });
+}
+function setCat(cat){
+  curCat=cat; shown=PAGE; renderGrid();
+  // синхронизируем обе ленты чипов
+  [].forEach.call(document.querySelectorAll('#catChips .chip'),function(x){
+    x.classList.toggle('on', x.textContent===cat);
+  });
+  [].forEach.call(document.querySelectorAll('#quickFilter .chip'),function(x){
+    var on=false;
+    QUICK_FILTERS.forEach(function(q){ if(q.label===x.textContent && q.cat===cat) on=true; });
+    if(x.textContent==='Все' && cat==='✨ Все образы') on=true;
+    if(x.textContent==='🔥 Хит' && cat==='🔥 Популярные') on=true;
+    x.classList.toggle('on', on);
   });
 }
 function applyFilter(){
@@ -1089,6 +1183,7 @@ function renderGrid(){
     c.innerHTML='<img class="tc-cover" '+coverAttr(t)+' alt="'+t.name+'" loading="lazy"/>'+
       '<div class="tc-grad"></div>'+
       '<div class="cat">'+t.cat+'</div>'+
+      '<div class="pop">✦ '+t.pop+'</div>'+
       '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
       '<div class="nm">'+t.name+'</div>';
     g.appendChild(c);
@@ -1171,8 +1266,17 @@ function openModalSheet(prompt, preview, title, desc, mode){
   var mp=document.getElementById('mPreview');
   if(preview){ mp.src=preview; mp.style.display='block'; } else mp.style.display='none';
   document.getElementById('mTitle').textContent=title;
-  document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : '';
+  document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : ''; // только для бэкенда, не видно (CSS display:none)
   document.getElementById('mDesc').textContent=desc||'';
+  // Мета: тег категории + счётчик популярности (для открытия из каталога).
+  var tagEl=document.getElementById('mTag'), cntEl=document.getElementById('mCounter');
+  if(activeStyle){
+    if(tagEl) tagEl.textContent = (activeStyle.cat||'СТИЛЬ');
+    if(cntEl){ var p=(typeof activeStyle.pop==='number')?activeStyle.pop:popFor(0); cntEl.textContent='✦ '+p+' генераций'; }
+  } else {
+    if(tagEl) tagEl.textContent='СТИЛЬ';
+    if(cntEl) cntEl.textContent='';
+  }
   var uz=document.getElementById('uploadZone');
   // Для музыки фото не нужно; для товара своя кнопка загрузки.
   uz.style.display = (launchMode==='music') ? 'none' : '';
@@ -1214,6 +1318,33 @@ function onProductFile(inp){
   rd.readAsDataURL(f);
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+function openPairModal(){
+  pairPhotos=[null,null];
+  document.getElementById('pairUpload1').classList.remove('hasImg');
+  document.getElementById('pairUpload1').innerHTML='<div class="p-ic">🙋</div><div class="p-lb">Фото 1 (Ваше)</div><div class="p-sub">нажмите, чтобы выбрать</div>';
+  document.getElementById('pairUpload2').classList.remove('hasImg');
+  document.getElementById('pairUpload2').innerHTML='<div class="p-ic">💑</div><div class="p-lb">Фото 2 (Партнёра)</div><div class="p-sub">нажмите, чтобы выбрать</div>';
+  document.getElementById('pairModal').classList.add('open');
+}
+function closePairModal(){ document.getElementById('pairModal').classList.remove('open'); }
+function onPairFile(idx, input){
+  var f=input.files[0]; if(!f) return;
+  pairPhotos[idx]=f;
+  var z=document.getElementById(idx===0?'pairUpload1':'pairUpload2');
+  var rd=new FileReader();
+  rd.onload=function(e){
+    z.classList.add('hasImg');
+    z.innerHTML='';
+    z.appendChild(function(img){ img.className='thumb'; img.src=e.target.result; return img; }(document.createElement('img')));
+    var s=document.createElement('div'); s.className='p-sub'; s.innerHTML='✔ выбрано · заменить';
+    z.appendChild(s);
+  };
+  rd.readAsDataURL(f);
+}
+function goPair(){
+  if(!pairPhotos[0] || !pairPhotos[1]){ alert('Загрузите оба фото'); return; }
+  doPairPost(pairPhotos[0], pairPhotos[1]);
+}
 function openAnimateModal(){
   animateMode='photo';
   var z=document.getElementById('animateZone');
@@ -1313,7 +1444,7 @@ function resetUpload(){
   userPhotoFile=null;
   var z=document.getElementById('uploadZone');
   z.classList.remove('hasImg');
-  z.innerHTML='<div class="uzttl">📷 Нажмите, чтобы вставить ваше фото (необязательно)</div>';
+  z.innerHTML='<div class="dzLead">📸 Загрузить ваше селфи</div><div class="dzSub">Приложите фото — получится вы в этом образе</div>';
 }
 function onFile(input){
   var f=input.files[0]; if(!f)return;
@@ -1535,6 +1666,39 @@ function post(payload, withFile){
     compressPhotoFilePromise(f,1600,0.88).then(function(cf){ doPost(cf); });
   } else { doPost(null); }
 }
+function doPairPost(photo1, photo2){
+  if(genBusy()) return;
+  __lastChargeGens=null;
+  var doIt=function(p1,p2){
+    var fd=new FormData();
+    fd.append('user_id', String(T_USER.id||0));
+    fd.append('action','pair');
+    fd.append('prompt','Романтичный снимок пары вместе');
+    fd.append('photo', p1);
+    fd.append('photo2', p2);
+    document.getElementById('pairModal').classList.remove('open');
+    setGenLoading(true);
+    showLoading('💑 Создаём парное фото','Собираем ваш романтичный снимок...','photo');
+    startProgress();
+    var abs=armTimeout('photo');
+    fetch('/api/webapp_run',{method:'POST',headers:tgAuthHeaders(),body:fd,signal:(abs&&abs.signal)||undefined})
+      .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
+      .then(function(res){
+        if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
+        __lastChargeGens=(res.j && typeof res.j.gens_left==='number' && !IS_OWNER)?res.j.gens_left:null;
+        if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); return; }
+        if(res.ok && res.j && typeof res.j.gens_left==='number'){ setGens(res.j.gens_left); }
+        if(res.ok){ finishLoading(true); } else { finishLoading(false); }
+      })
+      .catch(function(err){ if(err&&err.name==='AbortError'){return;} failLoading(); });
+  };
+  var tasks=[
+    compressPhotoFilePromise(photo1,1600,0.88),
+    compressPhotoFilePromise(photo2,1600,0.88)
+  ];
+  Promise.all(tasks).then(function(cs){ doIt(cs[0],cs[1]); }).catch(function(){ failLoading(); });
+}
+
 function pollJob(jobId){
   var tries=0;
   var mode = document.getElementById('loadTitle') && /видео|Оживля|9:16/i.test(document.getElementById('loadTitle').textContent) ? 'video' : 'photo';
