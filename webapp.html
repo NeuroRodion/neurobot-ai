@@ -1083,7 +1083,12 @@ var STYLES50 = [
 {n:'Снеговик в свете гирлянд',cats:['❄️ Зима и праздник'],s:'снеговик и свет',cvr:46,pr:'playful snowman in a snowy yard glowing under warm holiday garlands, sparkling snow, cheerful winter night mood'},
 {n:'Ретро-пленочный снимок друзей',cats:['🎬 Кино и ретро'],s:'плёнка и друзья',cvr:47,pr:'candid 35mm film snapshot of a group of friends laughing at sunset, grainy analog texture, warm faded colors, nostalgic retro mood'},
 {n:'Старый Голливуд на плёнке',cats:['🎬 Кино и ретро'],s:'Голливуд и классика',cvr:48,pr:'classic old-Hollywood style portrait with soft key lighting, elegant retro hairdo, warm film grain, timeless cinematic glamour'},
-{n:'Гоночный болид в треке',cats:['🚗 Авто и люкс'],s:'гонки и спид',cvr:49,pr:'high-performance racing car at speed on a track, motion blur, dramatic track lights, adrenaline-filled premium motorsport mood'}
+{n:'Гоночный болид в треке',cats:['🚗 Авто и люкс'],s:'гонки и спид',cvr:49,pr:'high-performance racing car at speed on a track, motion blur, dramatic track lights, adrenaline-filled premium motorsport mood'},
+{n:'Закат на крыше в аниме',cats:['🎨 Арт и 3D'],s:'аниме и закат',cvr:23,cvrUrl:'/static/trend_covers/trend_1.jpg',pr:'anime girl sitting on a rooftop guardrail watching a pink-orange sunset over a dense city skyline, long brown hair flowing in the wind, dreamy anime illustration mood'},
+{n:'Красная дорожка в золоте',cats:['🔥 Популярные','💼 Бизнес и студии'],s:'гламур и красная дорожка',cvr:26,cvrUrl:'/static/trend_covers/trend_2.jpg',pr:'elegant woman in a shimmering gold sequin dress at an evening gala entrance, carved wooden door, red carpet and night city bokeh, high-fashion glamour editorial mood'},
+{n:'Зимний вечер в пальто',cats:['❄️ Зима и праздник'],s:'снег и пальто',cvr:31,cvrUrl:'/static/trend_covers/trend_3.jpg',pr:'young man in a dark coat and chunky knit scarf on a snowy night street, snowflakes in the air, warm and cool lantern bokeh, cinematic cozy winter portrait mood'},
+{n:'Голливудская волна на веранде',cats:['🎬 Кино и ретро'],s:'гламур и веранда',cvr:32,cvrUrl:'/static/trend_covers/trend_4.jpg',pr:'glamorous woman with Hollywood waves in a sparkling champagne sequin dress at a glass veranda at night, warm golden evening lights bokeh, timeless cinematic elegance'}
+
 ];
 
 var coverIdx = 0;
@@ -1115,10 +1120,10 @@ function buildCatalog(){
   if(CATALOG.length) return;
   CATALOG = STYLES50.map(function(s, idx){
     var cIdx = (typeof s.cvr==='number') ? s.cvr : (idx % COVER_COUNT);
-    var cover = coverUrl(cIdx), coverFb = cover;
+    var cover = (typeof s.cvrUrl==='string' && s.cvrUrl) ? s.cvrUrl : coverUrl(cIdx), coverFb = cover;
     var cats = (s.cats && s.cats.length) ? s.cats.slice() : [];
     var primary = cats[0] || '🎨 Арт и 3D';
-    var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, g:catGrad(primary), sub:s.s, name:s.n, cat:catTag(primary),
+    var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, cvr:cIdx, g:catGrad(primary), sub:s.s, name:s.n, cat:catTag(primary),
                cats:cats, catF:primary, prompt:s.pr, fav:false, id:'s'+idx, pop:popFor(idx)};
     return cur;
   });
@@ -1195,10 +1200,12 @@ function renderGrid(){
     var c=document.createElement('div'); c.className='tr '+(t.g||'g-default');
     c.onclick=function(){ vibrateApp('light'); openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
+    var _sid = String(t.id||'');
+    var _cnt = (styleCounters && typeof styleCounters[_sid]==='number') ? styleCounters[_sid] : 0;
     c.innerHTML='<img class="tc-cover" '+coverAttr(t)+' alt="'+t.name+'" loading="lazy"/>'+
       '<div class="tc-grad"></div>'+
       '<div class="cat">'+t.cat+'</div>'+
-      '<div class="pop">✦ '+t.pop+'</div>'+
+      '<div class="pop">✦ '+_cnt+'</div>'+
       '<div class="fav" onclick="event.stopPropagation();toggleFav('+t.id.replace(/\D/g,'')+',this)">'+heart+'</div>'+
       '<div class="nm">'+t.name+'</div>';
     g.appendChild(c);
@@ -2452,6 +2459,9 @@ function loadStyleCounters(){
       .then(function(r){return r.json().catch(function(){return{};});})
       .then(function(j){
         if(j && j.style_counters){ styleCounters = j.style_counters || {}; }
+        // Обновляем карточки каталога реальными честными счётчиками, как только они пришли.
+        var g=document.getElementById('trendGrid');
+        if(g && g.childNodes.length) renderGrid();
       }).catch(function(){});
   }catch(e){}
 }
