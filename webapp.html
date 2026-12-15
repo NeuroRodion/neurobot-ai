@@ -20,7 +20,7 @@
   .logo{width:34px;height:34px;border-radius:11px;background:conic-gradient(from 210deg,#2B6BF3,#0EA5E9,#E8B339,#2B6BF3);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:10px;box-shadow:0 6px 20px rgba(43,107,243,.55);flex:none;}
   .ttl{font-size:17px;font-weight:900;white-space:nowrap;line-height:1;letter-spacing:-.2px;background:linear-gradient(100deg,#7facff 0%,#38BDF8 38%,#E8B339 78%,#ffd97a 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
   .tright{margin-left:auto;display:flex;align-items:center;gap:7px;flex:none;}
-  .buyPill{display:flex;align-items:center;gap:5px;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);border:1px solid rgba(253,230,138,.6);color:#090D16;font-size:12px;font-weight:800;padding:8px 13px;border-radius:999px;cursor:pointer;box-shadow:0 0 20px rgba(251,191,36,.45),0 8px 24px rgba(43,107,243,.3);white-space:nowrap;}
+  .buyPill{display:flex;align-items:center;gap:5px;background:linear-gradient(135deg,#F59E0B 0%,#FBBF24 50%,#FDE68A 100%);border:1px solid rgba(253,230,138,.6);color:#090D16;font-size:15px;font-weight:800;padding:11px 15px;border-radius:14px;cursor:pointer;box-shadow:0 0 20px rgba(251,191,36,.45),0 8px 24px rgba(43,107,243,.3);white-space:nowrap;min-height:44px;}
   .balStars{display:flex;align-items:center;gap:4px;background:rgba(232,179,57,.12);border:1px solid rgba(232,179,57,.38);color:#ffe2a0;font-size:12.5px;font-weight:800;padding:8px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;box-shadow:0 0 16px rgba(232,179,57,.18);}
   .expandBtn{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#9fb0cf;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;}
   .panel{padding:0 16px;}
@@ -54,14 +54,14 @@
   /* ===== Премиум-компоненты главного экрана (Lensa / Remini стиль) ===== */
 
   /* Компактная стеклянная строка быстрой генерации */
-  .quickBar{display:flex;align-items:center;gap:8px;background:rgba(18,24,38,.55);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.10);border-radius:20px;padding:8px;margin:12px 0 14px;box-shadow:0 10px 30px rgba(2,8,20,.5);}
-  .qbPhoto{flex:none;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#EAF2FF;font-size:13px;font-weight:700;padding:10px 12px;border-radius:14px;cursor:pointer;white-space:nowrap;}
+  .quickBar{display:flex;align-items:center;gap:10px;background:rgba(18,24,38,.55);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.10);border-radius:20px;padding:8px;margin:12px 0 14px;box-shadow:0 10px 30px rgba(2,8,20,.5);}
+  .qbPhoto{flex:none;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#EAF2FF;font-size:15px;font-weight:700;padding:13px 12px;border-radius:14px;cursor:pointer;white-space:nowrap;min-height:48px;display:flex;align-items:center;}
   .qbPhoto:active{transform:scale(.95);background:rgba(255,255,255,.14);}
   .qbInput{flex:1;min-width:0;position:relative;display:flex;align-items:center;}
   .qbInput input{flex:1;width:100%;min-width:0;background:transparent;border:none;outline:none;color:#fff;font-size:14px;padding:2px 0;}
   .qbInput input::placeholder{color:#5c6c90;}
   .qbInput .caret{position:relative;}
-  .qbCreate{flex:none;background:linear-gradient(135deg,#2B6BF3,#0EA5E9);border:none;color:#fff;font-size:13px;font-weight:800;padding:10px 13px;border-radius:14px;cursor:pointer;white-space:nowrap;box-shadow:0 6px 20px rgba(43,107,243,.5);}
+  .qbCreate{flex:none;background:linear-gradient(135deg,#2B6BF3,#0EA5E9);border:none;color:#fff;font-size:15px;font-weight:800;padding:13px 15px;border-radius:14px;cursor:pointer;white-space:nowrap;box-shadow:0 6px 20px rgba(43,107,243,.5);display:flex;align-items:center;justify-content:center;min-height:48px;}
   .qbCreate:active{transform:scale(.95);}
 
   /* Горизонтальная лента «сторис-кружков» */
@@ -155,7 +155,7 @@
   .capSpacer{height:110px;}
 
   /* Кнопка */
-  .big{width:100%;margin-top:12px;background:var(--navgrad);border:none;border-radius:15px;color:#fff;font-size:15px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 24px rgba(14,165,233,.35);}
+  .big{width:100%;margin-top:12px;background:var(--navgrad);border:none;border-radius:14px;color:#fff;font-size:16px;font-weight:800;min-height:48px;padding:14px 16px;cursor:pointer;box-shadow:0 8px 24px rgba(14,165,233,.35);display:flex;align-items:center;justify-content:center;line-height:1.3;}
 
   /* Профиль */
   #pg-profil{ padding-bottom:110px; }
@@ -169,7 +169,11 @@
   .planBadge{display:inline-block;background:rgba(56,189,248,.14);color:var(--acc2);border-radius:999px;font-size:11px;font-weight:700;padding:4px 10px;margin-top:8px;}
   .ref{background:rgba(56,189,248,.08);border:1px solid var(--bd);border-radius:12px;color:var(--acc2);font-size:12.5px;font-weight:700;padding:11px;margin-top:11px;word-break:break-all;cursor:pointer;}
   .tarr{display:flex;flex-direction:column;gap:10px;}
-.rulesBody{font-size:13.5px;line-height:1.55;color:var(--txt);}
+.rulesBody{font-size:13.5px;line-height:1.55;color:var(--txt);padding-bottom:14px;}
+  /* Закреплённая кнопка приёма оферты: прижата к низу модального окна с плотной
+     подложкой, чтобы документ читался без перекрытия строк. */
+  .rulesFooter{position:sticky;bottom:0;z-index:3;margin:0 -16px;padding:12px 16px calc(16px + env(safe-area-inset-bottom));background:var(--bg,#0d1220);border-top:1px solid var(--bd);box-shadow:0 -12px 24px rgba(0,0,0,.35);}
+  .rulesFooter .big{margin-top:0;}
 .rulesBody p{margin:0 0 9px;}
 .rulesBody h3{color:#fff;margin:14px 0 6px;font-size:15px;}
 .rulesBody h4{color:#7db3ff;margin:0 0 9px;font-size:12.5px;font-weight:600;}
@@ -242,7 +246,7 @@
   .balRight{text-align:right;}
   .balDays{font-size:19px;font-weight:800;}
   .balDays small{font-size:12px;font-weight:600;opacity:.8;}
-  .topupBtn{background:#fff;color:#1e4fd6;border:none;border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;cursor:pointer;margin-top:6px;}
+  .topupBtn{background:#fff;color:#1e4fd6;border:none;border-radius:14px;padding:12px 15px;font-weight:800;font-size:15px;cursor:pointer;margin-top:6px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;}
   .adminCoverBtn{width:100%;background:linear-gradient(135deg,#f0a500,#ffc94a);border:none;border-radius:16px;color:#3a2c00;font-size:14px;font-weight:800;padding:15px;cursor:pointer;box-shadow:0 8px 18px rgba(240,165,0,.35);}
   .adminCoversGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px;height:auto;max-height:none;overflow:visible;}
   .adminCoversGrid .acSlot{position:relative;aspect-ratio:3/4;border-radius:12px;overflow:hidden;cursor:pointer;background:linear-gradient(150deg,#2B6BF3,#7a5bff);border:2px solid transparent;}
@@ -301,11 +305,11 @@
   .baR{right:10px;}
 
   /* 4 капсульные кнопки главного экрана (2 ряда по 2) */
-  .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0 12px;}
-  .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;height:40px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;padding:0 12px;}
+  .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 12px;}
+  .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px;height:auto;padding:0 12px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(56,189,248,.2);cursor:pointer;color:#EAF2FF;transition:transform .25s var(--spring),background .25s;}
   .modeBtn:active{transform:scale(.96);background:rgba(56,189,248,.18);}
-  .modeBtn .m-ic{font-size:16px;pointer-events:none;}
-  .modeBtn .m-t{font-size:13px;font-weight:700;white-space:nowrap;pointer-events:none;}
+  .modeBtn .m-ic{font-size:16px;pointer-events:none;flex:none;}
+  .modeBtn .m-t{font-size:15px;font-weight:700;white-space:nowrap;pointer-events:none;line-height:1.2;}
 
   .typewriter{letter-spacing:.3px;}
   .caret{display:inline-block;width:2px;height:16px;background:#38BDF8;margin-left:1px;vertical-align:middle;animation:twBlink .9s steps(1) infinite;}
@@ -463,7 +467,7 @@
 <div class="panel page hidden" id="pg-trends">
   <div class="h2">🔥 Каталог</div>
   <div class="subtitle">Выберите стиль и загрузите своё фото — получите себя в этом образе</div>
-  <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 50 стилей..." oninput="onSearch(this.value)"/></div>
+  <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 18 образов..." oninput="onSearch(this.value)"/></div>
   <div class="chips" id="catChips"></div>
   <div class="grid" id="trendGrid"></div>
 </div>
@@ -614,7 +618,7 @@
     <span class="backlink" onclick="closeRules()">← Назад</span>
     <div class="h2" style="margin-top:0;">📜 Правила сервиса и оферта</div>
     <div id="rulesText" class="rulesBody"></div>
-    <div style="position:sticky;bottom:0;padding-top:10px;background:var(--bg,#0d1220);">
+    <div class="rulesFooter">
       <button class="big" onclick="acceptRules()">✅ Принять и закрыть</button>
     </div>
   </div>
@@ -953,7 +957,7 @@ var HEROES = [
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
 /* ===== Каталог карточек: 50 уникальных стилей, по 1 карточке на обложку cover_0..cover_49 ===== */
-var CATS7 = ['🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D'];
+var CATS7 = ['✨ Все образы', '🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D' ];
 var STYLES50 = [
 {n:'Уютный 3D-персонаж Pixar',cats:['🎨 Арт и 3D'],s:'3D и Pixar-стиль',cvr:0,pr:'3D Pixar-style character render, young woman with big expressive eyes in a cozy knitted sweater, warm fairytale friendly light'},
 {n:'Люкс-отдых на белоснежной яхте',cats:['🚗 Авто и люкс'],s:'люкс на воде',cvr:1,pr:'glamorous portrait of a woman in white on a pristine white yacht deck, turquoise sea and sky, luxury summer lifestyle, bright editorial light'},
@@ -1046,7 +1050,7 @@ function coverAttr(t){ return 'src="'+t.cover+'" onerror="this.closest(\'.tr\')?
 function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'); }catch(e){ return []; } }
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
-var curCat=CATS7[0], curQ='', shown=24, PAGE=24, filtered=[];
+var curCat=CATS7[0], curQ='', shown=99, PAGE=24, filtered=[];
 function renderCats(){
   var c=document.getElementById('catChips'); c.innerHTML='';
   CATS7.forEach(function(cat){
