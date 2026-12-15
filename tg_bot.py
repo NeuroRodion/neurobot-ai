@@ -3886,12 +3886,20 @@ async def _start_yookassa_server():
     """
     try:
         from aiohttp import web
+
+        @web.middleware
+        async def _cache_control_middleware(request, handler):
+            response = await handler(request)
+            if request.path.startswith("/webapp_assets/"):
+                response.headers["Cache-Control"] = "public, max-age=86400"
+            return response
+
         port = int(os.getenv("PORT") or os.getenv("TG_WEBHOOK_PORT") or "3000")
-        app = web.Application(client_max_size=25 * 1024 * 1024)
+        app = web.Application(client_max_size=25 * 1024 * 1024, middlewares=[_cache_control_middleware])
         app.router.add_get("/", _webapp_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
-        app.router.add_static("/static", _ASSETS_DIR, max_age=86400)
+        app.router.add_static("/static", _ASSETS_DIR)
         app.router.add_get("/static/{filename}", _static_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
         app.router.add_get("/api/webapp_status", _api_webapp_status)
