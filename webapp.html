@@ -1362,6 +1362,7 @@ function go(){
 
 /* ======== Прогресс / отправка ======== */
 var __loadTimer=null, __loadPct=0, __resultImageUrl='', __loadMode='photo', __genBusy=false;
+var __lastChargeGens=null; // остаток ✦ после заряженной генерации (null → показ уведомления не требуется)
 var __abortCtrl=null; // AbortController текущей генерации
 var __genButtons=['qbCreate','bc-btn','animateSendBtn'];
 
@@ -1496,6 +1497,7 @@ function sendToChat(){ document.getElementById('resultOverlay').classList.remove
 function closeResult(){ document.getElementById('resultOverlay').classList.remove('open'); }
 function post(payload, withFile){
   if(genBusy()) return; // защита от двойного запуска
+  __lastChargeGens=null;
   var isVideo = /animate|trend_video/i.test(payload.action||'');
   var f = withFile ? (launchMode==='product' ? productPhotoFile : (userPhotoFile || buildPhotoFile)) : null;
   var doPost = function(photo){
@@ -1514,6 +1516,7 @@ function post(payload, withFile){
       .then(function(r){ return r.json().catch(function(){return{};}).then(function(j){ return {ok:r.ok,j:j}; }); })
       .then(function(res){
         if(res.j && res.j.limit_reached){ showLimitReached(res.j); return; }
+        __lastChargeGens = (res.j && typeof res.j.gens_left==='number' && !IS_OWNER) ? res.j.gens_left : null;
         if(res.ok && res.j && res.j.job_id){ pollJob(res.j.job_id); return; }
         if(res.ok && res.j && typeof res.j.gens_left==='number'){ setGens(res.j.gens_left); }
         if(res.ok){ finishLoading(true); }
@@ -1544,6 +1547,7 @@ function pollJob(jobId){
         if(j.status==='done'){
           __resultImageUrl = (j.video_url || j.image_url || '');
           finishLoading(true, __resultImageUrl);
+          if(__lastChargeGens===0){ notifyFreeUsed(); }
         } else {
           failLoading('⚠️ Сервер не завершил обработку. Попробуйте ещё раз.');
         }
@@ -2083,6 +2087,14 @@ function showToast(msg){
     t._timer=setTimeout(function(){ t.style.opacity='0'; }, 3200);
   }catch(e){ try{ alert(msg); }catch(_){} }
 }
+/* Уведомление об окончании бесплатной генерации: показывается ТОЛЬКО по факту
+   использования последней ✦ (после реальной генерации, когда баланс стал 0),
+   обычному пользователю (не админу/владельцу). Сам по себе (просто при открытии
+   профиля) — никогда. */
+function notifyFreeUsed(){
+  if(IS_OWNER) return;
+  showToast('✨ Бесплатная генерация использована! Чтобы продолжить создавать фото-образы и видео 9:16, выберите удобный пакет во вкладке «Тарифы».');
+}
 /* ======== Редактор (до/после) ======== */
 var editTool='', editFmt='3:4', editorBefore=null, editorAfter=null;
 function onEditorFile(inp){
@@ -2118,6 +2130,7 @@ function sendEdit(){
   if(genBusy()) return;
   if(!editTool){ alert('Сначала выберите инструмент'); return; }
   if(!editorBefore){ alert('Загрузите фото для редактирования'); return; }
+  __lastChargeGens=null;
   var cmd=document.getElementById('editorCmd').value.trim();
   compressDataURLPromise(editorBefore,1600,0.88).then(function(bb){
     var fd=new FormData();
@@ -2133,6 +2146,7 @@ function sendEdit(){
       .then(function(r){ return r.json().catch(function(){return {};}); })
       .then(function(j){
         if(j && j.limit_reached){ document.getElementById('buildCap').style.display=''; showLimitReached(j); return; }
+        __lastChargeGens = (j && typeof j.gens_left==='number' && !IS_OWNER) ? j.gens_left : null;
         if(j && typeof j.gens_left==='number'){ setGens(j.gens_left); }
         pollEditJob(j, abs);
       })
@@ -2162,6 +2176,7 @@ function showEditDone(imageUrl){
   // Показываем шторку ДО/ПОСЛЕ с локальным превью (реальный результат в чате).
   editorAfter=editorBefore; // в WEBAPP отображаем снимок; итог — в чате
   finishLoading(true, imageUrl || (typeof mPreview!=='undefined' && mPreview && mPreview.src ? mPreview.src : ''));
+  if(__lastChargeGens===0){ notifyFreeUsed(); }
   var bw=document.getElementById('baWrap'); bw.style.display='block';
   document.getElementById('baBefore').src=editorBefore; document.getElementById('baAfter').src=editorAfter;
   setupSlider();

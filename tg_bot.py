@@ -461,6 +461,13 @@ def refund_cnt(user_id: int, n: int = 1) -> None:
 
 TARIFF_END_MSG = "⚠️ Ваш тариф закончился, оплатите пакет генераций, чтобы продолжить!"
 
+# Уведомление о том, что пользователь израсходовал свою последнюю (бесплатную)
+# генерацию и баланс стал равен 0. Показывается ТОЛЬКО после фактического
+# использования последней ✦ (см. _done_caption и статус задачи в Mini App).
+FREE_USED_MSG = ("✨ Бесплатная генерация использована! "
+                 "Чтобы продолжить создавать фото-образы и видео 9:16, "
+                 "выберите удобный пакет во вкладке «Тарифы».")
+
 
 def tariff_packs_inline() -> InlineKeyboardMarkup:
     """Кнопки пакетов генераций для сообщения «тариф закончился»."""
@@ -1035,6 +1042,9 @@ def _done_caption(user_id: int, job_id: str, base: str) -> str:
     """Подпись готового фото из Mini App: ✅ Готово! Списано: {cost} ✦ · Остаток: {new_gens} ✦.
 
     Для админа подпись не дополняется (списания не было, нет смысла взывать к балансу).
+    Если пользователь (не админ) израсходовал последнюю ✦ и баланс стал 0 — в подпись
+    добавляется аккуратное уведомление о выборе пакета во вкладке «Тарифы» (и это уведомление
+    происходит ТОЛЬКО по факту получения результата, никогда само по себе).
     """
     if is_admin(user_id):
         return base
@@ -1043,7 +1053,10 @@ def _done_caption(user_id: int, job_id: str, base: str) -> str:
     rem = st.get("charged_remaining")
     if rem is None:
         return base
-    return f"{base}\n✅ Готово! Списано: {cost} ✦ · Остаток: {rem} ✦"
+    tail = f"{base}\n✅ Готово! Списано: {cost} ✦ · Остаток: {rem} ✦"
+    if int(rem) <= 0:
+        tail += f"\n\n{FREE_USED_MSG}"
+    return tail
 
 
 def _start_job(job_id: str, coro):
@@ -1651,24 +1664,18 @@ async def back_button(message: Message):
 
 
 def _check_access(message: Message) -> bool:
-    # Проверка: активен триал/подписка/админ.
+    # Монетизация по балансу генераций ✦: доступ есть, пока у пользователя
+    # (не админа) есть хотя бы 1 ✦ (gens_left >= 1). Активный триал/подписка по
+    # времени больше НЕ блокируют и НЕ ограничивают доступ.
     uid = message.from_user.id
     if is_admin(uid):
         return True
-    cd = format_access_countdown(uid)
-    if cd.get("active"):
-        return True
     user = get_user_by_id(uid) or {}
-    # Новым с активным триалом разрешаем (пока не истёк).
-    if user.get("plan") == "trial" and user.get("trial_until"):
-        try:
-            end = datetime.fromisoformat(user["trial_until"]).astimezone(MIASS_TZ)
-            if end > datetime.now(MIASS_TZ):
-                return True
-        except Exception:
-            pass
-    # Триал исчерпан / подписка завершилась — доступ закрыт.
-    return False
+    try:
+        gens = int(user.get("gens_left") if user.get("gens_left") is not None else 0)
+    except Exception:
+        gens = 0
+    return gens >= 1
 
 
 async def _require_access(message: Message) -> bool:
@@ -1678,8 +1685,7 @@ async def _require_access(message: Message) -> bool:
     try:
         uid = message.from_user.id
         get_or_create_user(uid, (message.from_user.username or ""), (message.from_user.first_name or ""))
-        await message.answer("⏳ **Ваш бесплатный тест-драйв завершён.**\n"
-                             "Чтобы продолжить, выбери тариф:", reply_markup=tariffs_inline())
+        await message.answer(TARIFF_END_MSG, reply_markup=tariff_packs_inline())
     except Exception as exc:
         logger.debug("require_access: %s", exc)
     return False
@@ -1994,13 +2000,21 @@ async def on_web_app_data(message: Message):
     action = (payload.get("action", "") or "").strip()
     prompt = (payload.get("prompt", "") or "").strip()
 
-    if not _check_access(message) and not is_admin(uid):
+    if not is_admin(uid):
+        u = get_user_by_id(uid) or {}
+        gens = 0
         try:
-            await message.answer("⏳ **Пробный период закончился.** Выбери тариф, чтобы продолжить:",
-                                 reply_markup=tariffs_inline())
+            gens = int(u.get("gens_left") if u.get("gens_left") is not None else 0)
         except Exception:
-            pass
-        return
+            gens = 0
+        if gens < 1:
+            # Баланс исчерпан — сообщение об этом НЕ шлётся само по себе, только
+            # по факту/попытке использования. Здесь просто открываем витрину тарифов.
+            try:
+                await message.answer(TARIFF_END_MSG, reply_markup=tariff_packs_inline())
+            except Exception:
+                pass
+            return
 
     # Базовый фильтр запрещённых запросов (п. 4 Оферты) — до любой генерации.
     if prompt and _is_forbidden_request(prompt):
@@ -2329,62 +2343,11 @@ def maintenance_mode() -> bool:
 
 
 # ============================== WATCHER ==============================
-async def background_watcher():
-    while True:
-        try:
-            now = datetime.now(MIASS_TZ)
-            with db() as conn:
-                users = [dict(r) for r in conn.execute(
-                    "SELECT * FROM users WHERE is_banned=0").fetchall()]
-            for u in users:
-                uid = u["user_id"]
-                if is_admin(uid):
-                    continue
-                try:
-                    target_id = uid
-                    if u.get("plan") in ("premium", "basic", "express") and u.get("plan_until"):
-                        end = datetime.fromisoformat(u["plan_until"]).astimezone(MIASS_TZ)
-                        if end <= now and not u.get("trial_expired_notified"):
-                            with db() as conn2:
-                                conn2.execute("UPDATE users SET plan='free', trial_expired_notified=1 "
-                                              "WHERE user_id=?", (uid,))
-                            try:
-                                await bot.send_message(target_id, "⏳ **Ваш доступ закончился** — подписка завершилась. "
-                                                     "Продлите на витрине тарифов.")
-                            except Exception:
-                                pass
-                        elif ((end - now) <= timedelta(hours=24)) and not u.get("trial_warned_24h"):
-                            with db() as conn2:
-                                conn2.execute("UPDATE users SET trial_warned_24h=1 WHERE user_id=?", (uid,))
-                            try:
-                                await bot.send_message(target_id, f"⏰ До окончания доступа осталось **менее 24 часов**.\n"
-                                                     f"Действует до {end.strftime('%d.%m.%Y %H:%M')} (UTC+5).")
-                            except Exception:
-                                pass
-                    elif u.get("plan") == "trial" and u.get("trial_until"):
-                        end = datetime.fromisoformat(u["trial_until"]).astimezone(MIASS_TZ)
-                        if end <= now and not u.get("trial_expired_notified"):
-                            with db() as conn2:
-                                conn2.execute("UPDATE users SET plan='free', trial_expired_notified=1 "
-                                              "WHERE user_id=? AND plan='trial'", (uid,))
-                            try:
-                                await bot.send_message(target_id, "⏳ **Пробный период закончился**. "
-                                                     "Выберите тариф на витрине, чтобы продолжить.")
-                            except Exception:
-                                pass
-                        elif ((end - now) <= timedelta(hours=24)) and not u.get("trial_warned_24h"):
-                            with db() as conn2:
-                                conn2.execute("UPDATE users SET trial_warned_24h=1 WHERE user_id=?", (uid,))
-                            try:
-                                await bot.send_message(target_id, "⏰ Пробный период закончится менее чем через 24 часа.\n"
-                                                     f"Он действует до {end.strftime('%d.%m.%Y %H:%M')} (UTC+5).")
-                            except Exception:
-                                pass
-                except Exception as exc:
-                    logger.debug("watcher user %s: %s", uid, exc)
-        except Exception as exc:
-            logger.error("watcher: %s", exc)
-        await asyncio.sleep(300)
+# Фоновая рассылка «Пробный период закончился» / «доступ заканчивается» убрана:
+# монетизация построена на балансе генераций ✦, и никакие уведомления об
+# окончании доступа пользователю сами по себе не приходят. Уведомление об
+# исчерпании последней бесплатной ✦ показывается только по факту её
+# использования — см. _done_caption и статус задачи в Mini App.
 
 
 async def _run_broadcast(text: str):
@@ -2953,19 +2916,22 @@ async def _api_webapp_run(request):
     if not user_id or not action:
         return web.json_response({"ok": False, "error": "bad_req"}, status=400)
 
-    # Доступ.
+    # Доступ: монетизация построена на балансе генераций ✦. Пока у пользователя
+    # (не админа) есть хотя бы 1 ✦ (gens_left >= 1) — доступ открыт, никакие
+    # сообщения об окончании пробного периода/доступа ему не приходят. Сообщение
+    # об исчерпании бесплатной ✦ шлётся только по факту её использования (см.ниже).
     user = get_user_by_id(user_id) or {}
-    has = is_admin(user_id) or format_access_countdown(user_id).get("active")
+    gens_left = 0
+    try:
+        gens_left = int(user.get("gens_left") if user.get("gens_left") is not None else 0)
+    except Exception:
+        gens_left = 0
+    has = is_admin(user_id) or gens_left >= 1
     if not has:
-        # Пробный период закончился — шлём кнопку оплаты тарифа в чат.
-        try:
-            ui = user.get("username") or user.get("first_name") or ""
-            get_or_create_user(user_id, ui or "", ui or "")
-            await bot.send_message(user_id, "⏳ **Пробный период закончился.**\nВыбери тариф, чтобы продолжить:",
-                                   reply_markup=tariffs_inline())
-        except Exception as exc:
-            logger.warning("webapp_run no-access msg: %s", exc)
-        return web.json_response({"ok": False, "needs_pay": True})
+        # Баланс исчерпан: сообщение об этом НЕ отправляется само по себе. Клиенту
+        # лишь сообщаем, что нужна оплата (витрина тарифов откроется на его стороне).
+        return web.json_response({"ok": False, "limit_reached": True, "gens_left": 0,
+                                  "message": TARIFF_END_MSG})
 
     # Базовый фильтр запрещённых запросов (п. 4 Оферты) — ДО списания ✦.
     if prompt and _is_forbidden_request(prompt):
@@ -3139,7 +3105,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                     _save_result_image(job_id, img_bytes)
                     await b.send_photo(chat_id=user_id,
                                        photo=BufferedInputFile(img_bytes, filename="copy_style.jpg"),
-                                       caption="🖼 **Образ в стиле вашей картинки готов!**\nСтиль: " + combined[:120])
+                                       caption=_done_caption(user_id, job_id, "🖼 **Образ в стиле вашей картинки готов!**\nСтиль: " + combined[:120]))
                     ok = True
                 else:
                     res = await _analyze_photo_bytes(photo_bytes, "Опиши этот образ кратко.")
@@ -3174,9 +3140,10 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 mp4 = await _build_song_clip(raw, g, cover)
                 if mp4 and os.path.getsize(mp4) > 3000:
                     await b.send_video(chat_id=user_id, video=FSInputFile(mp4),
-                                       caption=f"🎵 **Песня · {g}**\n\n{raw[:900]}\n\n_Формат: инструментал_"
-                                               if not with_words else
-                                       f"🎵 **Песня · {g}**\n\n{raw[:900]}")
+                                       caption=_done_caption(user_id, job_id,
+                                           f"🎵 **Песня · {g}**\n\n{raw[:900]}\n\n_Формат: инструментал_"
+                                           if not with_words else
+                                           f"🎵 **Песня · {g}**\n\n{raw[:900]}"))
                     _spawn(_del_file_after(mp4))
                     sent_video = True
                     ok = True
@@ -3186,7 +3153,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 # Если клип не собрался — просто обложка + текст.
                 if cover:
                     await b.send_photo(chat_id=user_id, photo=BufferedInputFile(cover, filename="song.jpg"),
-                                       caption=f"🎵 **Песня · {g}**\n\n{raw[:900]}")
+                                       caption=_done_caption(user_id, job_id, f"🎵 **Песня · {g}**\n\n{raw[:900]}"))
                     ok = True
                 else:
                     await b.send_message(user_id, f"🎵 **Твоя песня · {g}**\n\n{raw[:1000]}")
@@ -3206,7 +3173,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
             if img:
                 _save_result_image(job_id, img)
                 await b.send_photo(chat_id=user_id, photo=BufferedInputFile(img, filename="card.jpg"),
-                                   caption="🛍 **Карточка товара готова!**\nМожно публиковать на Wildberries, Ozon и в соцсети.")
+                                   caption=_done_caption(user_id, job_id, "🛍 **Карточка товара готова!**\nМожно публиковать на Wildberries, Ozon и в соцсети."))
                 _spawn(_log_gen(user_id, "edit", f"Карточка товара: {name[:40]}"))
                 ok = True
             else:
@@ -3226,7 +3193,7 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
             mp4 = await _build_tiktok_video(prompt or "короткая смешная история", gender="")
             if mp4 and os.path.getsize(mp4) > 4000:
                 await b.send_video(chat_id=user_id, video=FSInputFile(mp4),
-                                   caption="🎬 **Твоё TikTok-видео готово!**")
+                                   caption=_done_caption(user_id, job_id, "🎬 **Твоё TikTok-видео готово!**"))
                 _spawn(_log_gen(user_id, "video", "Видео TikTok: " + (prompt or "")[:60]))
                 _spawn(_del_file_after(mp4))
                 ok = True
@@ -3543,7 +3510,8 @@ async def _api_webapp_edit_photo(request):
                                   "message": TARIFF_END_MSG})
 
     job_id = _new_job_id()
-    _JOBS[job_id] = {"status": "running", "charged_user": user_id}
+    _JOBS[job_id] = {"status": "running", "charged_user": user_id, "charged_cost": 1,
+                     "charged_remaining": new_gens}
     _start_job(job_id, _run_edit_task(user_id, photo_bytes, style, size, action_word, job_id))
     return web.json_response({"ok": True, "job_id": job_id, "gens_left": new_gens})
 
@@ -3561,7 +3529,7 @@ async def _run_edit_task(user_id: int, photo_bytes, style: str, size, action_wor
             im = Image_wrap(_apply_natural_skin_finish(result), size)
             _save_result_image(job_id, im)
             await b.send_photo(chat_id=user_id, photo=BufferedInputFile(im, filename="edited.jpg"),
-                               caption="🎚 **Ваше фото отредактировано!**")
+                               caption=_done_caption(user_id, job_id, "🎚 **Ваше фото отредактировано!**"))
             _spawn(_log_gen(user_id, "edit", f"Редактор: {action_word}"))
             ok = True
         else:
@@ -5526,9 +5494,8 @@ BotCommand(command="rules", description="📜 Правила сервиса и �
         except Exception as exc:
             logger.warning("Не удалось установить menu_button WebApp: %s", exc)
 
-    # Запускаем ЮKassa-сервер, watcher доступа и цикл гороскопов в фоне.
+    # Запускаем ЮKassa-сервер и цикл гороскопов в фоне.
     _spawn(_start_yookassa_server())
-    _spawn(background_watcher())
     _spawn(horoscope_cycle())
 
     logger.info("NeuroBot AI (TG) запущен! polling...")
