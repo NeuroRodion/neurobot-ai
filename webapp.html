@@ -201,9 +201,15 @@
   .sheet{background:var(--bg);border-top:1px solid var(--bd);width:100%;max-width:480px;max-height:92vh;overflow-y:auto;border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));}
   .modal .sheet{padding-bottom:100px;}
   .backlink{color:var(--acc2);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-bottom:12px;}
-  .stylePreview{width:100%;aspect-ratio:3/4;max-height:300px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);}
+  .stylePreview{width:100%;aspect-ratio:3/4;max-height:320px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);}
   .styleHero{position:relative;}
-  .styleHero .stylePreview{width:100%;aspect-ratio:3/4;max-height:300px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);box-shadow:0 14px 34px rgba(14,165,233,.18);}
+  .styleHero .stylePreview{width:100%;aspect-ratio:3/4;max-height:320px;object-fit:cover;border-radius:16px;display:block;border:1px solid var(--bd);box-shadow:0 14px 34px rgba(14,165,233,.18);cursor:pointer;}
+  .coverHint{position:absolute;right:10px;bottom:10px;z-index:3;background:rgba(3,6,14,.6);backdrop-filter:blur(4px);color:#dff1ff;font-size:10.5px;font-weight:700;border-radius:999px;padding:5px 10px;pointer-events:none;letter-spacing:.2px;}
+  /* Полноэкранный просмотр обложки: тёмный фон, contain, крестик и закрытие по фону */
+  .coverViewer{position:fixed;inset:0;z-index:3000;background:rgba(0,0,0,.94);display:none;align-items:center;justify-content:center;padding:20px;}
+  .coverViewer.open{display:flex;}
+  .coverViewer img{max-width:100%;max-height:92vh;object-fit:contain;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.6);}
+  .cvClose{position:absolute;top:14px;right:16px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.12);border:none;color:#fff;font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center;z-index:4;cursor:pointer;}
   .mMetaRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;}
   .mTag{background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.4);color:var(--acc2);font-size:11px;font-weight:800;letter-spacing:.4px;border-radius:999px;padding:5px 12px;}
   .mCounter{color:#d9b54a;font-size:12px;font-weight:800;display:inline-flex;align-items:center;gap:4px;}
@@ -719,6 +725,7 @@
     <span class="backlink" onclick="closeModal()">← Назад</span>
     <div class="styleHero">
       <img class="stylePreview" id="mPreview" src="" alt=""/>
+      <span class="coverHint">🖼 нажмите — на весь экран</span>
     </div>
     <div class="styleTitle" id="mTitle"></div>
     <div class="mMetaRow">
@@ -870,6 +877,12 @@
   </div>
 </div>
 
+<!-- Полноэкранный просмотр обложки -->
+<div class="coverViewer" id="coverViewer" onclick="closeCoverViewer()">
+  <button class="cvClose" onclick="event.stopPropagation();closeCoverViewer()">✕</button>
+  <img id="coverViewerImg" src="" alt="Просмотр обложки"/>
+</div>
+
 <script>
 var tg = window.Telegram && window.Telegram.WebApp;
 function autoFullscreen(){
@@ -1004,6 +1017,8 @@ var curGenre = 'Поп', curTrackType = 'words';
 var productPhotoFile = null;
 /* Парное фото */
 var pairPhotos = [null, null];
+/* Честный счётчик генераций по стилям: {style_id: count}, загружается с сервера. */
+var styleCounters = {};
 
 /* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
@@ -1259,12 +1274,14 @@ function openBirthday(){
 function openModal(t){
   launchMode = 'ephoto';
   activeStyle = t;
-  openModalSheet(t.prompt, null, t.name, 'Загрузите своё фото — получите себя в этом образе.');
+  openModalSheet(t.prompt, t.cover || null, t.name, 'Загрузите своё фото — получите себя в этом образе.');
 }
 function openModalSheet(prompt, preview, title, desc, mode){
   launchMode = mode || (prompt ? 'ephoto' : 'photo');
   var mp=document.getElementById('mPreview');
-  if(preview){ mp.src=preview; mp.style.display='block'; } else mp.style.display='none';
+  if(preview){ mp.src=preview; mp.style.display='block'; mp.style.cursor='pointer';
+    mp.onclick=function(ev){ ev.stopPropagation(); openCoverViewer(preview); };
+  } else { mp.style.display='none'; mp.onclick=null; }
   document.getElementById('mTitle').textContent=title;
   document.getElementById('mPrompt').textContent=prompt ? ('Промпт: '+prompt) : ''; // только для бэкенда, не видно (CSS display:none)
   document.getElementById('mDesc').textContent=desc||'';
@@ -1272,7 +1289,11 @@ function openModalSheet(prompt, preview, title, desc, mode){
   var tagEl=document.getElementById('mTag'), cntEl=document.getElementById('mCounter');
   if(activeStyle){
     if(tagEl) tagEl.textContent = (activeStyle.cat||'СТИЛЬ');
-    if(cntEl){ var p=(typeof activeStyle.pop==='number')?activeStyle.pop:popFor(0); cntEl.textContent='✦ '+p+' генераций'; }
+    if(cntEl){
+      var sid = String(activeStyle.id||'');
+      var c = (styleCounters && typeof styleCounters[sid] === 'number') ? styleCounters[sid] : 0;
+      cntEl.textContent='✦ '+c+' генераций';
+    }
   } else {
     if(tagEl) tagEl.textContent='СТИЛЬ';
     if(cntEl) cntEl.textContent='';
@@ -1318,6 +1339,22 @@ function onProductFile(inp){
   rd.readAsDataURL(f);
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+/* Полноэкранный просмотр обложки: клик по картинке, без иконки лупы.
+   Тёмный фон, object-fit:contain, крестик ✕, закрытие по клику на фон. */
+function openCoverViewer(src){
+  if(!src) return;
+  try{ vibrateApp('light'); }catch(e){}
+  var v=document.getElementById('coverViewer');
+  var im=document.getElementById('coverViewerImg');
+  im.src=src;
+  v.classList.add('open');
+  document.body.style.overflow='hidden';
+}
+function closeCoverViewer(){
+  var v=document.getElementById('coverViewer');
+  v.classList.remove('open');
+  document.body.style.overflow='';
+}
 function openPairModal(){
   pairPhotos=[null,null];
   document.getElementById('pairUpload1').classList.remove('hasImg');
@@ -1524,12 +1561,12 @@ function showLoading(title, sub, mode){
       p2=document.getElementById('stage2tx'),
       p3=document.getElementById('stage3tx');
   if(__loadMode==='video'){
-    if(p1) p1.textContent='Рендерим сцены видео 9:16...';
+    if(p1) p1.textContent='Рендерим сцены 9:16...';
     if(p2) p2.textContent='Собираем MP4-ролик...';
     if(p3) p3.textContent='Финализируем звук и движение...';
   } else {
     if(p1) p1.textContent='Подготавливаем кадр...';
-    if(p2) p2.textContent='Нейросеть прорисовывает детали...';
+    if(p2) p2.textContent='Нейросеть прорисовывает образ...';
     if(p3) p3.textContent='Финальная обработка...';
   }
   ['stage1','stage2','stage3'].forEach(function(id){ document.getElementById(id).className='stage'; });
@@ -1634,6 +1671,9 @@ function post(payload, withFile){
   if(genBusy()) return; // защита от двойного запуска
   __lastChargeGens=null;
   var isVideo = /animate|trend_video/i.test(payload.action||'');
+  if(activeStyle && payload && typeof payload==='object' && !payload.style_id){
+    payload.style_id = activeStyle.id || '';
+  }
   var f = withFile ? (launchMode==='product' ? productPhotoFile : (userPhotoFile || buildPhotoFile)) : null;
   var doPost = function(photo){
     var fd=new FormData();
@@ -2406,11 +2446,21 @@ function ensureRender(){
   var g=document.getElementById('magGrid');
   if(g && !g.childNodes.length) renderMag();
 }
+function loadStyleCounters(){
+  try{
+    fetch('/api/webapp_init',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:uidNum()})})
+      .then(function(r){return r.json().catch(function(){return{};});})
+      .then(function(j){
+        if(j && j.style_counters){ styleCounters = j.style_counters || {}; }
+      }).catch(function(){});
+  }catch(e){}
+}
 function startApp(){
   try{
     setupStars();
     ensureRender();
     loadProfile();
+    loadStyleCounters();
     twStart();
   }catch(e){ console.error('NB init', e); try{ ensureRender(); }catch(e2){} }
 }

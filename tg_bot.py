@@ -182,6 +182,15 @@ POLZA_API_BASE = os.getenv("POLZA_API_BASE", "https://api.polza.ai/api/v1").rstr
 POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "google/nano-banana-3").strip()
 POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "google/nano-banana-3").strip()
 POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "google/veo-3.1-lite").strip()
+# Запасные модели, если основная недоступна (перебор по очереди).
+#  - фото: qwen/qwen-image-3-pro, kling/kling-image-4.0, openai/gpt-image-1
+#  - видео 9:16: bytedance/seedance-2.5-flash (имеет значение ОСНОВНОЙ fallback для вео)
+POLZA_IMAGE_MODELS = [m.strip() for m in os.getenv(
+    "POLZA_IMAGE_MODELS",
+    "google/nano-banana-3,qwen/qwen-image-3-pro,kling/kling-image-4.0,openai/gpt-image-1").split(",") if m.strip()] or ["google/nano-banana-3"]
+POLZA_VIDEO_MODELS = [m.strip() for m in os.getenv(
+    "POLZA_VIDEO_MODELS",
+    "google/veo-3.1-lite,bytedance/seedance-2.5-flash").split(",") if m.strip()] or ["google/veo-3.1-lite"]
 
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
@@ -253,6 +262,8 @@ def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS user_email (user_id INTEGER PRIMARY KEY, email TEXT, updated_at TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS gen_history (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                   "user_id INTEGER, kind TEXT, caption TEXT, created_at TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS style_counters ("
+                  "style_id TEXT PRIMARY KEY, cnt INTEGER DEFAULT 0)")
         for k, v in {
             "price_7d": str(PRICE_7D_DEFAULT), "price_30d": str(PRICE_30D_DEFAULT),
             "price_90d": str(PRICE_90D_DEFAULT), "price_3d": "79",
@@ -296,6 +307,31 @@ def get_price_30d() -> int:
         return int(float(get_setting("price_30d", str(PRICE_30D_DEFAULT))))
     except Exception:
         return PRICE_30D_DEFAULT
+
+
+# ===== Честный счётчик генераций по стилям (webapp) =====
+def get_style_counters() -> dict:
+    """Возвращает {style_id: cnt} реальных завершённых генераций по каждому стилю (только успешные)."""
+    try:
+        with db() as conn:
+            rows = conn.execute("SELECT style_id, cnt FROM style_counters").fetchall()
+        return {str(r["style_id"]): int(r["cnt"] or 0) for r in rows}
+    except Exception:
+        return {}
+
+
+def bump_style_counter(style_id: str) -> None:
+    """Увеличивает счётчик стиля на +1 ПОСЛЕ успешной генерации."""
+    if not style_id:
+        return
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO style_counters (style_id, cnt) VALUES (?, 1) "
+                "ON CONFLICT(style_id) DO UPDATE SET cnt = cnt + 1",
+                (str(style_id),))
+    except Exception:
+        pass
 
 
 def get_price_90d() -> int:
@@ -2763,6 +2799,7 @@ async def _api_webapp_init(request):
         "unlimited": admin,
         "balance": balance,
         "p3": get_price_3d(), "p7": get_price_7d(), "p30": get_price_30d(), "p90": get_price_90d(),
+        "style_counters": get_style_counters(),
     })
 
 
@@ -2893,6 +2930,7 @@ async def _api_webapp_run(request):
     prompt = ""
     genre = ""
     track_type = ""
+    style_id = ""
     photo_bytes = None
     photo2_bytes = None
     try:
@@ -2904,6 +2942,7 @@ async def _api_webapp_run(request):
             prompt = (body.get("prompt", "") or "").strip()
             genre = (body.get("genre", "") or "").strip()
             track_type = (body.get("track_type", "") or "").strip()
+            style_id = (body.get("style_id", "") or "").strip()
         else:
             reader = await request.multipart()
             while True:
@@ -2921,6 +2960,8 @@ async def _api_webapp_run(request):
                     genre = (await part.read()).decode("utf-8", "ignore").strip()
                 elif name == "track_type":
                     track_type = (await part.read()).decode("utf-8", "ignore").strip()
+                elif name == "style_id":
+                    style_id = (await part.read()).decode("utf-8", "ignore").strip()
                 elif name == "photo":
                     photo_bytes = await part.read()
                 elif name == "photo2":
@@ -3001,7 +3042,7 @@ async def _api_webapp_run(request):
     _JOBS[job_id]["charged_cost"] = cost
     if not is_admin(user_id) and isinstance(new_gens, int) and action != "horo":
         _JOBS[job_id]["charged_remaining"] = new_gens
-    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, photo2_bytes, genre, track_type, job_id))
+    _start_job(job_id, _run_webapp_task(user_id, action, prompt, photo_bytes, photo2_bytes, genre, track_type, job_id, style_id))
     gens_resp = new_gens if (action != "horo" and not is_admin(user_id)) else None
     resp = {"ok": True, "job_id": job_id}
     if gens_resp is not None:
@@ -3009,7 +3050,7 @@ async def _api_webapp_run(request):
     return web.json_response(resp)
 
 
-async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, photo2_bytes=None, genre="", track_type="", job_id=""):  # type: ignore[no-untyped-def]
+async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, photo2_bytes=None, genre="", track_type="", job_id="", style_id=""):  # type: ignore[no-untyped-def]
     """Фоновая часть /api/webapp_run: генерирует результат и шлёт в чат.
 
     Потому что AI/image-генерация может длиться десятки секунд — работаем в фоне,
@@ -3272,6 +3313,10 @@ async def _run_webapp_task(user_id: int, action: str, prompt: str, photo_bytes, 
                 ok = True
         except Exception as exc:
             logger.exception("webapp horo")
+
+    if ok and style_id and str(style_id).startswith("s"):
+        # Честный счётчик стилей: считаем только реально завершившиеся успешные генерации.
+        bump_style_counter(str(style_id))
 
     return ok
 
@@ -4615,29 +4660,31 @@ async def _polza_image_base64(data: bytes, max_side: int = 1024) -> str:
 
 
 async def _polza_generate(prompt: str) -> bytes | None:
-    """Генерация изображения по тексту через Polza.ai/images/generations (chat/completions image-модель)."""
+    """Генерация изображения по тексту через Polza.ai/images/generations.
+
+    Пробует модели по очереди: google/nano-banana-3 (главная) → запасные
+    (qwen/qwen-image-3-pro, kling/kling-image-4.0, openai/gpt-image-1).
+    """
     if not POLZA_API_KEY:
         return None
-    try:
-        headers = await _polza_headers()
-        payload = {
-            "model": POLZA_IMAGE_GEN_MODEL,
-            "prompt": prompt,
-            "n": 1,
-        }
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{POLZA_API_BASE}/images/generations", headers=headers, json=payload)
-            decoded = _extract_image_from_polza_response(resp)
-            if decoded:
-                return decoded
-            # Резерв: chat/completions с image-моделью.
-            chat_payload = {"model": POLZA_IMAGE_GEN_MODEL, "messages": [{"role": "user", "content": prompt}]}
-            resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
-            decoded = _extract_image_from_polza_response(resp)
-            if decoded:
-                return decoded
-    except Exception as exc:
-        logger.warning("Polza generate error: %s", exc)
+    models = list(dict.fromkeys(POLZA_IMAGE_MODELS))
+    for model in models:
+        try:
+            headers = await _polza_headers()
+            payload = {"model": model, "prompt": prompt, "n": 1}
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/images/generations", headers=headers, json=payload)
+                decoded = _extract_image_from_polza_response(resp)
+                if decoded:
+                    return decoded
+                # Резерв: chat/completions с image-моделью.
+                chat_payload = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+                resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
+                decoded = _extract_image_from_polza_response(resp)
+                if decoded:
+                    return decoded
+        except Exception as exc:
+            logger.warning("Polza generate %s error: %s", model, exc)
     return None
 
 
@@ -4706,27 +4753,31 @@ async def _polza_edit_image(photo_bytes: bytes, style_prompt: str) -> bytes | No
     try:
         headers = await _polza_headers()
         image_b64 = await _polza_image_base64(photo_bytes)
-        # 1) images/edits с исходным фото (flux-kontext-pro / gpt-image-1).
-        edit_payload = {"model": POLZA_IMAGE_EDIT_MODEL, "prompt": style_prompt, "image": image_b64, "n": 1}
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{POLZA_API_BASE}/images/edits", headers=headers, json=edit_payload)
-            decoded = _extract_image_from_polza_response(resp)
-            if decoded:
-                return decoded
-            # 2) chat/completions с image-моделью (часть провайдеров образов через неё).
+        models = list(dict.fromkeys(POLZA_IMAGE_MODELS))
+        # 1) images/edits с исходным фото — пробуем все модели по очереди.
+        for model in models:
+            edit_payload = {"model": model, "prompt": style_prompt, "image": image_b64, "n": 1}
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/images/edits", headers=headers, json=edit_payload)
+                decoded = _extract_image_from_polza_response(resp)
+                if decoded:
+                    return decoded
+        # 2) chat/completions с image-моделью (часть провайдеров образов через неё).
+        for model in models:
             chat_payload = {
-                "model": POLZA_IMAGE_EDIT_MODEL,
+                "model": model,
                 "messages": [{"role": "user", "content": [
                     {"type": "text", "text": style_prompt},
                     {"type": "image_url", "image_url": {"url": image_b64}},
                 ]}],
             }
-            resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
-            decoded = _extract_image_from_polza_response(resp)
-            if decoded:
-                return decoded
-            # 3) Резерв — генерация по тексту.
-            return await _polza_generate(style_prompt)
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(f"{POLZA_API_BASE}/chat/completions", headers=headers, json=chat_payload)
+                decoded = _extract_image_from_polza_response(resp)
+                if decoded:
+                    return decoded
+        # 3) Резерв — генерация по тексту.
+        return await _polza_generate(style_prompt)
     except Exception as exc:
         logger.warning("Polza edit error: %s", exc)
         try:
@@ -4744,9 +4795,7 @@ async def _polza_animate_video(photo_bytes: bytes, prompt: str) -> bytes | None:
     """
     if not POLZA_API_KEY or not photo_bytes:
         return None
-    models = [m.strip() for m in os.getenv("POLZA_VIDEO_MODELS", "").split(",") if m.strip()]
-    if POLZA_VIDEO_MODEL and POLZA_VIDEO_MODEL not in models:
-        models.insert(0, POLZA_VIDEO_MODEL)
+    models = list(dict.fromkeys(POLZA_VIDEO_MODELS))
     models += ["minimax/video-01-live", "luma/ray-2"]
     models = list(dict.fromkeys(models))
     image_b64 = await _polza_image_base64(photo_bytes, max_side=1280)
@@ -4789,9 +4838,7 @@ async def _polza_text_to_video(prompt: str) -> bytes | None:
     """
     if not POLZA_API_KEY:
         return None
-    models = [m.strip() for m in os.getenv("POLZA_VIDEO_MODELS", "").split(",") if m.strip()]
-    if POLZA_VIDEO_MODEL and POLZA_VIDEO_MODEL not in models:
-        models.insert(0, POLZA_VIDEO_MODEL)
+    models = list(dict.fromkeys(POLZA_VIDEO_MODELS))
     models += ["minimax/video-01-live", "luma/ray-2"]
     models = list(dict.fromkeys(models))
     for model in models:
