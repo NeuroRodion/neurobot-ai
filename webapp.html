@@ -1043,7 +1043,7 @@ var pairPhotos = [null, null];
 /* Честный счётчик генераций по стилям: {style_id: count}, загружается с сервера. */
 var styleCounters = {};
 
-/* ======== Каталог 1200+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
+/* ======== Каталог 50+ реальных фотосессий (БЕЗ аниме/мультяшек/киберпанка) ======== */
 var HEROES = [
   {icon:'❄️', g:'g-winter', sub:'живой снимок на iPhone', prompt:'candid close-up winter selfie portrait shot on iPhone 15 Pro, young woman in fluffy white fur hat and white knitted turtleneck sweater, natural skin pores and texture with freckles, tiny snowflakes on eyelashes and hair, soft winter backlight sun glow, raw unedited photo, NO airbrush, NO plastic skin, NO CGI'},
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
@@ -1146,13 +1146,13 @@ function applyCoversFromServer(covers){
   var keys=Object.keys(covers), changed=false;
   STYLES50.forEach(function(s, idx){
     var cIdx=(typeof s.cvr==='number')?s.cvr:(idx%COVER_COUNT);
-    /* Слоты #19/#20 — заведомо пустые (их файлы дублировали #6/#7). Не показываем ни в
-       публичных лентах, ни в админке без свежей загрузки нового фото. */
-    var blocked = (idx===19 || idx===20);
-    var has = !blocked && (covers[String(idx)] || covers[cIdx] || (__knownCovers.indexOf(cIdx)>=0 && !s.noCover));
+    /* Все 50 слотов равноправны: если владелец загрузил обложку в слот (в т.ч.
+       19/20), она показывается в публичных лентах. Выведение на карточку доверяется
+       автодедупликации по файлу картинки в renderMag/renderGrid. */
+    var has = covers[String(idx)] || covers[cIdx] || (__knownCovers.indexOf(cIdx)>=0 && !s.noCover);
     var cur=CATALOG[idx];
     if(!cur) return;
-    var newCover = blocked ? '' : (covers[String(idx)] ? covers[String(idx)] : ((!s.noCover && __knownCovers.indexOf(cIdx)>=0) ? coverUrl(cIdx) : ''));
+    var newCover = covers[String(idx)] ? covers[String(idx)] : ((!s.noCover && __knownCovers.indexOf(cIdx)>=0) ? coverUrl(cIdx) : '');
     if(!!has !== cur.hasCover || newCover!==cur.cover){ cur.hasCover=!!has; cur.cover=newCover; cur.coverFb=newCover; changed=true; }
   });
   if(changed){
@@ -1245,15 +1245,14 @@ function renderGrid(){
   var favs=getFavs();
   var slice=filtered.slice(0, shown);
   /* Железная защита от дублей фото: одна и та же обложка не может появиться в
-     категории дважды. Set уже показанных cvr, лишние карточки пропускаем. */
-  var seenCvr=new Set();
+     категории дважды. usedImages = Set файлов обложек, уже показанных на карточках;
+     пустую картинку или карточку с уже показанным файлом пропускаем. */
+  var usedImages=new Set();
   slice.forEach(function(t){
     if(!t.cover) return;
+    if(usedImages.has(t.cover)) return;
+    usedImages.add(t.cover);
     var cvr=(typeof t.cvr==='number')?t.cvr:null;
-    if(cvr!==null){
-      if(seenCvr.has(cvr)) return;
-      seenCvr.add(cvr);
-    }
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
     var _sid = String(t.id||'');
     var _cnt = (styleCounters && typeof styleCounters[_sid]==='number') ? styleCounters[_sid] : 0;
@@ -1948,11 +1947,12 @@ function magFilter(){
 function renderMag(){
   var g=document.getElementById('magGrid'); if(!g) return;
   var items=magFilter();
-  var seen=new Set();
+  var usedImages=new Set();
   var out=[];
   items.forEach(function(t){
+    if(!t.cover || usedImages.has(t.cover)){ return; }
+    usedImages.add(t.cover);
     var cIdx=(typeof t.cvr==='number')?t.cvr:null;
-    if(cIdx!==null){ if(seen.has(cIdx)) return; seen.add(cIdx); }
     var _sid = String(t.id||'');
     var _cnt = (styleCounters && typeof styleCounters[_sid]==='number') ? styleCounters[_sid] : 0;
     out.push('<div class="style-card" onclick="vibrateApp(\'light\');openModal(CATALOG['+t.id.replace(/\D/g,'')+'])">'+
@@ -2233,14 +2233,14 @@ function openAdminCovers(){
 function __renderAdminGrid(covers){
   var grid=document.getElementById('adminCoversGrid');
   if(!covers) covers=__profileCache.custom_covers||{};
-  /* Слоты #19 и #20 — изначально пустые: не показываем дублировавшие на них файлы
-     (cover_19/cover_20 повторяли обложки #6/#7). Пустой слот, пока владелец не загрузит новое фото. */
-  var EMPTY_COVER = {19:true, 20:true};
+  /* В админ-панели показываем все 50 слотов без фильтрации, чтобы владелец мог
+     загрузить новую картинку в пустой или дублирующийся слот. Дубли в слотах — это
+     осознанное состояние, их убирает только автодедупликация в публичных лентах. */
   var slots=[];
   for(var i=0;i<STYLES50.length;i++){
     var st=STYLES50[i];
     var cIdx=(typeof st.cvr==='number')?st.cvr:(i%COVER_COUNT);
-    var url = EMPTY_COVER[i] ? '' : (covers[i] ? covers[i] : ((st.noCover) ? '' : coverUrl(cIdx)));
+    var url = covers[i] ? covers[i] : ((st.noCover) ? '' : coverUrl(cIdx));
     var on=(i===__adminSlot)?' on':'';
     slots.push('<div class="acSlot'+on+(url?'':' acEmpty')+'" data-slot="'+i+'" onclick="pickAdminSlot('+i+',this)">'+
       (url?'<img class="acImg" src="'+url+'" alt="" onerror="this.style.opacity=0"/>':'<div class="acEmptyLb" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#8B93A1;font-size:11px;text-align:center;padding:10px;">заглушка</div>')+
