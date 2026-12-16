@@ -846,7 +846,7 @@
   /* Принудительно скрытые обложки из перепутанных/дублирующихся слотов на сайте
      (cover_20..cover_26): даже если файл лежит в webapp_assets/custom_covers/, они
      не попадают в лукбук, пока владелец не загрузит новую обложку в админ-панели. */
-  var HIDDEN = ['cover_20','cover_21','cover_22','cover_24','cover_25','cover_26'];
+  var HIDDEN = ['cover_20','cover_21','cover_22','cover_23','cover_24','cover_25','cover_26'];
   function isHiddenCover(p){ p=String(p||''); return HIDDEN.some(function(h){ return -1!==p.indexOf(h); }); }
   function render(){
     grid.innerHTML = '';

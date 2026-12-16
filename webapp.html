@@ -1211,7 +1211,7 @@ function applyCoversFromServer(covers){
    старый файл. Слот снова появляется на витрине только после того, как владелец загрузит
    НОВУЮ обложку через админ-панель. В самой админ-панели все 50 слотов остаются видимыми.
    Ключ скрытия — id слота ('s'+idx); хранится в localStorage и снимается при загрузке. */
-var HIDDEN_DEFAULT_SLOTS = ['s19','s20','s21','s22','s24','s25','s26'];
+var HIDDEN_DEFAULT_SLOTS = ['s19','s20','s21','s22','s23','s24','s25','s26'];
 function getHiddenSlots(){
   var a=null;
   try{ a=JSON.parse(localStorage.getItem('nb_hidden_slots')||'null'); if(!Array.isArray(a)) a=null; }catch(e){ a=null; }
