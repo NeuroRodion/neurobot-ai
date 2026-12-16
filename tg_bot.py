@@ -2596,8 +2596,8 @@ async def _webapp_handler(request):
                         "window.ADMIN_IDS = " + json.dumps(_admin_ids_js, ensure_ascii=False) + ";")
     html = html.replace("</body>", f"<!-- build: {int(time.time())} --></body>")
     return web.Response(text=html, content_type="text/html",
-                        headers={"Cache-Control": "public, max-age=3600",
-                                 "Pragma": "public",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                                 "Pragma": "no-cache",
                                  "X-Build": str(int(time.time()))})
 
 
