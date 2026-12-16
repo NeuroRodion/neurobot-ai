@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"/>
 <!-- Мгновенный тёмный старт: фон задаётся ещё до загрузки любых ресурсов — ни миллисекунды белого экрана -->
-<style>html,body{background:#0F1115!important;color:#F3F4F6}</style>
+<style>html,body{background:#0A0B10!important;color:#F3F4F6}</style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"/>
-<meta name="theme-color" content="#0F1115"/>
+<meta name="theme-color" content="#0A0B10"/>
 <title>NeuroBot AI</title>
 <!-- CATALOG_SIZE: 11520 STYLES -->
 <style>
@@ -85,10 +85,10 @@
   .style-card{position:relative;border-radius:18px;overflow:hidden;cursor:pointer;aspect-ratio:3/4;border:1px solid rgba(255,255,255,.1);background:#181B22;}
   .style-card:active{transform:scale(.97);}
   .style-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;}
-  .style-card .sc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(15,17,21,.92) 0%,transparent 50%);pointer-events:none;}
-  .style-card .sc-nm{position:absolute;left:12px;right:12px;bottom:26px;z-index:3;font-size:14px;font-weight:600;line-height:1.2;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6);}
-  .style-card .sc-tag{position:absolute;left:12px;top:12px;z-index:3;color:rgba(255,255,255,.88);font-size:9.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;background:rgba(10,11,16,.5);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:4px 9px;}
-  .style-card .sc-cnt{position:absolute;right:12px;bottom:12px;z-index:3;color:rgba(255,255,255,.9);font-size:11px;font-weight:600;background:rgba(10,11,16,.5);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:3px 9px;}
+  .style-card .sc-grad{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.85) 0%,rgba(0,0,0,0.25) 55%,transparent 100%);pointer-events:none;}
+  .style-card .sc-nm{position:absolute;left:12px;right:12px;bottom:16px;z-index:3;font-size:14px;font-weight:600;line-height:1.2;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6);}
+  .style-card .sc-tag{position:absolute;left:12px;top:12px;z-index:3;color:rgba(255,255,255,.92);font-size:9.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;background:rgba(20,22,28,.35);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:4px 9px;}
+  .style-card .sc-cnt{position:absolute;left:12px;bottom:40px;z-index:3;color:rgba(255,255,255,.85);font-size:11px;font-weight:600;letter-spacing:.3px;}
 
   /* Сетка каталога — ровные 2 колонки, чистые отступы */
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
@@ -331,10 +331,10 @@
 
   /* 4 капсульные кнопки главного экрана (2 ряда по 2) */
   .modeGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 12px;}
-  .modeBtn{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px;height:auto;padding:0 12px;border-radius:14px;background:var(--card);border:1px solid rgba(255,255,255,.08);cursor:pointer;color:#F3F4F6;transition:transform .25s var(--spring),background .25s;}
-  .modeBtn:active{transform:scale(.96);background:rgba(59,130,246,.10);}
-  .modeBtn .m-ic{font-size:16px;pointer-events:none;flex:none;}
-  .modeBtn .m-t{font-size:15px;font-weight:600;white-space:nowrap;pointer-events:none;line-height:1.2;}
+  .modeBtn{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;height:auto;padding:0 12px;border-radius:14px;background:rgba(255,255,255,0.06);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.1);cursor:pointer;color:#F3F4F6;transition:transform .25s var(--spring),background .25s;white-space:nowrap;}
+  .modeBtn:active{transform:scale(.96);background:rgba(255,255,255,0.1);}
+  .modeBtn .m-ic{font-size:15px;pointer-events:none;flex:none;opacity:.9;filter:grayscale(.2);}
+  .modeBtn .m-t{font-size:13px;font-weight:600;letter-spacing:.2px;pointer-events:none;line-height:1.2;}
 
   .typewriter{letter-spacing:.3px;}
   .caret{display:inline-block;width:2px;height:16px;background:#2F7CF6;margin-left:1px;vertical-align:middle;animation:twBlink .9s steps(1) infinite;}
@@ -1229,8 +1229,9 @@ function setCat(cat){
 function applyFilter(){
   var favs=getFavs();
   filtered = CATALOG.filter(function(t){
-    /* Публичный каталог скрывает пустые слоты без загруженной обложки. */
-    if(!IS_OWNER && !t.hasCover) return false;
+    /* Публичный каталог строго скрывает пустые слоты без загруженной обложки
+       (владелец добавляет фото в админ-панели «Загрузить свои обложки»). */
+    if(!t.hasCover) return false;
     if(curCat==='Избранное'){ if(favs.indexOf(t.id)<0) return false; }
     else if(curCat.indexOf('Все')!==-1){ /* показать всё */ }
     else if(!(t.cats && t.cats.indexOf(curCat)!==-1)) return false;
@@ -1247,16 +1248,17 @@ function renderGrid(){
      категории дважды. Set уже показанных cvr, лишние карточки пропускаем. */
   var seenCvr=new Set();
   slice.forEach(function(t){
+    if(!t.cover) return;
     var cvr=(typeof t.cvr==='number')?t.cvr:null;
     if(cvr!==null){
       if(seenCvr.has(cvr)) return;
       seenCvr.add(cvr);
     }
-    var c=document.createElement('div'); c.className='tr';
-    c.onclick=function(){ vibrateApp('light'); openModal(t); };
     var heart = (favs.indexOf(t.id)>=0) ? '❤️' : '♡';
     var _sid = String(t.id||'');
     var _cnt = (styleCounters && typeof styleCounters[_sid]==='number') ? styleCounters[_sid] : 0;
+    var c=document.createElement('div'); c.className='tr';
+    c.onclick=function(){ vibrateApp('light'); openModal(t); };
     c.innerHTML='<img class="tc-cover" '+coverAttr(t)+' alt="'+t.name+'" loading="lazy"/>'+
       '<div class="tc-grad"></div>'+
       '<div class="pop">✦ '+_cnt+'</div>'+
@@ -1875,11 +1877,11 @@ function renderCatRows(){
   if(!CATALOG.length) buildCatalog();
   var html='';
   CAT_ROWS.forEach(function(row){
-    var items=CATALOG.filter(function(t){ return t.cats && t.cats.indexOf(row.cat)!==-1; });
+    var items=CATALOG.filter(function(t){ return t.hasCover && t.cats && t.cats.indexOf(row.cat)!==-1; });
     if(!items.length) return;
     var cards=items.map(function(t,i){
-      return '<div class="catCard'+(t.noCover?' catEmpty':'')+'" onclick="vibrateApp(\'light\');openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
-        (t.noCover?'<div class="cc-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:14px;color:#d7dbe2;font-size:12px;font-weight:600;text-align:center;line-height:1.3;z-index:1;">'+t.name+'</div>':'<img '+coverAttr(t)+' alt="" loading="lazy"/>')+
+      return '<div class="catCard" onclick="vibrateApp(\'light\');openModal(CATALOG['+CATALOG.indexOf(t)+'])">'+
+        '<img '+coverAttr(t)+' alt="" loading="lazy"/>'+
         '<div class="cc-grad"></div>'+
         '<div class="cc-txt">'+t.name+'</div></div>';
     }).join('');
@@ -1954,7 +1956,7 @@ function renderMag(){
     var _sid = String(t.id||'');
     var _cnt = (styleCounters && typeof styleCounters[_sid]==='number') ? styleCounters[_sid] : 0;
     out.push('<div class="style-card" onclick="vibrateApp(\'light\');openModal(CATALOG['+t.id.replace(/\D/g,'')+'])">'+
-      '<img src="'+t.cover+'" alt="'+t.name+'" loading="lazy" onerror="var c=this.closest(\'.style-card\');if(c)c.remove();"/>'+
+      '<img src="'+t.cover+'" alt="'+t.name+'" loading="lazy" onerror="var c=this.closest(\'.style-card\');if(c)c.style.display=\'none\';"/>'+
       '<div class="sc-grad"></div>'+
       '<div class="sc-tag">'+(t.cat||'СТИЛЬ')+'</div>'+
       '<div class="sc-nm">'+t.name+'</div>'+

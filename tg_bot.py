@@ -177,22 +177,23 @@ FAL_FLUX_URL = os.getenv("FAL_FLUX_URL", "https://fal.run/fal-ai/flux-pro/kontex
 POLZA_API_KEY = os.getenv("POLZA_API_KEY", "").strip()
 POLZA_API_BASE = os.getenv("POLZA_API_BASE", "https://api.polza.ai/api/v1").rstrip("/")
 # Приоритетные модели Polza.ai для фото и видео 9:16:
-#  - фото: google/nano-banana-3 (главная для POLZA_API_KEY);
-#  - видео: google/veo-3.1, kling/kling-v2-0-master, kling/kling-v1-6-pro,
-#    bytedance/seedance-2.5-pro (перебор по очереди).
-POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "google/nano-banana-3").strip()
-POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "google/nano-banana-3").strip()
-POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "google/veo-3.1").strip()
+#  - фото: kling/kling-image-4.0 (главная), запасные qwen/qwen-image-3-pro,
+#    google/nano-banana-3;
+#  - видео: kling/kling-v2-0-master, kling/kling-v1-6-pro,
+#    bytedance/seedance-2.5-pro, google/veo-3.1 (перебор по очереди).
+POLZA_IMAGE_GEN_MODEL = os.getenv("POLZA_IMAGE_GEN_MODEL", "kling/kling-image-4.0").strip()
+POLZA_IMAGE_EDIT_MODEL = os.getenv("POLZA_IMAGE_EDIT_MODEL", "kling/kling-image-4.0").strip()
+POLZA_VIDEO_MODEL = os.getenv("POLZA_VIDEO_MODEL", "kling/kling-v2-0-master").strip()
 # Запасные модели, если основная недоступна (перебор по очереди).
-#  - фото: qwen/qwen-image-3-pro, kling/kling-image-4.0, openai/gpt-image-1
+#  - фото: kling/kling-image-4.0, qwen/qwen-image-3-pro, google/nano-banana-3
 #  - видео 9:16: kling/kling-v2-0-master, kling/kling-v1-6-pro,
 #    bytedance/seedance-2.5-pro, google/veo-3.1
 POLZA_IMAGE_MODELS = [m.strip() for m in os.getenv(
     "POLZA_IMAGE_MODELS",
-    "google/nano-banana-3,qwen/qwen-image-3-pro,kling/kling-image-4.0,openai/gpt-image-1").split(",") if m.strip()] or ["google/nano-banana-3"]
+    "kling/kling-image-4.0,qwen/qwen-image-3-pro,google/nano-banana-3").split(",") if m.strip()] or ["kling/kling-image-4.0"]
 POLZA_VIDEO_MODELS = [m.strip() for m in os.getenv(
     "POLZA_VIDEO_MODELS",
-    "kling/kling-v2-0-master,kling/kling-v1-6-pro,bytedance/seedance-2.5-pro,google/veo-3.1").split(",") if m.strip()] or ["google/veo-3.1"]
+    "kling/kling-v2-0-master,kling/kling-v1-6-pro,bytedance/seedance-2.5-pro,google/veo-3.1").split(",") if m.strip()] or ["kling/kling-v2-0-master"]
 
 # База
 _TG_DB_DEFAULT = "/app/data/tg_bot.db" if os.path.isdir("/app/data") else os.path.join(
@@ -4676,8 +4677,8 @@ async def _polza_image_base64(data: bytes, max_side: int = 1024) -> str:
 async def _polza_generate(prompt: str) -> bytes | None:
     """Генерация изображения по тексту через Polza.ai/images/generations.
 
-    Пробует модели по очереди: google/nano-banana-3 (главная) → запасные
-    (qwen/qwen-image-3-pro, kling/kling-image-4.0, openai/gpt-image-1).
+    Пробует модели по очереди: kling/kling-image-4.0 (главная) → запасные
+    (qwen/qwen-image-3-pro, google/nano-banana-3).
     """
     if not POLZA_API_KEY:
         return None
