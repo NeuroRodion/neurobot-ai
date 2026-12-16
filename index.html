@@ -3,28 +3,26 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<meta name="theme-color" content="#050609"/>
-<meta name="description" content="NeuroBot AI — студийные фотосессии и живые видео 9:16 по одному селфи за 15 секунд. 50+ образов. Хотите так же? Примерьте любой образ бесплатно всего за 1 ✦."/>
-<title>NeuroBot AI — студийные фото и живые видео из одного селфи</title>
+<meta name="theme-color" content="#0B0B0D"/>
+<meta name="description" content="NeuroBot AI — журнальная фотосессия из одного вашего селфи всего за 15 секунд. Цифровая фотостудия 4K Editorial: 50+ глянцевых образов, студийный свет и живые видео 9:16. Примерьте любой образ бесплатно (1 ✦)."/>
+<title>NeuroBot AI — цифровая фотостудия · Журнальные образы из вашего селфи</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
   :root{
-    --bg:#050609;
-    --deep:#07080d;
-    --card:rgba(255,255,255,.045);
-    --card-hover:rgba(255,255,255,.08);
-    --line:rgba(255,255,255,.10);
-    --line-top:rgba(255,255,255,.20);
-    --txt:#F4F5F7;
-    --mut:#9aa2b1;
-    --mut2:#6d7687;
-    --acc:#5B8CFF;
-    --indigo:#6B5BFF;
-    --silver:#C9D2E3;
-    --gold:#E8C37E;
-    --radius:26px;
+    --bg:#0B0B0D;
+    --card:#141418;
+    --card-2:#18181d;
+    --line:rgba(245,242,235,.08);
+    --line-top:rgba(245,242,235,.16);
+    --txt:#F5F2EB;
+    --mut:rgba(245,242,235,.60);
+    --mut2:rgba(245,242,235,.42);
+    --gold:#D9B98A;
+    --gold-soft:rgba(217,185,138,.12);
+    --cream:#EFE7D8;
+    --radius:22px;
   }
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
   html{scroll-behavior:smooth;}
@@ -32,387 +30,358 @@
     background:var(--bg);
     color:var(--txt);
     font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-    line-height:1.55;
+    font-weight:300;
+    line-height:1.6;
     overflow-x:hidden;
     -webkit-font-smoothing:antialiased;
-    padding-top:74px;
+    padding-top:80px;
     position:relative;
   }
-  h1,h2,h3,.display{font-family:'Unbounded',sans-serif;}
-  ::selection{background:rgba(91,140,255,.4);color:#fff;}
+  h1,h2,h3,.display,.logo{font-family:'Playfair Display',Georgia,'Times New Roman',serif;}
+  ::selection{background:rgba(217,185,138,.35);color:#fff;}
   a{color:inherit;text-decoration:none;}
-  .wrap{max-width:1180px;margin:0 auto;padding:0 24px;}
-  @keyframes shimmer{0%{transform:translateX(-120%)}100%{transform:translateX(220%)}}
-  @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
-  @keyframes spinSlow{to{transform:rotate(360deg)}}
-
-  /* ===== Бархатный обсидиановый фон с живыми световыми сферами ===== */
-  .bg-field{position:fixed;inset:0;z-index:-2;overflow:hidden;background:
-    radial-gradient(120% 80% at 50% -10%, #0b1020 0%, var(--bg) 55%);
-    pointer-events:none;}
-  .bg-field .grid{
-    position:absolute;inset:-2px;opacity:.05;
-    background-image:linear-gradient(rgba(201,210,227,.6) 1px,transparent 1px),
-                     linear-gradient(90deg,rgba(201,210,227,.6) 1px,transparent 1px);
-    background-size:64px 64px;
-    -webkit-mask-image:radial-gradient(80% 70% at 50% 12%, #000 30%, transparent 100%);
-    mask-image:radial-gradient(80% 70% at 50% 12%, #000 30%, transparent 100%);
+  .wrap{max-width:1200px;margin:0 auto;padding:0 24px;}
+  .eyebrow{
+    font-family:'Inter';font-weight:400;
+    font-size:11px;letter-spacing:.42em;text-transform:uppercase;
+    color:var(--gold);margin-bottom:22px;
   }
-  .orb{position:absolute;border-radius:50%;filter:blur(120px);will-change:transform,opacity;}
-  .o1{width:640px;height:640px;top:-220px;left:-140px;
-    background:radial-gradient(circle at 35% 35%,rgba(91,140,255,.55),transparent 70%);
-    animation:orb1 26s ease-in-out infinite;}
-  .o2{width:560px;height:560px;top:4%;right:-180px;
-    background:radial-gradient(circle at 50% 50%,rgba(107,91,255,.48),transparent 70%);
-    animation:orb2 32s ease-in-out infinite;}
-  .o3{width:700px;height:700px;bottom:-260px;left:4%;
-    background:radial-gradient(circle at 50% 50%,rgba(180,196,225,.30),transparent 72%);
-    animation:orb3 38s ease-in-out infinite;}
-  .o4{width:520px;height:520px;bottom:16%;right:-120px;
-    background:radial-gradient(circle at 50% 50%,rgba(91,140,255,.38),transparent 70%);
-    animation:orb4 30s ease-in-out infinite;}
-  @keyframes orb1{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(60px,40px) scale(1.12)}}
-  @keyframes orb2{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(-50px,70px) scale(1.08)}}
-  @keyframes orb3{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(70px,-50px) scale(1.1)}}
-  @keyframes orb4{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(-60px,-40px) scale(.94)}}
+  .eyebrow .sep{color:var(--mut2);margin:0 .6em;}
 
-  /* ===== Анимации появления ===== */
-  .reveal{opacity:0;transform:translateY(34px);transition:opacity .9s cubic-bezier(.22,1,.36,1),transform .9s cubic-bezier(.22,1,.36,1);}
+  /* ===== Тонкий элегантный фон с мягкими тенями света ===== */
+  body::before{
+    content:'';position:fixed;inset:0;z-index:-2;pointer-events:none;
+    background:
+      radial-gradient(70% 45% at 78% -6%, rgba(217,185,138,.07), transparent 60%),
+      radial-gradient(55% 40% at 8% 18%, rgba(245,242,235,.04), transparent 60%),
+      linear-gradient(180deg,#0B0B0D 0%, #0e0e11 45%, #0B0B0D 100%);
+  }
+  body::after{
+    content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.35;
+    background-image:radial-gradient(rgba(245,242,235,.055) 1px, transparent 1px);
+    background-size:34px 34px;
+  }
+  @keyframes fadeUp{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:none}}
+  .reveal{opacity:0;transform:translateY(30px);transition:opacity 1s cubic-bezier(.22,1,.36,1),transform 1s cubic-bezier(.22,1,.36,1);}
   .reveal.in{opacity:1;transform:none;}
-  .reveal-d1{transition-delay:.08s}
-  .reveal-d2{transition-delay:.16s}
-  .reveal-d3{transition-delay:.24s}
-  .reveal-d4{transition-delay:.32s}
 
-  /* ===== Стеклянная карточка ===== */
-  .glass{
+  .card{
     background:var(--card);
-    backdrop-filter:blur(28px);
-    -webkit-backdrop-filter:blur(28px);
     border:1px solid var(--line);
     border-radius:var(--radius);
-    position:relative;
-    transition:transform .5s cubic-bezier(.22,1,.36,1),border-color .5s,background .5s;
+    transition:transform .6s cubic-bezier(.22,1,.36,1),border-color .5s,background .5s;
   }
-  .glass::before{
-    content:'';position:absolute;top:0;left:16%;right:16%;height:1px;
-    background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);
-    border-radius:999px;opacity:.7;transition:opacity .4s;
-  }
-  .glass:hover{transform:translateY(-6px);border-color:var(--line-top);background:var(--card-hover);}
-
-  /* ===== Spotlight hover-подсветка границы ===== */
-  .spot{position:relative;}
-  .spot::after{
-    content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;
-    background:radial-gradient(360px circle at var(--mx,50%) var(--my,50%),rgba(120,150,255,.22),transparent 55%);
-    transition:opacity .4s;
-  }
-  .spot:hover::after{opacity:1;}
-  @media(hover:none){.spot::after{display:none;}}
+  .card:hover{border-color:var(--line-top);}
 
   /* ===== Кнопки ===== */
   .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:10px;
-    font-family:'Unbounded',sans-serif;font-weight:600;font-size:14px;
-    padding:18px 30px;border-radius:999px;cursor:pointer;border:none;
-    color:#fff;background:linear-gradient(135deg,#5B8CFF,#6B5BFF);
-    box-shadow:0 14px 44px rgba(91,120,255,.4),inset 0 1px 0 rgba(255,255,255,.28);
-    transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s,filter .35s;
-    position:relative;overflow:hidden;white-space:nowrap;
+    display:inline-flex;align-items:center;justify-content:center;gap:12px;
+    font-family:'Inter';font-weight:500;font-size:13.5px;
+    padding:17px 30px;border-radius:999px;cursor:pointer;border:1px solid transparent;
+    color:#0B0B0D;background:var(--cream);
+    letter-spacing:.01em;white-space:nowrap;
+    transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s,background .35s,color .35s,border-color .35s;
+    box-shadow:0 18px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.5);
   }
-  .btn::after{
-    content:'';position:absolute;top:0;left:0;width:40%;height:100%;
-    background:linear-gradient(105deg,transparent,rgba(255,255,255,.4),transparent);
-    animation:shimmer 3.4s infinite;
-  }
-  .btn:hover{transform:translateY(-3px) scale(1.02);box-shadow:0 20px 56px rgba(91,120,255,.55);filter:brightness(1.06);}
-  .btn:active{transform:translateY(0) scale(.98);}
-  .btn.ghost{background:rgba(255,255,255,.05);border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.12);backdrop-filter:blur(16px);}
-  .btn.ghost::after{display:none;}
-  .btn.ghost:hover{background:rgba(255,255,255,.1);}
-  .btn.tg{background:linear-gradient(135deg,#2AABEE,#0088CC);box-shadow:0 14px 44px rgba(42,171,238,.34),inset 0 1px 0 rgba(255,255,255,.25);}
-  .btn.sm{padding:11px 18px;font-size:12.5px;}
-
-  /* ===== Бейдж ===== */
-  .badge{
-    display:inline-flex;align-items:center;gap:8px;
-    background:var(--card);border:1px solid var(--line);
-    backdrop-filter:blur(14px);border-radius:999px;
-    padding:9px 16px;font-size:13px;font-weight:600;color:#cdd5e2;
-    letter-spacing:.2px;
-  }
-  .badge .dot{width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 12px var(--acc);animation:pulseDot 2s infinite;}
-  @keyframes pulseDot{0%,100%{box-shadow:0 0 12px var(--acc)}50%{box-shadow:0 0 22px var(--acc)}}
+  .btn:hover{transform:translateY(-3px);box-shadow:0 24px 50px rgba(0,0,0,.45);background:#fff;}
+  .btn:active{transform:translateY(0);}
+  .btn.ghost{background:rgba(245,242,235,.04);color:var(--txt);border-color:var(--line);box-shadow:inset 0 1px 0 rgba(245,242,235,.08);}
+  .btn.ghost:hover{background:rgba(245,242,235,.08);border-color:var(--line-top);}
+  .btn.gold{background:linear-gradient(135deg,#E6C69A,#C9A56D);color:#0B0B0D;box-shadow:0 18px 44px rgba(217,185,138,.28),inset 0 1px 0 rgba(255,255,255,.5);}
+  .btn.sm{padding:12px 22px;font-size:12.5px;}
 
   /* ===== Шапка ===== */
   .nav{
     position:fixed;top:0;left:0;right:0;z-index:900;
-    background:rgba(5,6,9,.66);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+    background:rgba(11,11,13,.72);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
     border-bottom:1px solid var(--line);
   }
-  .nav .wrap{display:flex;align-items:center;justify-content:space-between;height:74px;gap:20px;}
-  .nav-logo{font-family:'Unbounded';font-weight:700;font-size:17px;display:flex;align-items:center;gap:10px;}
-  .nav-logo .logo-ic{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#5B8CFF,#6B5BFF);display:flex;align-items:center;justify-content:center;font-size:17px;box-shadow:0 6px 18px rgba(107,91,255,.4);}
-  .nav-links{display:flex;align-items:center;gap:28px;}
-  .nav-links a{color:var(--mut);font-size:14px;font-weight:500;transition:color .2s;}
+  .nav .wrap{display:flex;align-items:center;justify-content:space-between;height:80px;gap:20px;}
+  .nav-logo{font-size:22px;letter-spacing:.03em;font-weight:600;display:flex;align-items:center;gap:12px;}
+  .nav-logo .mark{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 14px rgba(217,185,138,.9);}
+  .nav-logo small{font-family:'Inter';font-size:10px;letter-spacing:.34em;color:var(--mut2);font-weight:400;margin-top:5px;}
+  .nav-links{display:flex;align-items:center;gap:34px;}
+  .nav-links a{color:var(--mut);font-size:13.5px;font-weight:400;letter-spacing:.02em;position:relative;transition:color .25s;}
+  .nav-links a::after{content:'';position:absolute;left:0;bottom:-7px;width:0;height:1px;background:var(--gold);transition:width .3s;}
   .nav-links a:hover{color:#fff;}
+  .nav-links a:hover::after{width:100%;}
   .nav-actions{display:flex;align-items:center;gap:12px;}
-  .icon-btn{width:42px;height:42px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .25s;font-size:19px;}
-  .icon-btn:hover{background:var(--card-hover);border-color:var(--line-top);transform:translateY(-2px);}
-  .burger{display:none;}
+  .burger{display:none;width:44px;height:44px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:#fff;font-size:20px;align-items:center;justify-content:center;cursor:pointer;}
 
-  /* ===== Hero ===== */
-  .hero{padding:74px 0 80px;position:relative;overflow:hidden;}
-  .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:64px;align-items:center;}
-  .hero h1{font-size:44px;line-height:1.12;letter-spacing:-1px;font-weight:700;margin:26px 0 20px;}
-  .hero h1 .grad{background:linear-gradient(100deg,#6AA6FF,#B49CFF 55%,#FF9AD5);-webkit-background-clip:text;background-clip:text;color:transparent;}
-  .hero p.lead{font-size:17px;color:var(--mut);max-width:520px;margin-bottom:36px;}
-  .hero-actions{display:flex;gap:14px;flex-wrap:wrap;align-items:center;}
-  .hero-note{margin-top:22px;font-size:13px;color:var(--mut2);display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
-  .hero-note b{color:var(--txt);}
-  .hero-trust{display:flex;gap:14px;flex-wrap:wrap;margin-top:26px;align-items:center;}
-  .trust-item{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);}
-  .trust-item .ti{width:22px;height:22px;border-radius:7px;background:rgba(46,204,113,.14);display:flex;align-items:center;justify-content:center;font-size:12px;}
+  /* ===== HERO ===== */
+  .hero{padding:96px 0 100px;position:relative;}
+  .hero-grid{display:grid;grid-template-columns:1.04fr .96fr;gap:72px;align-items:center;}
+  .hero h1{
+    font-size:58px;line-height:1.06;letter-spacing:-.02em;font-weight:600;
+    margin:0 0 26px;color:var(--txt);
+  }
+  .hero h1 em{font-style:italic;color:var(--gold);}
+  .hero .lead{
+    font-size:17px;color:var(--mut);max-width:470px;margin-bottom:40px;font-weight:300;
+    letter-spacing:.01em;
+  }
+  .hero .lead b{color:var(--txt);font-weight:500;}
+  .hero-trust{display:flex;gap:30px;flex-wrap:wrap;margin-top:38px;}
+  .trust-item{display:flex;align-items:center;gap:11px;font-size:12.5px;color:var(--mut2);letter-spacing:.02em;font-weight:300;}
+  .trust-item .ti{width:20px;height:20px;border-radius:50%;border:1px solid var(--line-top);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--gold);}
 
-  /* ===== Слайдер До/После с 3D-наклоном ===== */
-  .showcase{perspective:1400px;}
-  .ba-3d{transition:transform .5s cubic-bezier(.18,.85,.24,1);transform-style:preserve-3d;will-change:transform;}
-  .ba-wrap{position:relative;border-radius:30px;overflow:hidden;aspect-ratio:3/4;border:1px solid var(--line-top);box-shadow:0 50px 110px rgba(0,0,0,.66),0 0 0 1px rgba(255,255,255,.04);touch-action:none;user-select:none;-webkit-user-select:none;background:#0b0d13;}
+  /* ===== Глянцевый слайдер До/После ===== */
+  .showcase{position:relative;}
+  .ba-stand{
+    position:relative;border-radius:26px;overflow:hidden;aspect-ratio:3/4;
+    border:1px solid var(--line-top);
+    background:#101013;
+    box-shadow:0 60px 120px rgba(0,0,0,.7), 0 0 0 1px rgba(245,242,235,.03);
+    touch-action:none;user-select:none;-webkit-user-select:none;
+  }
   .ba-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;}
   .ba-after{position:absolute;inset:0;overflow:hidden;}
   .ba-after img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;}
-  .ba-before{position:absolute;top:14px;left:14px;z-index:5;background:rgba(8,9,12,.55);backdrop-filter:blur(12px);border:1px solid var(--line);padding:6px 13px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:1px;color:#aab4c4;text-transform:uppercase;}
-  .ba-after-lb{position:absolute;top:14px;right:14px;z-index:5;background:linear-gradient(135deg,#5B8CFF,#6B5BFF);padding:6px 13px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:1px;color:#fff;text-transform:uppercase;box-shadow:0 8px 22px rgba(107,91,255,.5);}
-  .ba-handle{position:absolute;top:0;bottom:0;width:3px;background:#fff;z-index:6;box-shadow:0 0 20px rgba(0,0,0,.7);cursor:ew-resize;transform:translateX(-1px);}
-  .ba-handle::before{content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.12);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.55);box-shadow:0 10px 26px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.5);display:flex;align-items:center;justify-content:center;}
-  .ba-handle::after{content:'⟷';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:19px;font-weight:700;z-index:2;text-shadow:0 1px 6px rgba(0,0,0,.6);}
-  .ba-caption{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:7;white-space:nowrap;background:rgba(8,9,12,.6);backdrop-filter:blur(16px);border:1px solid var(--line-top);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;color:#fff;display:inline-flex;gap:8px;align-items:center;}
+  .ba-label{
+    position:absolute;top:18px;z-index:5;font-size:10.5px;font-weight:400;
+    letter-spacing:.3em;text-transform:uppercase;color:var(--txt);
+    background:rgba(11,11,13,.5);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border:1px solid var(--line);padding:8px 16px;border-radius:999px;
+  }
+  .ba-before{left:18px;}
+  .ba-after-lb{right:18px;color:var(--gold);border-color:rgba(217,185,138,.35);}
+  .ba-handle{position:absolute;top:0;bottom:0;width:2px;background:rgba(245,242,235,.9);z-index:6;cursor:ew-resize;transform:translateX(-1px);box-shadow:0 0 24px rgba(0,0,0,.6);}
+  .ba-handle::before{
+    content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:52px;height:52px;border-radius:50%;background:rgba(11,11,13,.55);backdrop-filter:blur(10px);
+    border:1px solid rgba(245,242,235,.4);box-shadow:0 10px 26px rgba(0,0,0,.5);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .ba-handle::after{content:'⟷';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:18px;z-index:2;}
+  .ba-caption{
+    position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:7;
+    white-space:nowrap;background:rgba(11,11,13,.6);backdrop-filter:blur(16px);
+    border:1px solid var(--line);padding:11px 20px;border-radius:999px;
+    font-size:12px;letter-spacing:.03em;color:var(--txt);display:inline-flex;gap:9px;align-items:center;font-weight:300;
+  }
   .ba-caption .spark{color:var(--gold);}
-  .ba-hint{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);z-index:7;font-size:11px;color:#cdd5e0;background:rgba(8,9,12,.45);padding:5px 12px;border-radius:999px;backdrop-filter:blur(10px);white-space:nowrap;opacity:.85;}
-  .ba-floater{position:absolute;z-index:4;background:rgba(12,13,18,.68);backdrop-filter:blur(18px);border:1px solid var(--line-top);border-radius:18px;padding:12px 16px;font-size:13px;color:#fff;animation:floaty 5s ease-in-out infinite;white-space:nowrap;}
-  .ba-floater .big-num{font-size:18px;font-weight:700;color:var(--gold);font-family:'Unbounded';}
-  .bf1{top:96px;right:-14px;font-weight:600;}
+  .money-card{
+    position:absolute;bottom:-26px;right:-14px;z-index:8;background:var(--gold-soft);
+    border:1px solid rgba(217,185,138,.35);backdrop-filter:blur(18px);
+    border-radius:18px;padding:16px 20px;
+  }
+  .money-card .n{font-family:'Playfair Display';font-size:22px;color:var(--gold);font-weight:600;line-height:1;}
+  .money-card .l{font-size:11px;color:var(--mut);letter-spacing:.04em;margin-top:4px;}
 
-  /* ===== Бегущая лента ===== */
-  .marquee{position:relative;overflow:hidden;padding:22px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.02),transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);}
-  .marquee-track{display:flex;width:max-content;animation:scrollX 34s linear infinite;gap:0;}
+  /* ===== Элегантная лента ===== */
+  .marquee{position:relative;overflow:hidden;padding:26px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);-webkit-mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);}
+  .marquee-track{display:flex;width:max-content;animation:scrollX 40s linear infinite;gap:0;}
   .marquee:hover .marquee-track{animation-play-state:paused;}
   @keyframes scrollX{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
-  .m-item{display:flex;align-items:center;gap:26px;padding:0 26px;white-space:nowrap;font-family:'Unbounded',sans-serif;font-weight:600;font-size:15px;letter-spacing:.5px;color:#dfe6f2;}
-  .m-item .m-dot{width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,#5B8CFF,#B49CFF);box-shadow:0 0 16px rgba(107,91,255,.9);margin-left:26px;flex-shrink:0;}
+  .m-item{display:flex;align-items:center;gap:30px;padding:0 30px;white-space:nowrap;font-family:'Playfair Display';font-style:italic;font-size:17px;color:var(--mut);letter-spacing:.02em;}
+  .m-item .m-dot{width:5px;height:5px;border-radius:50%;background:var(--gold);flex-shrink:0;}
 
-  /* ===== Секции ===== */
-  section{padding:96px 0;}
-  .sec-head{max-width:700px;margin-bottom:56px;}
-  .sec-head .kicker{font-size:13px;font-weight:700;letter-spacing:2.4px;text-transform:uppercase;color:var(--acc);margin-bottom:16px;}
-  .sec-head h2{font-size:36px;line-height:1.16;letter-spacing:-.5px;font-weight:700;}
-  .sec-head p{color:var(--mut);margin-top:16px;font-size:16px;}
+  section{padding:110px 0;}
+  .sec-head{max-width:720px;margin-bottom:60px;}
+  .sec-head h2{font-size:44px;line-height:1.12;letter-spacing:-.01em;font-weight:600;margin-bottom:18px;}
+  .sec-head p{color:var(--mut);font-size:16.5px;font-weight:300;}
   .center{text-align:center;margin-left:auto;margin-right:auto;}
+  .sec-head.center .eyebrow{margin-bottom:18px;}
 
-  /* ===== Bento-сетка шагов (3 карточки, spotlight) ===== */
-  .bento{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;}
-  .b-cell{padding:36px 30px 40px;overflow:hidden;min-height:320px;display:flex;flex-direction:column;}
-  .b-cell .b-ic{width:58px;height:58px;border-radius:18px;background:rgba(91,140,255,.14);border:1px solid rgba(91,140,255,.25);display:flex;align-items:center;justify-content:center;font-size:28px;margin-bottom:28px;box-shadow:0 10px 30px rgba(91,140,255,.18);}
-  .b-cell .b-num{font-family:'Unbounded';font-size:80px;font-weight:800;line-height:1;letter-spacing:-2px;margin-bottom:auto;-webkit-background-clip:text;background-clip:text;color:transparent;background-image:linear-gradient(160deg,#6AA6FF,#B49CFF 55%,#FF9AD5);}
-  .b-cell h3{font-size:21px;margin:20px 0 12px;letter-spacing:-.3px;}
-  .b-cell p{color:var(--mut);font-size:15px;}
-  .b-cell .cell-cta{display:inline-flex;align-items:center;gap:8px;margin-top:24px;color:var(--acc);font-weight:600;font-size:14px;}
-  .b-cell .cell-cta:hover{color:#fff;}
-  .b-cell .cell-cta .arr{transition:transform .3s;}
-  .b-cell .cell-cta:hover .arr{transform:translateX(5px);}
-  .b-cell.hot{background:linear-gradient(165deg,rgba(91,140,255,.16),rgba(255,255,255,.02));border-color:rgba(91,140,255,.45);}
+  /* ===== Лукбук-галерея ===== */
+  .look-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;}
+  .look-card{position:relative;border-radius:20px;overflow:hidden;cursor:pointer;background:var(--card);border:1px solid var(--line);display:block;}
+  .look-media{position:relative;aspect-ratio:3/4;overflow:hidden;}
+  .look-media img{width:100%;height:100%;object-fit:cover;display:block;transition:transform 1s cubic-bezier(.22,1,.36,1);filter:saturate(.96) contrast(1.02);}
+  .look-card:hover .look-media img{transform:scale(1.06);}
+  .look-media::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(11,11,13,.9) 0%,rgba(11,11,13,0) 42%);}
+  .look-num{position:absolute;top:18px;left:18px;z-index:2;font-family:'Inter';font-size:10.5px;font-weight:500;letter-spacing:.32em;color:var(--txt);background:rgba(11,11,13,.42);backdrop-filter:blur(12px);border:1px solid var(--line);padding:8px 15px;border-radius:999px;}
+  .look-body{position:absolute;left:22px;right:22px;bottom:20px;z-index:2;}
+  .look-cat{font-size:10px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold);margin-bottom:8px;}
+  .look-name{font-family:'Playfair Display';font-size:21px;font-weight:500;line-height:1.25;color:#fff;margin-bottom:14px;}
+  .look-cta{display:inline-flex;align-items:center;gap:9px;font-family:'Inter';font-size:12.5px;font-weight:400;letter-spacing:.02em;color:var(--txt);border-bottom:1px solid var(--line-top);padding-bottom:3px;transition:border-color .3s,color .3s;}
+  .look-card:hover .look-cta{color:#fff;border-color:var(--gold);}
+  .look-cta .arr{color:var(--gold);transition:transform .3s;}
+  .look-card:hover .look-cta .arr{transform:translateX(4px);}
+  .gallery-note{text-align:center;margin-top:44px;color:var(--mut2);font-size:13.5px;}
+  .gallery-note b{color:var(--txt);font-weight:500;}
 
-  /* ===== Галерея ===== */
-  .gallery{background:linear-gradient(180deg,transparent,rgba(91,140,255,.04) 40%,transparent);}
-  .filters{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:44px;}
-  .f-chip{background:var(--card);border:1px solid var(--line);color:var(--mut);padding:11px 22px;border-radius:999px;font-size:14px;font-weight:600;cursor:pointer;transition:all .3s;font-family:'Inter',sans-serif;}
-  .f-chip:hover{color:#fff;border-color:var(--line-top);transform:translateY(-2px);}
-  .f-chip.on{background:linear-gradient(135deg,#5B8CFF,#6B5BFF);color:#fff;border-color:transparent;box-shadow:0 10px 30px rgba(91,120,255,.35);}
-  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;}
-  .g-card{overflow:hidden;cursor:pointer;border-radius:22px;}
-  .g-media{position:relative;aspect-ratio:3/4;overflow:hidden;}
-  .g-media img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .9s cubic-bezier(.22,1,.36,1);}
-  .g-card:hover .g-media img, .g-card:focus-within .g-media img{transform:scale(1.09);}
-  .g-media::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(5,6,9,.86),transparent 55%);}
-  .g-tag{position:absolute;top:14px;left:14px;z-index:2;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;background:rgba(8,9,12,.5);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:999px;padding:5px 12px;}
-  .g-cta{position:absolute;left:14px;right:14px;bottom:14px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,.10);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:16px;padding:14px 16px;font-size:14px;font-weight:600;opacity:0;transform:translateY(10px);transition:opacity .45s,transform .45s;box-shadow:0 14px 40px rgba(0,0,0,.4);}
-  .g-card:hover .g-cta, .g-card:focus-within .g-cta{opacity:1;transform:none;}
-  .g-cta .arr{color:var(--acc);font-size:20px;background:rgba(91,140,255,.18);border-radius:10px;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;}
-  .g-name{position:absolute;left:14px;right:14px;bottom:56px;z-index:2;color:#fff;font-size:15px;font-weight:600;text-shadow:0 2px 8px rgba(0,0,0,.7);}
-  .g-card .g-cta .g-cta-label{pointer-events:none;}
+  /* ===== Шаги ===== */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;}
+  .step{padding:40px 34px 42px;position:relative;overflow:hidden;}
+  .step .st-num{font-family:'Playfair Display';font-size:64px;font-weight:500;line-height:1;color:transparent;-webkit-background-clip:text;background-clip:text;background-image:linear-gradient(135deg,rgba(217,185,138,.9),rgba(217,185,138,.3));margin-bottom:26px;}
+  .step h3{font-size:22px;font-weight:600;margin-bottom:14px;letter-spacing:-.01em;}
+  .step p{color:var(--mut);font-size:15px;font-weight:300;}
+  .step .arrow{
+    display:inline-flex;align-items:center;gap:8px;margin-top:24px;font-size:13px;font-weight:400;color:var(--gold);transition:color .3s;
+  }
+  .step .arrow .a{transition:transform .3s;display:inline-block;}
+  .step:hover .arrow .a{transform:translateX(4px);}
 
   /* ===== Тарифы ===== */
-  .pricing{position:relative;overflow:hidden;}
-  .price-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:8px;}
-  .price-card{padding:36px 28px;display:flex;flex-direction:column;}
-  .price-card.hot{border-color:rgba(91,140,255,.55);background:linear-gradient(180deg,rgba(91,140,255,.14),rgba(255,255,255,.03));box-shadow:0 20px 60px rgba(91,120,255,.18);transform:translateY(-10px);}
-  .price-card.hot::before{left:30%;right:30%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),transparent);}
-  .price-card.hot:hover{transform:translateY(-16px);}
-  .p-badge{align-self:flex-start;margin-bottom:18px;background:linear-gradient(135deg,#FFB35C,#FF8A5C);color:#1a1206;font-size:11px;font-weight:800;letter-spacing:.6px;padding:5px 14px;border-radius:999px;box-shadow:0 8px 22px rgba(255,150,70,.4);}
-  .p-name{font-size:15px;font-weight:600;color:var(--acc);}
-  .p-stars{font-family:'Unbounded';font-size:34px;font-weight:700;margin:10px 0 2px;letter-spacing:-1px;}
-  .p-stars small{font-size:13px;color:var(--mut2);font-weight:500;letter-spacing:0;}
-  .p-price{font-size:19px;font-weight:700;color:#fff;}
-  .p-price span.rub{color:var(--mut);font-weight:500;font-size:15px;}
-  .p-feature{font-size:13.5px;color:var(--mut);margin:18px 0 26px;line-height:1.5;}
-  .p-btn{justify-content:center;padding:15px 16px;font-size:13px;width:100%;border-radius:16px;}
-  .p-btn.ghost{font-size:13px;}
+  .price-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;}
+  .price-card{padding:38px 30px;display:flex;flex-direction:column;position:relative;overflow:hidden;}
+  .price-card .p-name{font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:var(--mut);margin-bottom:22px;font-weight:400;}
+  .price-card .p-stars{font-family:'Playfair Display';font-size:42px;font-weight:600;line-height:1;letter-spacing:-.01em;margin-bottom:6px;}
+  .price-card .p-stars small{font-size:14px;color:var(--mut);font-weight:300;letter-spacing:.02em;}
+  .price-card .p-price{font-size:18px;font-weight:400;color:var(--gold);margin-bottom:26px;}
+  .price-card .p-price .rub{color:var(--mut);font-size:14px;font-weight:300;}
+  .price-card .p-feature{font-size:13.5px;color:var(--mut);margin:auto 0 30px;line-height:1.6;font-weight:300;}
+  .price-card .p-btn{justify-content:center;width:100%;padding:15px;font-size:13px;border-radius:999px;}
+  .price-card.popular{border-color:rgba(217,185,138,.5);background:linear-gradient(180deg,rgba(217,185,138,.10),var(--card) 55%);}
+  .price-card.popular::before{
+    content:'';position:absolute;top:0;left:16%;right:16%;height:1px;background:linear-gradient(90deg,transparent,rgba(217,185,138,.8),transparent);
+  }
+  .p-flag{
+    align-self:flex-start;margin-bottom:20px;font-family:'Inter';font-size:10.5px;font-weight:500;
+    letter-spacing:.24em;text-transform:uppercase;color:#0B0B0D;background:var(--gold);
+    padding:6px 14px;border-radius:999px;
+  }
 
   /* ===== FAQ ===== */
   .faq{max-width:820px;margin:0 auto;}
-  .faq-item{margin-bottom:14px;overflow:hidden;}
-  .faq-q{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 26px;cursor:pointer;font-weight:600;font-size:16px;}
-  .faq-q .chev{color:var(--mut);font-size:22px;transition:transform .4s;flex-shrink:0;}
+  .faq-item{margin-bottom:14px;overflow:hidden;border-radius:16px;}
+  .faq-q{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:24px 28px;cursor:pointer;font-size:16px;font-weight:400;letter-spacing:.01em;}
+  .faq-q .chev{color:var(--gold);font-size:26px;font-weight:300;transition:transform .4s;flex-shrink:0;line-height:1;}
   .faq-item.open .chev{transform:rotate(45deg);}
   .faq-q:hover{border-color:var(--line-top);}
   .faq-a{max-height:0;overflow:hidden;transition:max-height .5s cubic-bezier(.22,1,.36,1);}
   .faq-item.open .faq-a{max-height:340px;}
-  .faq-a p{padding:0 26px 24px;color:var(--mut);font-size:15px;}
-  .faq-support{text-align:center;margin-top:30px;}
+  .faq-a p{padding:0 28px 26px;color:var(--mut);font-size:15px;font-weight:300;}
+  .faq-support{text-align:center;margin-top:34px;}
 
-  /* ===== CTA финал ===== */
-  .final-cta{text-align:center;padding:90px 24px;position:relative;overflow:hidden;border-radius:34px;}
-  .final-cta h2{font-size:42px;letter-spacing:-1px;line-height:1.15;}
-  .final-cta p{color:var(--mut);max-width:540px;margin:20px auto 34px;font-size:16px;}
-  .final-cta .btn{font-size:16px;padding:20px 38px;}
+  /* ===== Финальный CTA ===== */
+  .final-cta{text-align:center;padding:100px 40px;position:relative;overflow:hidden;border-radius:32px;}
+  .final-cta h2{font-size:50px;letter-spacing:-.01em;line-height:1.12;font-weight:600;}
+  .final-cta p{color:var(--mut);max-width:540px;margin:22px auto 38px;font-size:16.5px;font-weight:300;}
   .final-cta .cta-btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;}
 
   /* ===== Футер ===== */
-  footer{border-top:1px solid var(--line);padding:56px 0 40px;background:rgba(0,0,0,.28);}
-  .foot-top{display:flex;justify-content:space-between;gap:40px;flex-wrap:wrap;margin-bottom:40px;}
-  .foot-brand{max-width:340px;}
-  .foot-brand .logo{font-family:'Unbounded';font-weight:700;font-size:18px;margin-bottom:14px;}
-  .foot-brand p{color:var(--mut2);font-size:13.5px;}
-  .foot-links{display:flex;gap:56px;flex-wrap:wrap;}
-  .foot-col h4{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut2);margin-bottom:16px;font-weight:700;}
-  .foot-col a{display:block;color:var(--mut);font-size:14px;margin-bottom:12px;transition:color .2s;cursor:pointer;}
+  footer{border-top:1px solid var(--line);padding:64px 0 44px;background:rgba(0,0,0,.22);}
+  .foot-top{display:flex;justify-content:space-between;gap:44px;flex-wrap:wrap;margin-bottom:50px;}
+  .foot-brand{max-width:330px;}
+  .foot-brand .logo{font-size:22px;font-weight:600;margin-bottom:14px;letter-spacing:.02em;}
+  .foot-brand p{color:var(--mut2);font-size:13.5px;font-weight:300;line-height:1.7;}
+  .foot-links{display:flex;gap:58px;flex-wrap:wrap;}
+  .foot-col h4{font-size:11px;letter-spacing:.28em;text-transform:uppercase;color:var(--mut2);margin-bottom:20px;font-weight:400;}
+  .foot-col a{display:block;color:var(--mut);font-size:13.5px;margin-bottom:13px;transition:color .2s;cursor:pointer;font-weight:300;}
   .foot-col a:hover{color:#fff;}
-  .foot-bottom{border-top:1px solid var(--line);padding-top:22px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--mut2);font-size:12.5px;}
-  .foot-bottom a{color:var(--mut);cursor:pointer;transition:color .2s;}
+  .foot-col .pay-line{display:block;color:var(--mut);font-size:13.5px;margin-bottom:13px;font-weight:300;}
+  .foot-bottom{border-top:1px solid var(--line);padding-top:24px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--mut2);font-size:12.5px;font-weight:300;}
+  .foot-bottom a{color:var(--mut);color:var(--mut);transition:color .2s;}
   .foot-bottom a:hover{color:#fff;}
 
-  /* ===== Модалки ===== */
-  .modal{position:fixed;inset:0;z-index:1000;background:rgba(3,4,6,.82);backdrop-filter:blur(10px);display:none;align-items:center;justify-content:center;padding:20px;}
+  /* ===== Модалка образа (полноэкранное чистое превью) ===== */
+  .modal{position:fixed;inset:0;z-index:1000;background:rgba(6,6,8,.92);backdrop-filter:blur(14px);display:none;align-items:center;justify-content:center;padding:24px;}
   .modal.open{display:flex;}
-  .modal-box{position:relative;background:rgba(9,10,14,.97);border:1px solid var(--line-top);border-radius:26px;overflow:hidden;max-width:520px;width:100%;animation:modalIn .5s cubic-bezier(.22,1,.36,1);box-shadow:0 50px 120px rgba(0,0,0,.7);}
-  @keyframes modalIn{from{opacity:0;transform:scale(.92) translateY(20px)}to{opacity:1;transform:none}}
-  .modal-close{position:absolute;top:14px;right:14px;z-index:3;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.5);border:1px solid var(--line-top);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .2s;}
-  .modal-close:hover{background:rgba(0,0,0,.7);}
-  .modal-img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;}
-  .modal-body{padding:26px;}
-  .modal-body h3{font-size:20px;letter-spacing:-.3px;margin-bottom:10px;}
-  .modal-cat{color:var(--acc);font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;margin-bottom:12px;}
-  .modal-body p{color:var(--mut);font-size:15px;margin-bottom:24px;display:inline-flex;gap:10px;align-items:center;}
-  .modal-actions{display:flex;flex-direction:column;gap:12px;}
-  .modal-body .btn{width:100%;font-size:14px;padding:18px;}
-  .modal-legal{max-width:640px;max-height:86vh;overflow-y:auto;padding:34px;}
-  .modal-legal h3{font-size:22px;margin-bottom:16px;}
-  .modal-legal h4{margin:20px 0 8px;color:#fff;font-size:15px;}
-  .modal-legal p{color:var(--mut);font-size:14.5px;margin-bottom:10px;}
-  .modal-legal hr{border:none;border-top:1px solid var(--line);margin:16px 0;}
+  .modal-box{position:relative;background:var(--card);border:1px solid var(--line-top);border-radius:26px;overflow:hidden;max-width:780px;width:100%;max-height:92vh;display:flex;flex-direction:row;animation:fadeUp .5s cubic-bezier(.22,1,.36,1);box-shadow:0 60px 140px rgba(0,0,0,.8);}
+  .modal-close{position:absolute;top:16px;right:16px;z-index:5;width:44px;height:44px;border-radius:50%;background:rgba(11,11,13,.6);border:1px solid var(--line-top);color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .2s,transform .2s;}
+  .modal-close:hover{background:rgba(11,11,13,.9);transform:rotate(90deg);}
+  .modal-visual{flex:0 0 55%;position:relative;overflow:hidden;background:#0d0d10;}
+  .modal-visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;}
+  .modal-visual::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(20,20,24,.6));}
+  .modal-info{flex:1;padding:52px 40px 44px;display:flex;flex-direction:column;}
+  .modal-info .eyebrow{margin-bottom:16px;}
+  .modal-info h3{font-size:34px;font-weight:600;line-height:1.15;letter-spacing:-.01em;margin-bottom:16px;}
+  .modal-info p{color:var(--mut);font-size:15px;font-weight:300;margin-bottom:34px;}
+  .modal-actions{display:flex;flex-direction:column;gap:12px;margin-top:auto;}
+  .modal-actions .btn{width:100%;padding:18px;}
+  .modal-legal{flex-direction:column;max-width:660px;max-height:86vh;overflow-y:auto;padding:0;}
+  .modal-legal .legal-in{overflow-y:auto;padding:40px 44px;max-height:84vh;}
+  .modal-legal h3{font-size:26px;margin-bottom:18px;}
+  .modal-legal h4{margin:22px 0 10px;color:#fff;font-size:15px;font-weight:500;}
+  .modal-legal p{color:var(--mut);font-size:14.5px;margin-bottom:10px;font-weight:300;}
+  .modal-legal hr{border:none;border-top:1px solid var(--line);margin:18px 0;}
 
   /* ===== Плавающий помощник ===== */
-  .assist{position:fixed;right:22px;bottom:22px;z-index:950;display:flex;flex-direction:column;align-items:flex-end;gap:14px;}
+  .assist{position:fixed;right:24px;bottom:24px;z-index:950;display:flex;flex-direction:column;align-items:flex-end;gap:14px;}
   .assist-panel{
-    width:330px;max-height:0;opacity:0;overflow:hidden;border-radius:24px;
-    background:rgba(16,18,26,.82);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);
-    border:1px solid var(--line-top);box-shadow:0 34px 80px rgba(0,0,0,.6);
+    width:336px;max-height:0;opacity:0;overflow:hidden;border-radius:20px;
+    background:rgba(20,20,24,.85);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);
+    border:1px solid var(--line-top);box-shadow:0 40px 90px rgba(0,0,0,.65);
     transition:max-height .55s cubic-bezier(.22,1,.36,1),opacity .45s;
-    transform-origin:bottom right;
   }
-  .assist.open .assist-panel{max-height:590px;opacity:1;overflow:visible;}
-  .assist-head{display:flex;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,rgba(91,140,255,.16),rgba(107,91,255,.06));}
-  .assist-ava{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#5B8CFF,#B46BF6);display:flex;align-items:center;justify-content:center;font-size:22px;box-shadow:0 6px 18px rgba(107,91,255,.45);}
-  .assist-head b{font-family:'Unbounded';font-size:14px;}
-  .assist-head span{display:block;font-size:12px;color:var(--mut);font-weight:400;}
+  .assist.open .assist-panel{max-height:600px;opacity:1;overflow:visible;}
+  .assist-head{display:flex;align-items:center;gap:13px;padding:20px;border-bottom:1px solid var(--line);}
+  .assist-ava{width:44px;height:44px;border-radius:50%;background:var(--gold-soft);border:1px solid rgba(217,185,138,.35);display:flex;align-items:center;justify-content:center;font-size:20px;}
+  .assist-head b{font-family:'Playfair Display';font-size:17px;font-weight:600;}
+  .assist-head span{display:block;font-size:12px;color:var(--mut);font-weight:300;}
   .assist-body{padding:16px;}
-  .a-q{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 14px;color:var(--txt);font-size:13.5px;font-weight:500;cursor:pointer;transition:all .25s;font-family:'Inter',sans-serif;margin-bottom:9px;}
-  .a-q:hover{background:var(--card-hover);border-color:var(--acc);transform:translateX(-3px);}
+  .a-q{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px 15px;color:var(--txt);font-size:13.5px;font-weight:400;cursor:pointer;transition:all .25s;font-family:'Inter';margin-bottom:9px;}
+  .a-q:hover{background:var(--card-2);border-color:rgba(217,185,138,.4);transform:translateX(-3px);}
   .a-q .aq-ic{font-size:16px;flex-shrink:0;}
   .a-ans{max-height:0;overflow:hidden;opacity:0;transition:max-height .4s,opacity .35s,margin .35s;}
-  .a-ans.show{max-height:300px;opacity:1;margin-bottom:10px;}
-  .a-ans .ans-box{background:rgba(91,140,255,.12);border:1px solid rgba(91,140,255,.3);border-radius:14px;padding:14px 16px;font-size:13.5px;color:#d7dee9;line-height:1.5;}
+  .a-ans.show{max-height:320px;opacity:1;margin-bottom:10px;}
+  .a-ans .ans-box{background:var(--gold-soft);border:1px solid rgba(217,185,138,.25);border-radius:13px;padding:14px 16px;font-size:13.5px;color:#e7dfd1;line-height:1.55;font-weight:300;}
   .a-ans .aq-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px;}
-  .a-ans .aq-btn.tg{font-family:'Unbounded';font-size:12px;padding:12px 16px;border-radius:12px;}
   .assist-cta{display:grid;gap:9px;margin-top:6px;}
-  .assist-cta .btn{font-size:12.5px;padding:13px 16px;border-radius:13px;font-family:'Inter';font-weight:600;}
+  .assist-cta .btn{font-size:12.5px;padding:13px 16px;border-radius:999px;}
   .assist-toggle{
-    width:64px;height:64px;border-radius:22px;border:none;cursor:pointer;position:relative;
-    background:linear-gradient(135deg,#5B8CFF,#B46BF6);
-    box-shadow:0 16px 42px rgba(107,91,255,.55),inset 0 1px 0 rgba(255,255,255,.3);
-    display:flex;align-items:center;justify-content:center;font-size:27px;transition:transform .3s,box-shadow .3s;
+    width:62px;height:62px;border-radius:50%;border:none;cursor:pointer;position:relative;
+    background:linear-gradient(135deg,#E6C69A,#C9A56D);color:#0B0B0D;
+    box-shadow:0 16px 42px rgba(217,185,138,.45),inset 0 1px 0 rgba(255,255,255,.4);
+    display:flex;align-items:center;justify-content:center;font-size:26px;transition:transform .3s,box-shadow .3s;
   }
-  .assist-toggle:hover{transform:translateY(-3px) rotate(4deg);box-shadow:0 22px 54px rgba(107,91,255,.65);}
-  .assist-toggle .pulse{position:absolute;inset:-6px;border-radius:26px;border:2px solid rgba(107,91,255,.5);animation:pulse 2.4s infinite;}
-  @keyframes pulse{0%{transform:scale(.9);opacity:1}70%{transform:scale(1.15);opacity:0}100%{opacity:0}}
+  .assist-toggle:hover{transform:translateY(-3px);box-shadow:0 22px 54px rgba(217,185,138,.55);}
+  .assist-toggle .pulse{position:absolute;inset:-6px;border-radius:50%;border:2px solid rgba(217,185,138,.5);animation:pulse 2.4s infinite;}
+  @keyframes pulse{0%{transform:scale(.88);opacity:1}70%{transform:scale(1.18);opacity:0}100%{opacity:0}}
   .assist.open .assist-toggle{transform:rotate(45deg);}
   .assist.open .assist-toggle .pulse{display:none;}
 
   /* ===== Мобильное меню ===== */
-  .mobile-menu{position:fixed;inset:0;top:0;z-index:899;background:rgba(5,6,9,.97);backdrop-filter:blur(20px);display:none;flex-direction:column;justify-content:center;align-items:center;gap:26px;}
+  .mobile-menu{position:fixed;inset:0;z-index:899;background:rgba(11,11,13,.97);backdrop-filter:blur(20px);display:none;flex-direction:column;justify-content:center;align-items:center;gap:28px;}
   .mobile-menu.open{display:flex;}
-  .mobile-menu a{font-family:'Unbounded';font-size:22px;color:var(--txt);}
-  .mobile-menu a:hover{color:var(--acc);}
-  .mm-close{position:absolute;top:20px;right:20px;width:44px;height:44px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
+  .mobile-menu a{font-family:'Playfair Display';font-size:26px;color:var(--txt);}
+  .mobile-menu a:hover{color:var(--gold);}
+  .mm-close{position:absolute;top:20px;right:20px;width:46px;height:46px;border-radius:50%;background:var(--card);border:1px solid var(--line);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
 
   /* ===== Адаптив ===== */
-  @media(max-width:960px){
-    body{padding-top:64px;}
-    .nav .wrap{height:64px;}
+  @media(max-width:1024px){
+    .hero h1{font-size:46px;}
+    .look-grid{grid-template-columns:repeat(2,1fr);}
+    .price-grid{grid-template-columns:repeat(2,1fr);gap:16px;}
+  }
+  @media(max-width:900px){
+    body{padding-top:68px;}
+    .nav .wrap{height:68px;}
     .nav-links{display:none;}
-    .burger{display:flex;}
-    .hero{padding:52px 0 60px;}
-    .hero-grid{grid-template-columns:1fr;gap:48px;}
-    .hero h1{font-size:34px;}
-    .grid{grid-template-columns:repeat(2,1fr);gap:16px;}
-    .price-grid{grid-template-columns:repeat(2,1fr);}
-    .bento{grid-template-columns:repeat(3,1fr);gap:16px;}
-    .b-cell{padding:28px 22px;min-height:0;}
-    .b-cell .b-num{font-size:60px;}
+    .burger{display:inline-flex;}
+    .hero{padding:70px 0 80px;}
+    .hero-grid{grid-template-columns:1fr;gap:56px;}
+    .hero h1{font-size:42px;}
+    .money-card{right:8px;}
   }
   @media(max-width:720px){
-    .bento{grid-template-columns:1fr;}
+    .steps{grid-template-columns:1fr;}
+    .modal-box{flex-direction:column;max-width:480px;}
+    .modal-visual{flex:none;aspect-ratio:3/3.2;width:100%;}
+    .modal-visual::after{background:linear-gradient(to top,transparent,rgba(20,20,24,.35));}
+    .modal-info{padding:34px 28px;}
   }
-  @media(max-width:560px){
-    .wrap{padding:0 18px;}
-    .hero h1{font-size:27px;}
-    .sec-head h2{font-size:27px;}
+  @media(max-width:600px){
+    .wrap{padding:0 20px;}
+    .hero h1{font-size:34px;}
+    .sec-head h2{font-size:31px;}
+    .look-grid{grid-template-columns:1fr;gap:18px;}
     .price-grid{grid-template-columns:1fr;}
-    .price-card.hot{transform:none;}
-    .price-card.hot:hover{transform:translateY(-6px);}
-    .grid{grid-template-columns:1fr;}
-    .assist-panel{width:calc(100vw - 30px);position:fixed;right:15px;bottom:88px;}
-    .assist-toggle{width:58px;height:58px;}
-    .final-cta h2{font-size:30px;}
-    .foot-links{gap:30px;}
-    .ba-hint{display:none;}
-    .bf1{display:none;}
+    .final-cta h2{font-size:34px;}
+    .assist-panel{width:calc(100vw - 32px);position:fixed;right:16px;bottom:88px;}
+    .foot-links{gap:28px;}
+    .ba-caption{white-space:normal;max-width:calc(100% - 40px);text-align:center;line-height:1.4;}
   }
 </style>
 </head>
 <body>
 
-<!-- Бархатный фон с живыми световыми сферами -->
-<div class="bg-field">
-  <div class="grid"></div>
-  <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span><span class="orb o4"></span>
-</div>
-
 <!-- ===== ШАПКА ===== -->
 <header class="nav">
   <div class="wrap">
-    <a href="#top" class="nav-logo"><span class="logo-ic">✨</span> NeuroBot AI</a>
+    <a href="#top" class="nav-logo"><span class="mark"></span> NeuroBot AI<small>PHOTO STUDIO</small></a>
     <nav class="nav-links">
-      <a href="#gallery">Галерея</a>
-      <a href="#how">Как работает</a>
+      <a href="#gallery">Лукбук</a>
+      <a href="#how">Съёмка</a>
       <a href="#pricing">Тарифы</a>
       <a href="#faq">FAQ</a>
     </nav>
     <div class="nav-actions">
-      <a class="btn tg sm" href="https://t.me/neurorodion_ai_bot?start=site">🚀 Открыть бота</a>
+      <a class="btn sm gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ Хочу так же</a>
       <a class="btn ghost sm" href="https://t.me/iyitwe">💬 Поддержка</a>
-      <button class="icon-btn burger" onclick="document.getElementById('mMenu').classList.add('open')">☰</button>
+      <button class="burger" onclick="document.getElementById('mMenu').classList.add('open')">☰</button>
     </div>
   </div>
 </header>
@@ -420,12 +389,12 @@
 <!-- Мобильное меню -->
 <div class="mobile-menu" id="mMenu">
   <button class="mm-close" onclick="document.getElementById('mMenu').classList.remove('open')">&times;</button>
-  <a href="#gallery" onclick="document.getElementById('mMenu').classList.remove('open')">Галерея</a>
-  <a href="#how" onclick="document.getElementById('mMenu').classList.remove('open')">Как работает</a>
+  <a href="#gallery" onclick="document.getElementById('mMenu').classList.remove('open')">Лукбук</a>
+  <a href="#how" onclick="document.getElementById('mMenu').classList.remove('open')">Съёмка</a>
   <a href="#pricing" onclick="document.getElementById('mMenu').classList.remove('open')">Тарифы</a>
   <a href="#faq" onclick="document.getElementById('mMenu').classList.remove('open')">FAQ</a>
-  <a class="btn tg" href="https://t.me/neurorodion_ai_bot?start=site">🚀 Открыть бота</a>
-  <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка</a>
+  <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ Хочу так же</a>
+  <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
 </div>
 
 <!-- ===== HERO ===== -->
@@ -433,146 +402,130 @@
   <div class="wrap">
     <div class="hero-grid">
       <div class="hero-text">
-        <span class="badge reveal"><span class="dot"></span> ИИ-фотостудия нового поколения · 4K качество</span>
-        <h1 class="reveal reveal-d1">Студийные фотосессии и живые видео <span class="grad">9:16</span> по одному селфи за <span class="grad">15 секунд</span></h1>
-        <p class="lead reveal reveal-d2">Один обычный снимок превращается в профессиональную фотосессию: 50+ образов, студийный свет, журнальная ретушь и живые видео 9:16. Без фотошопа и без уроков — просто отправьте селфи.</p>
-        <div class="hero-actions reveal reveal-d3">
-          <a class="btn" href="https://t.me/neurorodion_ai_bot?start=site">✨ Хочу так же — попробовать бесплатно (1 ✦)</a>
-          <a class="btn ghost" href="#gallery">Смотреть образы</a>
-        </div>
-        <div class="hero-note reveal reveal-d4">
-          <span>🔥 50+ образов</span><span>·</span>
-          <span><b>4K</b> качество</span><span>·</span>
-          <span><b>9:16</b> видео</span>
+        <span class="eyebrow reveal">DIGITAL PHOTO STUDIO <span class="sep">·</span> 4K EDITORIAL</span>
+        <h1 class="reveal reveal-d1">Журнальная фотосессия из одного вашего селфи <em>за 15 секунд</em></h1>
+        <p class="lead reveal reveal-d2">Один обычный кадр превращается в глянцевую съёмку уровня Vogue: проработанный свет, благородная ретушь и образы, которые остаются с вами. Просто отправьте селфи — остальное сделает студия.</p>
+        <div class="hero-actions reveal reveal-d3" style="display:flex;gap:14px;flex-wrap:wrap;">
+          <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ Хочу так же — попробовать бесплатно (1 ✦)</a>
+          <a class="btn ghost" href="#gallery">Смотреть лукбук</a>
         </div>
         <div class="hero-trust reveal reveal-d4">
-          <div class="trust-item"><span class="ti">✓</span> Бесплатный старт (1 ✦)</div>
-          <div class="trust-item"><span class="ti">✓</span> Оплата через ЮKassa</div>
-          <div class="trust-item"><span class="ti">✓</span> Официальные чеки НПД</div>
+          <div class="trust-item"><span class="ti">✦</span> Бесплатный старт (1 ✦)</div>
+          <div class="trust-item"><span class="ti">✦</span> Оплата через ЮKassa</div>
+          <div class="trust-item"><span class="ti">✦</span> Официальные чеки НПД</div>
         </div>
       </div>
 
       <div class="showcase reveal reveal-d2">
-        <div class="ba-3d" id="ba3d">
-          <div class="ba-wrap" id="baWrap">
-            <img class="ba-img ba-bg" src="webapp_assets/custom_covers/cover_10.jpg" alt="До — обычное селфи"/>
-            <div class="ba-after" id="baAfter" style="clip-path:inset(0 50% 0 0)">
-              <img src="webapp_assets/custom_covers/cover_4.jpg" alt="После — студийный образ"/>
-            </div>
-            <span class="ba-before">До</span>
-            <span class="ba-after-lb">После</span>
-            <div class="ba-floater bf1"><span class="big-num">50+</span>&nbsp; образов</div>
-            <div class="ba-handle" id="baHandle" style="left:50%"></div>
-            <div class="ba-hint">⟷ Проведите пальцем или мышкой</div>
-            <div class="ba-caption"><span class="spark">✦</span> Создано из 1 обычного селфи за 15 сек</div>
+        <div class="ba-stand" id="baWrap">
+          <img class="ba-img" src="webapp_assets/custom_covers/cover_19.jpg" alt="До — ваш обычный кадр"/>
+          <div class="ba-after" id="baAfter" style="clip-path:inset(0 50% 0 0)">
+            <img src="webapp_assets/custom_covers/cover_26.jpg" alt="После — журнальный образ"/>
           </div>
+          <span class="ba-label ba-before">До</span>
+          <span class="ba-label ba-after-lb">После</span>
+          <div class="ba-handle" id="baHandle" style="left:50%"></div>
+          <div class="ba-caption"><span class="spark">✦</span> Создано из одного вашего селфи за 15 секунд</div>
+        </div>
+        <div class="money-card">
+          <div class="n">50+</div>
+          <div class="l">журнальных образов</div>
         </div>
       </div>
     </div>
   </div>
 </header>
 
-<!-- ===== Бегущая лента возможностей ===== -->
+<!-- ===== Элегантная лента ===== -->
 <div class="marquee" aria-hidden="true">
   <div class="marquee-track" id="mqTrack"></div>
 </div>
 
-<!-- ===== ГАЛЕРЕЯ «ХОТИТЕ ТАК ЖЕ?» ===== -->
-<section class="gallery" id="gallery">
+<!-- ===== ЛУКБУК «ХОТИТЕ ТАК ЖЕ?» ===== -->
+<section id="gallery">
   <div class="wrap">
     <div class="sec-head center reveal">
-      <div class="kicker">Журнал образов</div>
-      <h2>Хотите так же? Примерьте любой образ на своём фото</h2>
-      <p>Берите любой понравившийся образ — он станет вашим буквально за 15 секунд.</p>
+      <span class="eyebrow">The Lookbook</span>
+      <h2>Хотите так же?</h2>
+      <p>Выберите образ из журнала — он станет вашим буквально за 15 секунд. Никакого фотошопа, просто ваше селфи и вдохновение.</p>
     </div>
 
-    <div class="filters reveal" id="filters">
-      <button class="f-chip on" data-f="all">Все</button>
-      <button class="f-chip" data-f="hit">Хит</button>
-      <button class="f-chip" data-f="couple">Пара</button>
-      <button class="f-chip" data-f="winter">Зима</button>
-      <button class="f-chip" data-f="studio">Студия</button>
-      <button class="f-chip" data-f="retro">Ретро</button>
-    </div>
-
-    <div class="grid" id="grid"></div>
+    <div class="look-grid reveal" id="grid"></div>
+    <p class="gallery-note reveal">Каждый образ — <b>LOOK</b> из текущей коллекции NeuroBot AI · 50+ журнальных сетов доступно в боте</p>
   </div>
 </section>
 
-<!-- ===== КАК ЭТО РАБОТАЕТ (3 Bento-карточки с spotlight) ===== -->
+<!-- ===== КАК ПРОХОДИТ СЪЁМКА (3 шага) ===== -->
 <section id="how">
   <div class="wrap">
     <div class="sec-head center reveal">
-      <div class="kicker">Как это работает</div>
-      <h2>От селфи до студийного образа — за 15 секунд</h2>
-      <p>Никакого сложного софта. Всё происходит прямо в Telegram.</p>
+      <span class="eyebrow">How It Works</span>
+      <h2>Как проходит съёмка</h2>
+      <p>Три спокойных шага отделяют ваше селфи от глянцевого портрета. Всё происходит прямо в Telegram.</p>
     </div>
-    <div class="bento">
-      <div class="b-cell glass spot reveal">
-        <div class="b-ic">📸</div>
-        <div class="b-num">01</div>
+    <div class="steps">
+      <div class="step card reveal">
+        <div class="st-num">01</div>
         <h3>Пришлите селфи</h3>
-        <p>Любое обычное селфи в хорошем свете — больше ничего не нужно. Без фотошопа, без фона, без навыков.</p>
-        <a class="cell-cta" href="https://t.me/neurorodion_ai_bot?start=site">Начать бесплатно <span class="arr">→</span></a>
+        <p>Любое обычное фото в хорошем свете. Больше ничего не нужно — ни фона, ни навыков, ни фотошопа.</p>
+        <a class="arrow" href="https://t.me/neurorodion_ai_bot?start=site">Начать бесплатно <span class="a">→</span></a>
       </div>
-      <div class="b-cell glass spot reveal reveal-d1">
-        <div class="b-ic">🎨</div>
-        <div class="b-num">02</div>
+      <div class="step card reveal reveal-d1">
+        <div class="st-num">02</div>
         <h3>Выберите образ</h3>
-        <p>50+ образов: студия, пары, зима, люкс, ретро и живые 9:16 видео. Категории под любое настроение.</p>
-        <a class="cell-cta" href="#gallery">Смотреть образы <span class="arr">→</span></a>
+        <p>50+ журнальных сетов: студия, вечерние выходы, зима, пары и живые видео 9:16. Под любое настроение.</p>
+        <a class="arrow" href="#gallery">Открыть лукбук <span class="a">→</span></a>
       </div>
-      <div class="b-cell glass spot hot reveal reveal-d2">
-        <div class="b-ic">🚀</div>
-        <div class="b-num">03</div>
+      <div class="step card reveal reveal-d2">
+        <div class="st-num">03</div>
         <h3>Получите за 15 секунд</h3>
-        <p>Нейросеть обрабатывает фото и присылает результат прямо в чат — в 4K и живыми видео 9:16.</p>
-        <a class="cell-cta" href="https://t.me/neurorodion_ai_bot?start=site">Попробовать бесплатно <span class="arr">→</span></a>
+        <p>Студия обрабатывает кадр и присылает результат в 4K — включая живые видео для ваших stories.</p>
+        <a class="arrow" href="https://t.me/neurorodion_ai_bot?start=site">Попробовать бесплатно <span class="a">→</span></a>
       </div>
     </div>
   </div>
 </section>
 
 <!-- ===== ТАРИФЫ ===== -->
-<section class="pricing" id="pricing">
+<section id="pricing">
   <div class="wrap">
     <div class="sec-head center reveal">
-      <div class="kicker">Тарифы</div>
-      <h2>Попробуйте бесплатно — дальше по пакетам</h2>
-      <p>Первая генерация — полностью бесплатная (1 ✦). Дальше выбирайте свой пакет ✦. Оплата через ЮKassa, официальные чеки НПД.</p>
+      <span class="eyebrow">Pricing</span>
+      <h2>Попробуйте бесплатно — далее по пакетам</h2>
+      <p>Первая генерация бесплатна (1 ✦). Дальше выбирайте подходящий пакет ✦. Оплата через ЮKassa, официальные чеки НПД.</p>
     </div>
 
     <div class="price-grid">
-      <div class="price-card glass spot reveal">
-        <div class="p-name">✨ Старт</div>
-        <div class="p-stars">10 ✦<small><br/>пакет</small></div>
+      <div class="price-card card reveal">
+        <div class="p-name">Старт</div>
+        <div class="p-stars">10 ✦<small> па</small></div>
         <div class="p-price">199 <span class="rub">₽</span></div>
-        <p class="p-feature">Быстрый старт — 10 генераций образов из ваших фото.</p>
+        <p class="p-feature">Элегантный старт — 10 журнальных образов из ваших фото.</p>
         <a class="btn ghost p-btn" href="https://t.me/neurorodion_ai_bot?start=site">Выбрать пакет</a>
       </div>
 
-      <div class="price-card glass hot spot reveal reveal-d1">
-        <div class="p-badge">Хит</div>
-        <div class="p-name">🔥 Хит</div>
-        <div class="p-stars">30 ✦<small><br/>пакет</small></div>
+      <div class="price-card card popular reveal reveal-d1">
+        <div class="p-flag">Выбор клиентов</div>
+        <div class="p-name">Любимый</div>
+        <div class="p-stars">30 ✦<small> па</small></div>
         <div class="p-price">449 <span class="rub">₽</span></div>
-        <p class="p-feature">Самый популярный — 30 генераций для фото и живых видео.</p>
-        <a class="btn p-btn" href="https://t.me/neurorodion_ai_bot?start=site">Выбрать пакет</a>
+        <p class="p-feature">Самый востребованный — 30 образов для фото и живых видео.</p>
+        <a class="btn gold p-btn" href="https://t.me/neurorodion_ai_bot?start=site">Выбрать пакет</a>
       </div>
 
-      <div class="price-card glass spot reveal reveal-d2">
-        <div class="p-name">🚀 Расширенный</div>
-        <div class="p-stars">75 ✦<small><br/>пакет</small></div>
+      <div class="price-card card reveal reveal-d2">
+        <div class="p-name">Расширенный</div>
+        <div class="p-stars">75 ✦<small> па</small></div>
         <div class="p-price">890 <span class="rub">₽</span></div>
-        <p class="p-feature">Расширенный запас — 75 генераций для целой серии образов.</p>
+        <p class="p-feature">Просторный запас — 75 образов для целой серии съёмок.</p>
         <a class="btn ghost p-btn" href="https://t.me/neurorodion_ai_bot?start=site">Выбрать пакет</a>
       </div>
 
-      <div class="price-card glass spot reveal reveal-d3">
-        <div class="p-name">👑 Максимум</div>
-        <div class="p-stars">200 ✦<small><br/>пакет</small></div>
+      <div class="price-card card reveal reveal-d3">
+        <div class="p-name">Максимум</div>
+        <div class="p-stars">200 ✦<small> па</small></div>
         <div class="p-price">1 790 <span class="rub">₽</span></div>
-        <p class="p-feature">Максимальный пакет — 200 генераций для самого большого гардероба.</p>
+        <p class="p-feature">Максимальный гардероб — 200 образов для большого лукбука.</p>
         <a class="btn ghost p-btn" href="https://t.me/neurorodion_ai_bot?start=site">Выбрать пакет</a>
       </div>
     </div>
@@ -583,41 +536,41 @@
 <section id="faq">
   <div class="wrap">
     <div class="sec-head center reveal">
-      <div class="kicker">Вопросы и ответы</div>
+      <span class="eyebrow">FAQ</span>
       <h2>Частые вопросы</h2>
     </div>
     <div class="faq">
-      <div class="faq-item glass reveal">
+      <div class="faq-item card reveal">
         <div class="faq-q">Что такое «✦» и сколько стоит одна генерация? <span class="chev">+</span></div>
         <div class="faq-a"><p>«✦» — условная единица (звезда) внутри сервиса: 1 ✦ = 1 одиночное фото, 2 ✦ = парное фото. Пакеты приобретаются в рублях через ЮKassa, их стоимость фиксирована.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d1">
+      <div class="faq-item card reveal reveal-d1">
         <div class="faq-q">Можно ли попробовать бесплатно? <span class="chev">+</span></div>
         <div class="faq-a"><p>Да. При первом старте вам начисляется 1 бесплатная ✦ — это ровно одна бесплатная генерация. А за каждого приглашённого друга мы начисляем ещё +2 ✦.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d2">
+      <div class="faq-item card reveal reveal-d2">
         <div class="faq-q">Какое качество итоговых фото и видео? <span class="chev">+</span></div>
         <div class="faq-a"><p>Фото выходят в высоком 4K-качестве, видео — вертикальный формат 9:16, готовый для Reels и Stories.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d3">
+      <div class="faq-item card reveal reveal-d3">
         <div class="faq-q">Есть ли парные фото (для двоих)? <span class="chev">+</span></div>
         <div class="faq-a"><p>Да. Парные образы (пары, свидания, праздники вдвоём) доступны в каталоге: 1 парное фото стоит 2 ✦.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d4">
+      <div class="faq-item card reveal reveal-d4">
         <div class="faq-q">Делаете ли вы живые видео 9:16? <span class="chev">+</span></div>
         <div class="faq-a"><p>Да, доступны живые видео в вертикальном формате 9:16 — готовые для сторис и коротких роликов.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d4">
+      <div class="faq-item card reveal reveal-d4">
         <div class="faq-q">Как оплачиваются тарифы? <span class="chev">+</span></div>
-        <div class="faq-a"><p>Оплата в рублях РФ через платёжную платформу ЮKassa. На каждую оплату формируется официальный чек по НПД (вы — плательщик налога на профессиональный доход по договору).</p></div>
+        <div class="faq-a"><p>Оплата в рублях РФ через платёжную платформу ЮKassa. На каждую оплату формируется официальный чек по НПД.</p></div>
       </div>
-      <div class="faq-item glass reveal reveal-d4">
+      <div class="faq-item card reveal reveal-d4">
         <div class="faq-q">Что если нейросеть не сможет выдать результат? <span class="chev">+</span></div>
         <div class="faq-a"><p>При техническом сбое, из-за которого результат не получен, списанные ✦ автоматически возвращаются на баланс. Оплаченные денежные средства не возвращаются после оказания услуги.</p></div>
       </div>
     </div>
     <div class="faq-support reveal">
-      <a class="btn tg" href="https://t.me/iyitwe">💬 Не нашли ответ? Спросить в поддержке Telegram</a>
+      <a class="btn gold" href="https://t.me/iyitwe">💬 Не нашли ответ? Спросить в поддержке Telegram</a>
     </div>
   </div>
 </section>
@@ -625,13 +578,13 @@
 <!-- ===== ФИНАЛЬНЫЙ CTA ===== -->
 <section>
   <div class="wrap">
-    <div class="final-cta glass reveal">
-      <span class="badge"><span class="dot"></span> ИИ-фотостудия нового поколения</span>
-      <h2 style="margin-top:22px;">Хотите так же?</h2>
-      <p>Ваш первый студийный образ — бесплатно. Пришлите одно селфи в NeuroBot AI и получите результат за 15 секунд.</p>
+    <div class="final-cta card reveal">
+      <span class="eyebrow">Your Turn</span>
+      <h2>Хотите так же?</h2>
+      <p>Ваш первый журнальный образ — бесплатно. Пришлите одно селфи в NeuroBot AI и получите результат за 15 секунд.</p>
       <div class="cta-btns">
-        <a class="btn" href="https://t.me/neurorodion_ai_bot?start=site">✨ Открыть NeuroBot AI в Telegram</a>
-        <a class="btn tg" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
+        <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ Открыть NeuroBot AI в Telegram</a>
+        <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
       </div>
     </div>
   </div>
@@ -643,14 +596,14 @@
     <div class="foot-top">
       <div class="foot-brand">
         <div class="logo">NeuroBot AI</div>
-        <p>ИИ-фотостудия нового поколения: студийные фотосессии и живые видео 9:16 по одному селфи за 15 секунд.</p>
-        <a class="btn tg sm" style="margin-top:18px;" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
+        <p>Цифровая фотостудия журнального уровня: глянцевые фотосессии и живые видео 9:16 из одного вашего селфи за 15 секунд.</p>
+        <a class="btn gold sm" style="margin-top:20px;" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
       </div>
       <div class="foot-links">
         <div class="foot-col">
-          <h4>Бот</h4>
+          <h4>Студия</h4>
           <a href="https://t.me/neurorodion_ai_bot?start=site">NeuroBot AI</a>
-          <a href="#gallery">Галерея образов</a>
+          <a href="#gallery">Лукбук образов</a>
           <a href="#pricing">Тарифы</a>
         </div>
         <div class="foot-col">
@@ -659,8 +612,8 @@
         </div>
         <div class="foot-col">
           <h4>Оплата</h4>
-          <span style="display:block;color:var(--mut);font-size:14px;margin-bottom:12px;">Через ЮKassa</span>
-          <span style="display:block;color:var(--mut);font-size:14px;margin-bottom:12px;">Официальные чеки НПД</span>
+          <span class="pay-line">Через ЮKassa</span>
+          <span class="pay-line">Официальные чеки НПД</span>
         </div>
         <div class="foot-col">
           <h4>Документы</h4>
@@ -676,18 +629,18 @@
   </div>
 </footer>
 
-<!-- ===== Модалка образа ===== -->
+<!-- ===== Модалка образа (полноэкранное чистое превью) ===== -->
 <div class="modal" id="styleModal">
   <div class="modal-box">
     <button class="modal-close" data-close>&times;</button>
-    <img class="modal-img" id="modalImg" src="" alt="Образ"/>
-    <div class="modal-body">
-      <div class="modal-cat" id="modalCat">Хит</div>
+    <div class="modal-visual"><img id="modalImg" src="" alt="Образ"/></div>
+    <div class="modal-info">
+      <span class="eyebrow" id="modalCat">Look 01</span>
       <h3 id="modalName">Образ</h3>
-      <p><span>✦</span> Хотите так же? Примерьте этот образ на своём фото за 15 секунд</p>
+      <p>Хотите так же? Этот образ из лукбука можно примерить на своём фото всего за 15 секунд.</p>
       <div class="modal-actions">
-        <a class="btn" id="modalBtn" href="#">✨ Сделать такое же фото в Telegram</a>
-        <a class="btn tg" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
+        <a class="btn gold" id="modalBtn" href="#">✨ Примерить этот образ в Telegram</a>
+        <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
       </div>
     </div>
   </div>
@@ -697,7 +650,7 @@
 <div class="modal" id="legalModal">
   <div class="modal-box modal-legal">
     <button class="modal-close" data-close>&times;</button>
-    <div id="legalContent"></div>
+    <div class="legal-in" id="legalContent"></div>
   </div>
 </div>
 
@@ -705,15 +658,15 @@
 <div class="assist" id="assist">
   <div class="assist-panel">
     <div class="assist-head">
-      <div class="assist-ava">✨</div>
-      <div><b>Помощник</b><span>Чем помочь?</span></div>
+      <div class="assist-ava">✦</div>
+      <div><b>Помощник студии</b><span>Чем помочь?</span></div>
     </div>
     <div class="assist-body">
       <button class="a-q" onclick="toggleAns(this,'a1')"><span class="aq-ic">🎁</span> Что такое бесплатный старт?</button>
-      <div class="a-ans" id="a1"><div class="ans-box">При первом запуске бота вам начисляется 1 бесплатная ✦ — это ваш первый студийный образ бесплатно. За каждого приглашённого друга — ещё +2 ✦.</div><a class="btn tg aq-btn" href="https://t.me/neurorodion_ai_bot?start=site">Открыть бота бесплатно</a></div>
+      <div class="a-ans" id="a1"><div class="ans-box">При первом запуске бота вам начисляется 1 бесплатная ✦ — это ваш первый журнальный образ без оплаты. За каждого приглашённого друга — ещё +2 ✦.</div><a class="btn gold aq-btn" href="https://t.me/neurorodion_ai_bot?start=site">Открыть студию бесплатно</a></div>
 
       <button class="a-q" onclick="toggleAns(this,'a2')"><span class="aq-ic">💰</span> Сколько стоят тарифы?</button>
-      <div class="a-ans" id="a2"><div class="ans-box">10 ✦ — 199 ₽, 30 ✦ — 449 ₽ (хит), 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, официальные чеки НПД.</div><a class="btn aq-btn" href="#pricing">Смотреть тарифы</a></div>
+      <div class="a-ans" id="a2"><div class="ans-box">10 ✦ — 199 ₽, 30 ✦ — 449 ₽ (выбор клиентов), 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, официальные чеки НПД.</div><a class="btn aq-btn" href="#pricing">Смотреть тарифы</a></div>
 
       <button class="a-q" onclick="toggleAns(this,'a3')"><span class="aq-ic">💑</span> Есть ли парные фото?</button>
       <div class="a-ans" id="a3"><div class="ans-box">Да! Доступны парные образы для двоих (пары, свидания, праздники). 1 парное фото стоит 2 ✦.</div></div>
@@ -722,13 +675,13 @@
       <div class="a-ans" id="a4"><div class="ans-box">Да. Живые видео в вертикальном формате 9:16 — готовый контент для сторис и коротких роликов. Создаются по одному селфи за 15 секунд.</div></div>
 
       <div class="assist-cta">
-        <a class="btn" href="https://t.me/neurorodion_ai_bot?start=site">✨ @neurorodion_ai_bot</a>
-        <a class="btn tg" href="https://t.me/iyitwe">💬 Поддержка @iyitwe</a>
+        <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ @neurorodion_ai_bot</a>
+        <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка @iyitwe</a>
       </div>
     </div>
   </div>
   <button class="assist-toggle" onclick="this.closest('#assist').classList.toggle('open')">
-    <span class="pulse"></span>✨
+    <span class="pulse"></span>✦
   </button>
 </div>
 
@@ -743,100 +696,72 @@
     document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });
   }
 
-  /* ===== Spotlight hover-подсветка ===== */
+  /* ===== Элегантная лента ===== */
   (function(){
-    var spots = document.querySelectorAll('.spot');
-    for(var i=0;i<spots.length;i++){
-      (function(el){
-        el.addEventListener('mousemove', function(e){
-          var r = el.getBoundingClientRect();
-          el.style.setProperty('--mx', (e.clientX - r.left)+'px');
-          el.style.setProperty('--my', (e.clientY - r.top)+'px');
-        });
-      })(spots[i]);
+    var tags = ['4K Editorial','50+ журнальных образов','Студийный свет','Живые видео 9:16','Парные фотосессии','Без фотошопа','Результат за 15 секунд'];
+    var h='';
+    for(var i=0;i<2;i++){
+      h += '<div class="m-item">'+tags.join('<span class="m-dot"></span>')+'</div>';
     }
+    document.getElementById('mqTrack').innerHTML = h;
   })();
 
-  /* ===== Бегущая лента ===== */
-  (function(){
-    var tags = ['4K Студийный свет','Перенос лица за 15 сек','Живые видео 9:16','Парные фотосессии','50+ образов','Без фотошопа'];
-    function chunk(s){
-      var h='';
-      for(var i=0;i<s;i++){
-        h += '<div class="m-item">'+tags.join('<span class="m-dot"></span>')+'</div>';
-      }
-      return h;
-    }
-    var t = document.getElementById('mqTrack');
-    t.innerHTML = chunk(2);
-  })();
-
-  /* ===== Данные галереи ===== */
+  /* ===== Данные лукбука ===== */
   var BOT = 'https://t.me/neurorodion_ai_bot';
+  var SUPP = 'https://t.me/iyitwe';
+  var N = ['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15'];
   var ITEMS = [
-    {img:'webapp_assets/custom_covers/cover_10.jpg', name:'Зимнее селфи со снежинками', cat:'Хит', filters:['hit','winter'], id:'10'},
-    {img:'webapp_assets/custom_covers/cover_5.jpg', name:'Романтичный закат у моря', cat:'Пара', filters:['couple','hit'], id:'5'},
-    {img:'webapp_assets/custom_covers/cover_8.jpg', name:'Торт с бенгальскими огнями', cat:'Хит', filters:['hit'], id:'8'},
-    {img:'webapp_assets/trend_covers/trend_2.jpg', name:'Вечерний глянцевый выход', cat:'Хит', filters:['hit'], id:'trend_2'},
-    {img:'webapp_assets/custom_covers/cover_9.jpg', name:'Деловой студийный портрет', cat:'Студия', filters:['studio'], id:'9'},
-    {img:'webapp_assets/custom_covers/cover_2.jpg', name:'Ночной киберпанк в неоне', cat:'Ретро', filters:['retro'], id:'2'},
-    {img:'webapp_assets/custom_covers/cover_3.jpg', name:'Утро в Париже', cat:'Ретро', filters:['retro'], id:'3'},
-    {img:'webapp_assets/custom_covers/cover_4.jpg', name:'Зимняя сказка вдвоём', cat:'Пара', filters:['couple','winter'], id:'4'},
-    {img:'webapp_assets/custom_covers/cover_1.jpg', name:'Люкс-отдых на яхте', cat:'Хит', filters:['hit'], id:'1'},
-    {img:'webapp_assets/custom_covers/cover_6.jpg', name:'Спорткар на закате', cat:'Хит', filters:['hit'], id:'6'},
-    {img:'webapp_assets/custom_covers/cover_7.jpg', name:'У чёрного G-Class ночью', cat:'Хит', filters:['hit'], id:'7'},
-    {img:'webapp_assets/custom_covers/cover_22.jpg', name:'Гламурная студия с шарами', cat:'Студия', filters:['studio','hit'], id:'22'},
-    {img:'webapp_assets/custom_covers/cover_23.jpg', name:'Деловая женщина за кофе', cat:'Студия', filters:['studio'], id:'23'},
-    {img:'webapp_assets/custom_covers/cover_24.jpg', name:'Деловой мужской портрет', cat:'Студия', filters:['studio'], id:'24'},
-    {img:'webapp_assets/custom_covers/cover_21.jpg', name:'Мужской праздничный портрет', cat:'Хит', filters:['hit'], id:'21'},
-    {img:'webapp_assets/custom_covers/cover_0.jpg', name:'Уютный 3D-персонаж Pixar', cat:'Хит', filters:['hit'], id:'0'},
-    {img:'webapp_assets/trend_covers/trend_3.jpg', name:'Мужчина в зимнем снегу', cat:'Зима', filters:['winter'], id:'trend_3'},
-    {img:'webapp_assets/trend_covers/trend_4.jpg', name:'Серебряный вечерний шик', cat:'Хит', filters:['hit'], id:'trend_4'},
-    {img:'webapp_assets/trend_covers/trend_1.jpg', name:'Аниме-закат на крыше', cat:'Ретро', filters:['retro'], id:'trend_1'}
+    {img:'webapp_assets/custom_covers/cover_10.jpg', name:'Зимний крупный план', cat:'Editorial' , id:'10'},
+    {img:'webapp_assets/custom_covers/cover_1.jpg',  name:'Люкс на яхте',       cat:'Luxury'   , id:'1'},
+    {img:'webapp_assets/custom_covers/cover_4.jpg',  name:'Зимняя сказка вдвоём',cat:'Romance' , id:'4'},
+    {img:'webapp_assets/trend_covers/trend_2.jpg',   name:'Вечерний глянцевый выход',cat:'Evening', id:'trend_2'},
+    {img:'webapp_assets/custom_covers/cover_5.jpg',  name:'Закат у моря',       cat:'Romance'  , id:'5'},
+    {img:'webapp_assets/custom_covers/cover_8.jpg',  name:'Праздник с огнями',  cat:'Editorial', id:'8'},
+    {img:'webapp_assets/custom_covers/cover_22.jpg', name:'Гламурная студия с шарами',cat:'Studio', id:'22'},
+    {img:'webapp_assets/custom_covers/cover_3.jpg',  name:'Утро в Париже',      cat:'Travel'   , id:'3'},
+    {img:'webapp_assets/custom_covers/cover_6.jpg',  name:'Спорткар на закате', cat:'Editorial', id:'6'},
+    {img:'webapp_assets/trend_covers/trend_4.jpg',   name:'Серебряный вечер',   cat:'Evening'  , id:'trend_4'},
+    {img:'webapp_assets/custom_covers/cover_9.jpg',  name:'Деловой портрет',    cat:'Studio'   , id:'9'},
+    {img:'webapp_assets/custom_covers/cover_7.jpg',  name:'У чёрного G-Class',  cat:'Editorial', id:'7'}
   ];
 
   var grid = document.getElementById('grid');
-
-  function render(fil){
+  function render(){
     grid.innerHTML = '';
-    var list = fil==='all' ? ITEMS : ITEMS.filter(function(it){ return it.filters.indexOf(fil)>=0; });
-    var usedImages = new Set();
-    list.forEach(function(it){
-      if(!it.img || usedImages.has(it.img)) return;
-      usedImages.add(it.img);
-      var card = document.createElement('div');
-      card.className = 'g-card glass reveal';
+    var used = new Set();
+    var k = 0;
+    ITEMS.forEach(function(it){
+      if(!it.img || used.has(it.img)) return;
+      used.add(it.img);
+      var num = N[k] || ('0'+(k+1));
+      k++;
+      var card = document.createElement('a');
+      card.className = 'look-card reveal';
+      card.href = 'javascript:void(0)';
       card.tabIndex = 0;
       card.innerHTML =
-        '<div class="g-media"><img loading="lazy" src="'+it.img+'" alt="'+it.name+'"/>' +
-        '<span class="g-tag">'+it.cat+'</span>' +
-        '<div class="g-name">'+it.name+'</div>' +
-        '<div class="g-cta"><span class="g-cta-label">Хотите так же?</span><span class="arr">→</span></div></div>';
-      card.addEventListener('click', function(){ openStyle(it); });
+        '<div class="look-media"><img loading="lazy" src="'+it.img+'" alt="'+it.name+'"/>' +
+        '<span class="look-num">LOOK '+num+'</span>' +
+        '<div class="look-body">' +
+        '<div class="look-cat">'+it.cat+'</div>' +
+        '<div class="look-name">'+it.name+'</div>' +
+        '<span class="look-cta">Хотите так же? <span class="arr">→</span></span>' +
+        '</div></div>';
+      card.addEventListener('click', function(ev){ ev.preventDefault(); openStyle(it); });
       card.addEventListener('keydown', function(e){ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); openStyle(it); } });
       grid.appendChild(card);
-      setTimeout(function(){ card.classList.add('in'); }, 30);
+      setTimeout(function(){ card.classList.add('in'); }, 40);
     });
   }
 
-  var activeFilter = 'all';
-  document.getElementById('filters').addEventListener('click', function(e){
-    var chip = e.target.closest('.f-chip');
-    if(!chip) return;
-    document.querySelectorAll('.f-chip').forEach(function(c){ c.classList.remove('on'); });
-    chip.classList.add('on');
-    activeFilter = chip.dataset.f;
-    render(activeFilter);
-  });
-
   /* ===== Модалка образа: переход style_<id> ===== */
   var styleModal = document.getElementById('styleModal');
-  window.SUPP = 'https://t.me/iyitwe';
   function openStyle(it){
     document.getElementById('modalImg').src = it.img;
+    document.getElementById('modalImg').alt = it.name;
     document.getElementById('modalCat').textContent = it.cat;
     document.getElementById('modalName').textContent = it.name;
-    document.getElementById('modalBtn').href = BOT + '?start=style_' + (it.id||it.img.split('/').pop().replace(/\..*$/,''));
+    document.getElementById('modalBtn').href = BOT + '?start=style_' + (it.id || it.img.split('/').pop().replace(/\..*$/,''));
     styleModal.classList.add('open');
     document.body.style.overflow='hidden';
   }
@@ -901,20 +826,17 @@
   document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeModal(); });
 
   /* ===== Первичный рендер ===== */
-  render('all');
+  render();
 
-  /* ===== Поддержка в шапке / плавающий помощник ===== */
+  /* ===== Помощник ===== */
   window.toggleAns = function(btn, id){
     var ans = document.getElementById(id);
     var was = ans.classList.contains('show');
     document.querySelectorAll('.a-ans.show').forEach(function(x){ x.classList.remove('show'); });
     if(!was) ans.classList.add('show');
   };
-  document.getElementById('assist').addEventListener('click', function(e){
-    if(!e.target.closest('.a-q')) return;
-  });
 
-  /* ===== Интерактивный слайдер «До / После» (мышь + палец) ===== */
+  /* ===== Интерактивный слайдер «До / После» ===== */
   var wrap = document.getElementById('baWrap');
   var after = document.getElementById('baAfter');
   var handle = document.getElementById('baHandle');
@@ -934,13 +856,13 @@
     dragging = true;
     var clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
     setPos(clientX);
-    ev.preventDefault();
+    if(ev.cancelable) ev.preventDefault();
   }
   function move(ev){
     if(!dragging) return;
     var clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
     setPos(clientX);
-    ev.preventDefault();
+    if(ev.cancelable) ev.preventDefault();
   }
   function up(){ dragging = false; }
 
@@ -950,23 +872,8 @@
   wrap.addEventListener('touchstart', down, {passive:false});
   wrap.addEventListener('touchmove', move, {passive:false});
   wrap.addEventListener('touchend', up);
-  setPos(wrap.getBoundingClientRect().left + wrap.getBoundingClientRect().width/2);
-
-  /* ===== 3D-наклон Hero-карточки ===== */
-  var ba3d = document.getElementById('ba3d');
-  var maxTilt = 9;
-  (function(){
-    if(!ba3d) return;
-    ba3d.addEventListener('mousemove', function(e){
-      var r = ba3d.getBoundingClientRect();
-      var rx = ((e.clientY - r.top)/r.height - .5) * -2 * maxTilt;
-      var ry = ((e.clientX - r.left)/r.width - .5) * 2 * maxTilt;
-      ba3d.style.transform = 'rotateX('+rx.toFixed(2)+'deg) rotateY('+ry.toFixed(2)+'deg)';
-    });
-    ba3d.addEventListener('mouseleave', function(){
-      ba3d.style.transform = 'rotateX(0deg) rotateY(0deg)';
-    });
-  })();
+  var wr = wrap.getBoundingClientRect();
+  setPos(wr.left + wr.width/2);
 })();
 </script>
 </body>
