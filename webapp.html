@@ -478,7 +478,7 @@
   <div class="trustBlock">
     <div class="tb-title">Надёжность сервиса</div>
     <div class="tb-row"><span>🛡</span><span>Оплата через платёжную платформу <b>ЮKassa</b>.</span></div>
-    <div class="tb-row"><span>🧾</span><span>Официальный чек самозанятого (<b>НПД, 422-ФЗ</b>) на каждую оплату.</span></div>
+    <div class="tb-row"><span>🧾</span><span>Официальный электронный чек на каждую оплату.</span></div>
     <div class="tb-links">
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Публичная оферта</a>
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Политика конфиденциальности</a>
@@ -603,7 +603,7 @@
   <div class="trustBlock" style="margin-top:16px;">
     <div class="tb-title">Надёжность сервиса</div>
     <div class="tb-row"><span>🛡</span><span>Оплата через платёжную платформу <b>ЮKassa</b>.</span></div>
-    <div class="tb-row"><span>🧾</span><span>Официальный чек самозанятого (<b>НПД, 422-ФЗ</b>) на каждую оплату.</span></div>
+    <div class="tb-row"><span>🧾</span><span>Официальный электронный чек на каждую оплату.</span></div>
     <div class="tb-links">
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Публичная оферта</a>
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Политика конфиденциальности</a>
@@ -718,7 +718,7 @@
     <span class="backlink" onclick="document.getElementById('supportModal').classList.remove('open')">← Назад</span>
     <div class="h2" style="margin-top:0;">Поддержка</div>
     <div class="subtitle">Выберите, чем можем помочь.</div>
-    <div class="row" onclick="openSupportFaq()"><div class="icbox">❓</div><div class="mt"><div class="t">Частые вопросы</div><div class="d">Бесплатный старт, чеки НПД (422-ФЗ), автовозврат ✦</div></div><div class="arr">›</div></div>
+    <div class="row" onclick="openSupportFaq()"><div class="icbox">❓</div><div class="mt"><div class="t">Частые вопросы</div><div class="d">Бесплатный старт, официальный чек, автовозврат ✦</div></div><div class="arr">›</div></div>
     <div class="row" onclick="openSupportTicket()"><div class="icbox">✍️</div><div class="mt"><div class="t">Написать обращение (Тикет)</div><div class="d">Мы оформим и передадим владельцу</div></div><div class="arr">›</div></div>
     <div class="row" onclick="openSupportDirect()"><div class="icbox">✈️</div><div class="mt"><div class="t">Написать оператору в личку</div><div class="d">Прямой диалог в Telegram</div></div><div class="arr">›</div></div>
     <div class="subtitle" style="margin-top:12px;">Или напишите в чат бота:</div>
@@ -1074,6 +1074,7 @@ var curGenre = 'Поп', curTrackType = 'words';
 var productPhotoFile = null;
 /* Парное фото */
 var pairPhotos = [null, null];
+var pairStyle = null;
 /* Честный счётчик генераций по стилям: {style_id: count}, загружается с сервера. */
 var styleCounters = {};
 
@@ -1205,21 +1206,30 @@ function applyCoversFromServer(covers){
   }
 }
 /* ===== Принудительное скрытие перепутанных/дублирующихся слотов из публичной витрины =====
-   Эти 6 слотов отображали ошибочные/повторяющиеся обложки. Они скрыты из лент
+   Эти 7 слотов отображали ошибочные/повторяющиеся обложки. Они скрыты из лент
    покупателей (renderGrid/renderMag/лукбук), даже если на диске в custom_covers/ лежит
    старый файл. Слот снова появляется на витрине только после того, как владелец загрузит
    НОВУЮ обложку через админ-панель. В самой админ-панели все 50 слотов остаются видимыми.
    Ключ скрытия — id слота ('s'+idx); хранится в localStorage и снимается при загрузке. */
-var HIDDEN_DEFAULT_SLOTS = ['s20','s21','s22','s24','s25','s26'];
+var HIDDEN_DEFAULT_SLOTS = ['s19','s20','s21','s22','s24','s25','s26'];
 function getHiddenSlots(){
-  try{ var a=JSON.parse(localStorage.getItem('nb_hidden_slots')||'null'); if(Array.isArray(a)) return a; }catch(e){}
-  return saveHiddenSlots(HIDDEN_DEFAULT_SLOTS.slice());
+  var a=null;
+  try{ a=JSON.parse(localStorage.getItem('nb_hidden_slots')||'null'); if(!Array.isArray(a)) a=null; }catch(e){ a=null; }
+  if(a===null) return saveHiddenSlots(HIDDEN_DEFAULT_SLOTS.slice());
+  var unblocked={};
+  try{ unblocked=JSON.parse(localStorage.getItem('nb_hidden_unblocked')||'{}'); }catch(e){ unblocked={}; }
+  var merged=a.slice();
+  HIDDEN_DEFAULT_SLOTS.forEach(function(s){ if(merged.indexOf(s)<0 && !unblocked[s]) merged.push(s); });
+  if(merged.length!==a.length){ saveHiddenSlots(merged); }
+  return merged;
 }
 function saveHiddenSlots(a){ try{ localStorage.setItem('nb_hidden_slots', JSON.stringify(a)); }catch(e){} return a||[]; }
 function isSlotHidden(id){ return getHiddenSlots().indexOf(String(id))>=0; }
 function unblockSlot(id){
   var a=getHiddenSlots(); var k=a.indexOf(String(id));
   if(k>=0){ a.splice(k,1); saveHiddenSlots(a); }
+  var unblocked={}; try{ unblocked=JSON.parse(localStorage.getItem('nb_hidden_unblocked')||'{}'); }catch(e){ unblocked={}; }
+  unblocked[String(id)]=1; try{ localStorage.setItem('nb_hidden_unblocked', JSON.stringify(unblocked)); }catch(e){}
 }
 function buildCatalog(){
   if(CATALOG.length) return;
@@ -1411,6 +1421,11 @@ function openBirthday(){
   openModalSheet('праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет', null, '🎂 День рождения', 'Поздравительное фото с тортом и свечами', 'birthday');
 }
 function openModal(t){
+  if(t && t.cats && t.cats.indexOf('💑 Любовь и пары')>=0){
+    pairStyle = t;
+    openPairModal(t);
+    return;
+  }
   launchMode = 'ephoto';
   activeStyle = t;
   openModalSheet(t.prompt, t.cover || null, t.name, 'Загрузите своё фото — получите себя в этом образе.');
@@ -1494,12 +1509,15 @@ function closeCoverViewer(){
   v.classList.remove('open');
   document.body.style.overflow='';
 }
-function openPairModal(){
+function openPairModal(style){
   pairPhotos=[null,null];
+  pairStyle = style || null;
   document.getElementById('pairUpload1').classList.remove('hasImg');
   document.getElementById('pairUpload1').innerHTML='<div class="p-ic">🙋</div><div class="p-lb">Фото 1 (Ваше)</div><div class="p-sub">нажмите, чтобы выбрать</div>';
   document.getElementById('pairUpload2').classList.remove('hasImg');
   document.getElementById('pairUpload2').innerHTML='<div class="p-ic">💑</div><div class="p-lb">Фото 2 (Партнёра)</div><div class="p-sub">нажмите, чтобы выбрать</div>';
+  var pv=document.getElementById('pairDesc');
+  if(pv){ pv.textContent = style ? ('Стиль: '+style.name+' — загрузите два фото') : 'Загрузите два фото — получите романтичный снимок пары'; }
   document.getElementById('pairModal').classList.add('open');
 }
 function closePairModal(){ document.getElementById('pairModal').classList.remove('open'); }
@@ -1852,7 +1870,8 @@ function doPairPost(photo1, photo2){
     var fd=new FormData();
     fd.append('user_id', String(T_USER.id||0));
     fd.append('action','pair');
-    fd.append('prompt','Романтичный снимок пары вместе');
+    var base = (pairStyle && pairStyle.prompt) ? pairStyle.prompt : 'Романтичный снимок пары вместе';
+    fd.append('prompt', base);
     fd.append('photo', p1);
     fd.append('photo2', p2);
     document.getElementById('pairModal').classList.remove('open');
@@ -2282,11 +2301,11 @@ function openSupportFaq(){
   body.innerHTML =
     '<h4 style="margin-top:0;">✨ Бесплатный старт (1 ✦)</h4>'+
     '<p>При первом старте вы получаете <b>1 бесплатную генерацию (1 ✦)</b> без оплаты — этого хватает, чтобы примерить один образ. За каждого приглашённого друга начисляем +2 ✦.</p>'+
-    '<h4>🧾 Чеки НПД (422-ФЗ)</h4>'+
-    '<p>Оплата проходит через платёжную платформу <b>ЮKassa</b>. На каждую оплату формируется официальный чек самозанятого (НПД, 422-ФЗ).</p>'+
+    '<h4>🧾 Официальный электронный чек</h4>'+
+    '<p>Оплата проходит через платёжную платформу <b>ЮKassa</b>. На каждую оплату формируется официальный электронный чек.</p>'+
     '<h4>↩️ Автовозврат ✦ при сбое</h4>'+
     '<p>Стоимость генераций: <b>1 ✦</b> — одиночное фото (включая «⭐ Фото со звездой»), <b>3 ✦</b> — живое видео 9:16, <b>5 ✦</b> — парное фото (для двоих). При техническом сбое нейросети, из-за которого невозможно выдать результат, списанные ✦ автоматически возвращаются на баланс. Оплаченные денежные средства не возвращаются после оказания услуг.</p>'+
-    '<h4>Исполнитель</h4><p>Исполнитель: '+self+'. ИНН: '+(inn||'указывается в чеке')+'. Режим: НПД (422-ФЗ). Место: г. Миасс, Челябинская область, РФ.</p>';
+    '<h4>Исполнитель</h4><p>Исполнитель: '+self+'. ИНН: '+(inn||'указывается в чеке')+'. Место: г. Миасс, Челябинская область, РФ.</p>';
   document.getElementById('supportFaqModal').classList.add('open');
 }
 function openSupportTicket(){
