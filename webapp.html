@@ -2195,9 +2195,9 @@ function submitSupport(){
 function openSupportChat(){
   document.getElementById('supportModal').classList.remove('open');
   try{
-    if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink){ window.Telegram.WebApp.openTelegramLink('https://t.me/neurobot_ai'); return; }
+    if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink){ window.Telegram.WebApp.openTelegramLink('https://t.me/neurorodion_ai_bot'); return; }
   }catch(e){}
-  try{ window.open('https://t.me/neurobot_ai','_blank'); }catch(e){}
+  try{ window.open('https://t.me/neurorodion_ai_bot','_blank'); }catch(e){}
 }
 var selectedRating=0;
 function setupStars(){
