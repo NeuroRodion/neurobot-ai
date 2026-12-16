@@ -2432,7 +2432,38 @@ async def _run_broadcast(text: str):
 # ============================== MINI APP (aiohttp) ==============================
 _WEBAPP_DIR = os.path.dirname(os.path.abspath(__file__))
 _WEBAPP_FILE = os.path.join(_WEBAPP_DIR, "webapp.html")
+_INDEX_FILE = os.path.join(_WEBAPP_DIR, "index.html")
 _ASSETS_DIR = os.path.join(_WEBAPP_DIR, "webapp_assets")
+
+_index_html_cache = None
+_index_html_mtime = 0
+
+
+def _load_index_html() -> str:
+    """Читает index.html (дизайнерский лендинг) из файла проекта с кэшем по mtime."""
+    global _index_html_cache, _index_html_mtime
+    try:
+        mtime = os.path.getmtime(_INDEX_FILE)
+        if _index_html_cache is not None and mtime == _index_html_mtime:
+            return _index_html_cache
+        with open(_INDEX_FILE, "r", encoding="utf-8") as f:
+            html = f.read()
+        _index_html_cache = html
+        _index_html_mtime = mtime
+        return html
+    except Exception:
+        logger.warning("index.html не прочитан: %s", __import__("traceback").format_exc())
+        return _index_html_cache or "<h1>Сайт недоступен</h1>"
+
+
+async def _index_handler(request):
+    """GET / — отдаёт новый дизайнерский лендинг index.html (без кэширования HTML)."""
+    from aiohttp import web
+    html = _load_index_html()
+    return web.Response(text=html, content_type="text/html",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                                 "Pragma": "no-cache",
+                                 "X-Build": str(int(time.time()))})
 _CUSTOM_COVERS_DIR = os.path.join(_ASSETS_DIR, "custom_covers")
 _RESULTS_DIR = os.path.join(_ASSETS_DIR, "results")
 
@@ -2556,12 +2587,8 @@ def _webapp_days(user_id: int) -> str:
 
 
 def _webapp_version_qs() -> str:
-    """Свежий анти-кэш: версия по времени mtime webapp.html (никогда не повторяется при правках)."""
-    try:
-        ver = int(os.path.getmtime(_WEBAPP_FILE))
-    except Exception:
-        ver = int(time.time())
-    return f"v={ver}"
+    """Свежий анти-кэш: версия Mini App в query (Website / бот ведут на /webapp?v=8)."""
+    return "v=8"
 
 
 async def _webapp_handler(request):
@@ -3879,7 +3906,8 @@ async def _start_yookassa_server():
     """Запускает aiohttp-сервер (WebApp + ЮKassa) прямо в текущем event loop.
 
     Слушает 0.0.0.0 на порту из переменной PORT (по умолчанию 3000) — как
-    настроен домен Bothost/Traefik. GET / ведёт на /webapp (Mini App).
+    настроен домен Bothost/Traefik. GET / ведёт на index.html (дизайнерский
+    лендинг), а /webapp — на мини-приложение webapp.html (Mini App).
 
     Используем AppRunner + TCPSite (без web.run_app / без установки обработчиков
     сигналов), чтобы не падать с 'set_wakeup_fd only works in main thread' —
@@ -3897,9 +3925,11 @@ async def _start_yookassa_server():
 
         port = int(os.getenv("PORT") or os.getenv("TG_WEBHOOK_PORT") or "3000")
         app = web.Application(client_max_size=25 * 1024 * 1024, middlewares=[_cache_control_middleware])
-        app.router.add_get("/", _webapp_handler)
+        app.router.add_get("/", _index_handler)
+        app.router.add_get("/index.html", _index_handler)
         app.router.add_post("/yookassa/tg", _yookassa_webhook)
         app.router.add_get("/webapp", _webapp_handler)
+        app.router.add_static("/webapp_assets", _ASSETS_DIR)
         app.router.add_static("/static", _ASSETS_DIR)
         app.router.add_get("/static/{filename}", _static_handler)
         app.router.add_post("/api/webapp_run", _api_webapp_run)
