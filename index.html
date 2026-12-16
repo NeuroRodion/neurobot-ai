@@ -346,6 +346,17 @@
   .chat-id b{font-family:'Playfair Display';font-size:15.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .chat-id .ol{font-size:12px;color:var(--mut);font-weight:300;display:flex;align-items:center;gap:5px;}
   .chat-id .ol .dot{width:7px;height:7px;border-radius:50%;background:#22c55e;display:inline-block;}
+  .chat-id .ol.night{color:#eac982;}
+  .chat-id .ol.night .dot{background:#f0a63c;animation:nigp 1.6s infinite;}
+  @keyframes nigp{0%{box-shadow:0 0 0 0 rgba(240,166,60,.5)}70%{box-shadow:0 0 0 6px rgba(240,166,60,0)}100%{box-shadow:0 0 0 0 rgba(240,166,60,0)}}
+  .chat-id .ol .dot.on{background:#22c55e;animation:olpulse 1.6s infinite;}
+  @keyframes olpulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 6px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+  .night-timer{font-size:12px;color:#eac982;line-height:1.45;margin-top:3px;font-weight:400;}
+  .night-timer b{color:#f3c86b;}
+  .nav-online{display:inline-flex;align-items:center;gap:7px;padding:10px 16px;border-radius:999px;background:var(--card);border:1px solid var(--line-top);color:var(--mut);font-size:12.5px;font-family:'Inter';cursor:pointer;transition:all .2s;}
+  .nav-online .ol-dot{width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block;animation:olpulse 1.6s infinite;}
+  .nav-online.night{color:#eac982;}
+  .nav-online.night .ol-dot{background:#f0a63c;animation:nigp 1.6s infinite;}
   .chat-head .h-btn{width:38px;height:38px;border-radius:11px;background:rgba(245,242,235,.04);border:1px solid var(--line);color:var(--txt);font-size:17px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .2s;flex-shrink:0;}
   .chat-head .h-btn:hover{background:rgba(245,242,235,.09);}
   .chat-head .h-close{color:#f9a8a8;border-color:rgba(249,168,168,.3);font-size:20px;}
@@ -357,6 +368,12 @@
   .msg.admin{align-self:flex-start;background:#2b1f3d;border:1px solid rgba(168,85,247,.35);color:#eee7fb;border-bottom-left-radius:5px;}
   .msg .who{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px;opacity:.55;font-weight:400;}
   .admin-note{text-align:center;font-size:11px;color:var(--mut2);margin:2px 0;font-weight:300;}
+  .typing{display:flex;align-items:center;gap:5px;align-self:flex-start;background:var(--card-2);border:1px solid var(--line);border-radius:16px;border-bottom-left-radius:5px;padding:12px 15px;font-size:12px;color:var(--mut);max-width:84%;font-weight:300;}
+  .typing .tdot{width:7px;height:7px;border-radius:50%;background:var(--mut);animation:blink 1.2s infinite;}
+  .typing .tdot:nth-child(2){animation-delay:.15s;}
+  .typing .tdot:nth-child(3){animation-delay:.3s;}
+  .typing .tlbl{margin-left:6px;}
+  @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 
   .chat-chips{display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:10px 14px 8px;scrollbar-width:none;flex-shrink:0;}
   .chat-chips::-webkit-scrollbar{display:none;}
@@ -457,7 +474,7 @@
       <a href="#faq">Вопросы</a>
     </nav>
     <div class="nav-actions">
-      <button class="nav-online" onclick="openChat()"><span class="ol-dot"></span> ● Онлайн поддержка</button>
+      <button class="nav-online" id="navOnline" onclick="openChat()"><span class="ol-dot"></span> <span id="navOnlineTxt">● Онлайн • Отвечаем за 2 мин</span></button>
       <a class="btn sm gold" href="https://t.me/neurorodion_ai_bot?start=site">Запустить бота</a>
       <button class="burger" onclick="document.getElementById('mMenu').classList.add('open')">☰</button>
     </div>
@@ -471,7 +488,7 @@
   <a href="#how" onclick="document.getElementById('mMenu').classList.remove('open')">Как это работает</a>
   <a href="#pricing" onclick="document.getElementById('mMenu').classList.remove('open')">Тарифы</a>
   <a href="#faq" onclick="document.getElementById('mMenu').classList.remove('open')">Вопросы</a>
-  <button class="btn gold" onclick="document.getElementById('mMenu').classList.remove('open');openChat()">● Онлайн поддержка</button>
+  <button class="btn gold" onclick="document.getElementById('mMenu').classList.remove('open');openChat()"><span id="mOnlineTxt">● Онлайн • Отвечаем за 2 мин</span></button>
   <a class="btn ghost" href="https://t.me/neurorodion_ai_bot?start=site">🚀 Запустить бота</a>
 </div>
 
@@ -480,7 +497,7 @@
   <div class="d-grid">
     <button class="dock-btn" onclick="location.href='#gallery'"><span class="d-ic">📖</span>Образы</button>
     <button class="dock-btn" onclick="location.href='#pricing'"><span class="d-ic">💰</span>Тарифы</button>
-    <button class="dock-btn" onclick="openChat()"><span class="d-ic">💬</span>Чат ● Онлайн</button>
+    <button class="dock-btn" onclick="openChat()"><span class="d-ic">💬</span><span id="dockChatTxt">Чат ● Онлайн</span></button>
     <a class="dock-btn" href="https://t.me/iyitwe"><span class="d-ic">✈️</span>В Telegram</a>
   </div>
 </div>
@@ -500,7 +517,7 @@
         <div class="hero-trust reveal reveal-d4">
           <div class="trust-item"><span class="ti">✦</span> Бесплатный старт (1 ✦)</div>
           <div class="trust-item"><span class="ti">✦</span> Оплата через ЮKassa</div>
-          <div class="trust-item"><span class="ti">✦</span> Официальные чеки НПД</div>
+          <div class="trust-item"><span class="ti">✦</span> Официальные чеки НПД (422-ФЗ)</div>
         </div>
       </div>
 
@@ -702,7 +719,7 @@
         <div class="foot-col">
           <h4>Оплата</h4>
           <span class="pay-line">Через ЮKassa</span>
-          <span class="pay-line">Официальные чеки НПД</span>
+          <span class="pay-line">Официальные чеки НПД (422-ФЗ)</span>
         </div>
         <div class="foot-col">
           <h4>Документы</h4>
@@ -712,7 +729,7 @@
       </div>
     </div>
     <div class="foot-bottom">
-      <span>© 2026 Онлайн-сервис NeuroBot AI · Оплата через ЮKassa · Чеки НПД.</span>
+      <span>© 2026 Онлайн-сервис NeuroBot AI · Оплата через ЮKassa · Чеки НПД (422-ФЗ).</span>
       <span>Сделано с ✦ в России</span>
     </div>
   </div>
@@ -749,10 +766,11 @@
 <div class="chat-wrap" id="chatWrap" style="display:none;">
   <div class="chat-panel">
     <div class="chat-head">
-      <div class="chat-ava">🤖<span class="onp"></span></div>
+      <div class="chat-ava">🤖<span class="onp" id="chatOnp"></span></div>
       <div class="chat-id">
         <b>Поддержка NeuroBot AI</b>
-        <span class="ol"><span class="dot"></span>● Онлайн</span>
+        <span class="ol" id="chatOl"><span class="dot" id="chatDot"></span><span id="chatOlTxt">● Онлайн • Отвечаем за 2 мин</span></span>
+        <div class="night-timer" id="nightTimer" style="display:none;">🌙 Операторы сейчас отдыхают • Вернёмся в онлайн через <b id="nightTimerVal"></b>. Вы можете задать вопрос ассистенту или оставить тикет — утром ответим первыми!</div>
       </div>
       <button class="h-btn" onclick="toggleChips()" title="Свернуть подсказки">💡</button>
       <button class="h-btn h-close" onclick="closeChat()" title="Закрыть">&times;</button>
@@ -935,6 +953,66 @@
   var chatInput = document.getElementById('chatInput');
   var chatBody = document.getElementById('chatBody');
 
+  /* ===== Единый статус «Онлайн / Ночной режим» по времени Миасса (Asia/Yekaterinburg, UTC+5) ===== */
+  function miassNow(){
+    return new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Yekaterinburg'}));
+  }
+  function pad2(n){ return (n<10?'0':'')+n; }
+  function fmtCountdown(ms){
+    var s=Math.max(0,Math.floor(ms/1000));
+    var h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+    return pad2(h)+':'+pad2(m)+':'+pad2(sec);
+  }
+
+  /* Центральный индикатор ночного режима: при 23:00–09:00 (МСК+2) переключается на янтарный. */
+  var NIGHT_START_H=23, NIGHT_END_H=9;
+  function isNightNow(d){
+    var h=d.getHours();
+    return (h>=NIGHT_START_H || h<NIGHT_END_H);
+  }
+  function driveStanding(){
+    try{
+      var now=miassNow();
+      var night=isNightNow(now);
+      var timer=document.getElementById('nightTimer');
+      var timerVal=document.getElementById('nightTimerVal');
+      // Считаем до 09:00 (следующего дня, если сейчас ночь).
+      var target=new Date(now);
+      target.setHours(NIGHT_END_H,0,0,0);
+      if(now.getHours()>=NIGHT_END_H && (now.getHours()<NIGHT_START_H)){ /* утро, не ночь */ night=false; }
+      if(night && now.getHours()>=NIGHT_START_H){
+        target.setDate(target.getDate()+1);
+      }
+      var ms=target-now;
+      var cnt=fmtCountdown(ms);
+      var txt;
+      if(night){
+        txt='🌙 Ночной режим • онлайн через '+cnt;
+        if(timer){ timer.style.display='block'; timerVal.textContent=cnt; }
+      } else {
+        txt='● Онлайн • Отвечаем за 2 мин';
+        if(timer){ timer.style.display='none'; }
+      }
+      // Шапка сайта
+      var nav=document.getElementById('navOnline');
+      if(nav) nav.classList.toggle('night', night);
+      var nt=document.getElementById('navOnlineTxt'); if(nt) nt.textContent=txt;
+      // Мобильная панель и меню
+      var mt=document.getElementById('mOnlineTxt'); if(mt) mt.textContent=(night?'🌙 Ночной режим':'● Онлайн • Отвечаем за 2 мин');
+      var dt=document.getElementById('dockChatTxt'); if(dt) dt.textContent=(night?'🌙 Ночной режим':'Чат ● Онлайн');
+      // Чат-виджет
+      var ol=document.getElementById('chatOl'); if(ol) ol.classList.toggle('night', night);
+      var dot=document.getElementById('chatDot'); if(dot) dot.classList.toggle('on', !night);
+      var olTxt=document.getElementById('chatOlTxt'); if(olTxt) olTxt.textContent=(night?'🌙 Ночной режим':'● Онлайн • Отвечаем за 2 мин');
+      var onp=document.getElementById('chatOnp'); if(onp) onp.style.background=night?'#f0a63c':'#22c55e';
+    }catch(e){}
+  }
+  function standingTick(){
+    driveStanding();
+    setTimeout(standingTick, 1000);
+  }
+  standingTick();
+
   function esc(s){ return (s||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function nl(t){ return (t||'').toLowerCase(); }
 
@@ -985,24 +1063,40 @@
     chatSend.disabled = true;
     addMsg('user', text, null);
     saveMsg('user', text);
+    showTyping();
     var url = window.location.protocol + '//' + window.location.host + '/api/support_chat/send';
     fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({session_id:CHAT_KEY, message:text})})
       .then(function(r){ return r.json(); })
       .then(function(d){
-        if(d && d.kind === 'auto' && d.reply){ addMsg('bot', d.reply, null); saveMsg('bot', d.reply); }
-        else if(d && d.reply){ addMsg('bot', d.reply, null); saveMsg('bot', d.reply); }
+        if(d && d.kind === 'auto' && d.reply){ addMsg('bot', d.reply, null); saveMsg('bot', d.reply); hideTyping(); }
+        else if(d && d.reply){ addMsg('bot', d.reply, null); saveMsg('bot', d.reply); hideTyping(); }
         else if(d && d.kind === 'live'){
-          // Живое сообщение ушло оператору — сохраняем тишину, ответ придёт через polling.
-          var waitDiv = document.createElement('div');
-          waitDiv.className = 'admin-note';
-          waitDiv.id = 'waitNote';
-          waitDiv.textContent = 'Передали оператору ● Онлайн — скоро ответим…';
-          chatBody.appendChild(waitDiv);
-          chatBody.scrollTop = chatBody.scrollHeight;
+          // Живое сообщение ушло оператору — показываем «печатает…», ответ придёт через polling.
+          setTypingMsg('Оператор печатает…');
         }
       })
-      .catch(function(){ addMsg('bot', 'Не удалось отправить. Проверьте подключение.', null); })
+      .catch(function(){ hideTyping(); addMsg('bot', 'Не удалось отправить. Проверьте подключение.', null); })
       .finally(function(){ chatSend.disabled = false; startPolling(); });
+  }
+
+  function showTyping(){
+    if(document.getElementById('typingNote')) return;
+    var d=document.createElement('div');
+    d.className='typing';
+    d.id='typingNote';
+    d.innerHTML='<span class="tdot"></span><span class="tdot"></span><span class="tdot"></span><span class="tlbl">Ассистент печатает…</span>';
+    chatBody.appendChild(d);
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+  function setTypingMsg(txt){
+    var el=document.getElementById('typingNote');
+    if(!el){ showTyping(); el=document.getElementById('typingNote'); }
+    var lbl=el.querySelector('.tlbl'); if(lbl) lbl.textContent=txt;
+    el.style.display='flex';
+  }
+  function hideTyping(){
+    var el=document.getElementById('typingNote');
+    if(el) el.style.display='none';
   }
 
   function chipSend(text){
@@ -1027,9 +1121,9 @@
               saveMsg(who, m.text);
             }
           });
-          var wait = document.getElementById('waitNote');
+          var typing = document.getElementById('typingNote');
           var lastMsg = d.messages[d.messages.length-1];
-          if(wait && lastMsg && lastMsg.from !== 'user') wait.remove();
+          if(typing && lastMsg && lastMsg.from !== 'user'){ typing.style.display='none'; }
         }
         setTimeout(loop, 800);
       }).catch(function(){ setTimeout(loop, 3000); });

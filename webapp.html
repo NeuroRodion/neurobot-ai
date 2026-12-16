@@ -47,6 +47,19 @@
   .searchWrap input{width:100%;background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:14px;font-size:14px;padding:12px 16px 12px 40px;outline:none;color:#F3F4F6;}
   .searchWrap input:focus{border-color:var(--acc);}
   .searchWrap .mag{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#5c6470;font-size:15px;}
+
+  /* Закреплённая стеклянная панель категорий каталога */
+  .catSticky{position:sticky;top:0;z-index:20;background:rgba(15,17,21,.72);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);padding:10px 0 8px;margin:0 -16px 6px;padding-left:16px;padding-right:16px;border-bottom:1px solid rgba(255,255,255,.06);}
+  .catCount{font-size:12px;color:#7d8a9c;font-weight:600;margin-bottom:8px;letter-spacing:.02em;}
+  .catCount b{color:#E8EFFC;}
+  .stickyFilters{display:flex;gap:9px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px;}
+  .stickyFilters::-webkit-scrollbar{display:none;}
+  .stickyFilters .sfBtn{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;padding:12px 17px;border-radius:13px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#d9dde3;font-size:14px;font-weight:600;cursor:pointer;transition:all .18s;white-space:nowrap;min-height:46px;}
+  .stickyFilters .sfBtn:active{transform:scale(.96);}
+  .stickyFilters .sfBtn.on{background:linear-gradient(135deg,#2F7CF6,#2f6be6);border-color:transparent;color:#fff;box-shadow:0 6px 18px rgba(47,124,246,.4);}
+  .toTopBtn{position:fixed;right:16px;bottom:92px;z-index:50;background:rgba(47,124,246,.95);color:#fff;border:none;border-radius:999px;padding:12px 18px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.4);display:none;align-items:center;gap:6px;}
+  .toTopBtn.show{display:inline-flex;}
+  .panel{scroll-margin-top:70px;}
   .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:14px;scrollbar-width:none;}
   .chip{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:999px;color:#9aa3b0;font-size:12.5px;padding:8px 15px;cursor:pointer;white-space:nowrap;flex:none;transition:all .2s;}
   .chip.on{background:var(--navgrad);border-color:transparent;color:#fff;font-weight:600;}
@@ -117,6 +130,7 @@
   .g-kids{background:linear-gradient(150deg,#5a4a28,#a8905e);}
   .g-travel{background:linear-gradient(150deg,#255a7a,#52a0c4);}
   .g-home{background:linear-gradient(150deg,#6a4f35,#b08d62);}
+  .g-star{background:linear-gradient(150deg,#5a2f2f,#b8860b);}
   .g-street{background:linear-gradient(150deg,#1e232b,#4a5460);}
   .g-sport{background:linear-gradient(150deg,#2a5248,#4f9480);}
   .g-studio{background:linear-gradient(150deg,#333a45,#7d8898);}
@@ -464,8 +478,7 @@
   <div class="trustBlock">
     <div class="tb-title">Надёжность сервиса</div>
     <div class="tb-row"><span>🛡</span><span>Оплата через платёжную платформу <b>ЮKassa</b>.</span></div>
-    <div class="tb-row"><span>🧾</span><span>Кассовый чек по <b>54-ФЗ</b> отправляется на ваш e-mail.</span></div>
-    <div class="tb-row"><span>🪪</span><span>Сервис работает по <b>налогу НПД</b> — все чеки официальные.</span></div>
+    <div class="tb-row"><span>🧾</span><span>Официальный чек самозанятого (<b>НПД, 422-ФЗ</b>) на каждую оплату.</span></div>
     <div class="tb-links">
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Публичная оферта</a>
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Политика конфиденциальности</a>
@@ -498,11 +511,13 @@
 <!-- ===== Экран: Каталог / Тренды ===== -->
 <div class="panel page hidden" id="pg-trends">
   <div class="h2">Каталог</div>
-  <div class="subtitle">Выберите стиль и загрузите своё фото — получите себя в этом образе</div>
-  <div class="searchWrap"><span class="mag">🔍</span><input id="searchInput" placeholder="Поиск среди 50 образов..." oninput="onSearch(this.value)"/></div>
-  <div class="quickFilter" id="quickFilter"></div>
-  <div class="chips" id="catChips"></div>
+  <div class="subtitle" id="catSubTotal">Выберите стиль и загрузите своё фото — получите себя в этом образе</div>
+  <div class="catSticky">
+    <div class="catCount" id="catCount"></div>
+    <div class="stickyFilters" id="stickyFilters"></div>
+  </div>
   <div class="grid" id="trendGrid"></div>
+  <button class="toTopBtn" id="toTopBtn" onclick="scrollCatalogTop()">↑ Наверх</button>
 </div>
 
 <!-- ===== Вкладка 3: Редактор ===== -->
@@ -583,14 +598,12 @@
   <div class="row" onclick="openSupport()"><div class="icbox">💬</div><div class="mt"><div class="t">Поддержка</div><div class="d">Свяжитесь с нами при любой проблеме</div></div><div class="arr">›</div></div>
 
   <div class="h2" style="margin-top:16px;">Настройки</div>
-  <div class="row" onclick="expandApp()"><div class="icbox">⛶</div><div class="mt"><div class="t">Развернуть на весь экран</div><div class="d">Режим полного экрана</div></div><div class="arr">›</div></div>
 
   <!-- Блок доверия в профиле -->
   <div class="trustBlock" style="margin-top:16px;">
     <div class="tb-title">Надёжность сервиса</div>
     <div class="tb-row"><span>🛡</span><span>Оплата через платёжную платформу <b>ЮKassa</b>.</span></div>
-    <div class="tb-row"><span>🧾</span><span>Кассовый чек по <b>54-ФЗ</b> отправляется на ваш e-mail.</span></div>
-    <div class="tb-row"><span>🪪</span><span>Сервис работает по <b>налогу НПД</b> — все чеки официальные.</span></div>
+    <div class="tb-row"><span>🧾</span><span>Официальный чек самозанятого (<b>НПД, 422-ФЗ</b>) на каждую оплату.</span></div>
     <div class="tb-links">
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Публичная оферта</a>
       <a class="tb-link" href="javascript:void(0)" onclick="openRules()">Политика конфиденциальности</a>
@@ -704,11 +717,32 @@
   <div class="sheet">
     <span class="backlink" onclick="document.getElementById('supportModal').classList.remove('open')">← Назад</span>
     <div class="h2" style="margin-top:0;">Поддержка</div>
-    <div class="subtitle">Опишите вопрос или проблему — сообщение сразу уйдёт владельцу, он ответит в чате бота.</div>
-    <div class="field"><label>Ваше обращение</label><textarea class="inp" id="supportMsg" rows="3" placeholder="Опишите проблему..."></textarea></div>
-    <button class="big" onclick="submitSupport()">Отправить обращение</button>
-    <div class="subtitle" style="margin-top:10px;">Или напишите напрямую в чат бота:</div>
+    <div class="subtitle">Выберите, чем можем помочь.</div>
+    <div class="row" onclick="openSupportFaq()"><div class="icbox">❓</div><div class="mt"><div class="t">Частые вопросы</div><div class="d">Бесплатный старт, чеки НПД (422-ФЗ), автовозврат ✦</div></div><div class="arr">›</div></div>
+    <div class="row" onclick="openSupportTicket()"><div class="icbox">✍️</div><div class="mt"><div class="t">Написать обращение (Тикет)</div><div class="d">Мы оформим и передадим владельцу</div></div><div class="arr">›</div></div>
+    <div class="row" onclick="openSupportDirect()"><div class="icbox">✈️</div><div class="mt"><div class="t">Написать оператору в личку</div><div class="d">Прямой диалог в Telegram</div></div><div class="arr">›</div></div>
+    <div class="subtitle" style="margin-top:12px;">Или напишите в чат бота:</div>
     <button class="big" style="background:#1c3a70;" onclick="openSupportChat()">Открыть чат поддержки</button>
+  </div>
+</div>
+
+<!-- Модалка частых вопросов -->
+<div class="modal" id="supportFaqModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('supportFaqModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">Частые вопросы</div>
+    <div class="rulesBody" id="supportFaqBody"></div>
+  </div>
+</div>
+
+<!-- Модалка тикета поддержки -->
+<div class="modal" id="supportTicketModal">
+  <div class="sheet">
+    <span class="backlink" onclick="document.getElementById('supportTicketModal').classList.remove('open')">← Назад</span>
+    <div class="h2" style="margin-top:0;">Написать обращение</div>
+    <div class="subtitle">Опишите вашу проблему одним сообщением — мы передадим её владельцу.</div>
+    <div class="field"><label>Ваше обращение</label><textarea class="inp" id="supportMsg" rows="4" placeholder="Опишите проблему..."></textarea></div>
+    <button class="big" onclick="submitSupport()">Отправить тикет</button>
   </div>
 </div>
 
@@ -1049,7 +1083,7 @@ var HEROES = [
   {icon:'🎂', g:'g-birthday', sub:'торт, свечи, конфетти', prompt:'праздничное фото, девушка с тортом и 25 свечами, конфетти, тёплый свет'}
 ];
 /* ===== Каталог карточек: 50 уникальных стилей, по 1 карточке на обложку cover_0..cover_49 ===== */
-var CATS7 = ['✨ Все образы', '🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D' ];
+var CATS7 = ['✨ Все образы', '🔥 Популярные', '❄️ Зима и праздник', '🎂 День рождения', '🚗 Авто и люкс', '💑 Любовь и пары', '💼 Бизнес и студии', '🎬 Кино и ретро', '🎨 Арт и 3D', '⭐ Звезда' ];
 var QUICK_FILTERS = [
   {label:'Все', cat:'✨ Все образы'},
   {label:'🔥 Хит', cat:'🔥 Популярные'},
@@ -1110,7 +1144,11 @@ var STYLES50 = [
 {n:'Пин-ап 50-х',cats:['🎬 Кино и ретро'],s:'пин-ап и стиль',noCover:true,pr:'playful 1950s pin-up style portrait, retro dress and victory rolls, bold vintage colors, glossy asphalt and classic car backdrop, nostalgic cheerful retro mood'},
 {n:'Караван и открытая дорога',cats:['🎬 Кино и ретро'],s:'дорога и ретро',noCover:true,pr:'nostalgic road-trip portrait with a vintage retro camper caravan at golden hour, warm faded film colors, freedom and wanderlust, analog retro atmosphere, travel portrait'},
 {n:'Диско 70-х',cats:['🎬 Кино и ретро'],s:'диско и свет',noCover:true,pr:'glamorous disco-era portrait, shimmering sparkle, warm saturated colors and soft focus, retro glam fashion, nostalgic dance-floor mood, timeless retro portrait'},
-{n:'Плёночный рок',cats:['🎬 Кино и ретро'],s:'рок и плёнка',noCover:true,pr:'gritty analog rock portrait, grainy 35mm film texture, moody stage light, leather jacket and confident stance, raw nostalgic band mood, vintage film portrait'}
+{n:'Плёночный рок',cats:['🎬 Кино и ретро'],s:'рок и плёнка',noCover:true,pr:'gritty analog rock portrait, grainy 35mm film texture, moody stage light, leather jacket and confident stance, raw nostalgic band mood, vintage film portrait'},
+{n:'На красной дорожке со звездой кино',cats:['⭐ Звезда'],s:'премьера и кино',noCover:true,pr:'red carpet premiere photo, person in elegant evening wear walking next to a world-famous movie star, camera flashes, paparazzi lights, glamorous Hollywood evening mood, cinematic wide portrait'},
+{n:'За кулисами концерта с поп-звездой',cats:['⭐ Звезда'],s:'концерт и сцена',noCover:true,pr:'backstage concert photo with a famous pop star, warm stage lights, casual friendly moment, guitar and stage equipment behind, energetic live music atmosphere, cinematic portrait'},
+{n:'На стадионе со звездой футбола',cats:['⭐ Звезда'],s:'стадион и спорт',noCover:true,pr:'on the pitch with a world-famous football star, huge stadium crowd in the background, green grass and floodlights, excited fans holding scarves, vibrant sports excitement mood, cinematic portrait'},
+{n:'В студии со звездой музыки',cats:['⭐ Звезда'],s:'студия и запись',noCover:true,pr:'in a professional music recording studio with a famous music star, microphone and mixing console, warm neon accent light, relaxed creative mood, editorial music portrait'}
 ];
 
 var coverIdx = 0;
@@ -1118,7 +1156,7 @@ var COVER_COUNT = 50; // 50 обложек cover_0.jpg .. cover_49.jpg
 function coverUrl(i){ return '/static/custom_covers/cover_' + (i % COVER_COUNT) + '.jpg'; }
 /* Премиум-градиент по категории + подзаголовок */
 function catGrad(cat){
-  var m={'🔥 Популярные':'g-default','🔥 Хиты и тренды':'g-default','❄️ Зима и праздник':'g-winter','🎂 День рождения':'g-birthday','🚗 Авто и люкс':'g-auto','💑 Любовь и пары':'g-couple','💼 Бизнес и студии':'g-studio','🎬 Кино и ретро':'g-tiktok','🎨 Арт и 3D':'g-art'};
+  var m={'🔥 Популярные':'g-default','🔥 Хиты и тренды':'g-default','❄️ Зима и праздник':'g-winter','🎂 День рождения':'g-birthday','🚗 Авто и люкс':'g-auto','💑 Любовь и пары':'g-couple','💼 Бизнес и студии':'g-studio','🎬 Кино и ретро':'g-tiktok','🎨 Арт и 3D':'g-art','⭐ Звезда':'g-star'};
   return m[cat]||'g-default';
 }
 function catIcon(cat, name){
@@ -1126,11 +1164,11 @@ function catIcon(cat, name){
   return null;
 }
 function catSub(cat){
-  var m={'🔥 Популярные':'популярные стили','🔥 Хиты и тренды':'популярные стили','❄️ Зима и праздник':'уют и снег','🎂 День рождения':'торт и свечи','🚗 Авто и люкс':'роскошь','💑 Любовь и пары':'романтика','💼 Бизнес и студии':'профессионально','🎬 Кино и ретро':'винтаж и кадры','🎨 Арт и 3D':'творчество'};
+  var m={'🔥 Популярные':'популярные стили','🔥 Хиты и тренды':'популярные стили','❄️ Зима и праздник':'уют и снег','🎂 День рождения':'торт и свечи','🚗 Авто и люкс':'роскошь','💑 Любовь и пары':'романтика','💼 Бизнес и студии':'профессионально','🎬 Кино и ретро':'винтаж и кадры','🎨 Арт и 3D':'творчество','⭐ Звезда':'история со звездой'};
   return m[cat]||'стиль NeuroBot';
 }
 function catTag(cat){
-  var m={'🔥 Популярные':'ХИТ','🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО','🎨 Арт и 3D':'АРТ'};
+  var m={'🔥 Популярные':'ХИТ','🔥 Хиты и тренды':'ХИТ','❄️ Зима и праздник':'ЗИМА','🎂 День рождения':'ПРАЗДНИК','🚗 Авто и люкс':'ЛЮКС','💑 Любовь и пары':'ПАРА','💼 Бизнес и студии':'СТУДИЯ','🎬 Кино и ретро':'РЕТРО','🎨 Арт и 3D':'АРТ','⭐ Звезда':'ЗВЕЗДА'};
   return m[cat]||'СТИЛЬ';
 }
 var CATALOG = [];
@@ -1193,38 +1231,44 @@ function getFavs(){ try{ return JSON.parse(localStorage.getItem('nb_favs')||'[]'
 function saveFavs(a){ try{ localStorage.setItem('nb_favs', JSON.stringify(a)); }catch(e){} }
 
 var curCat=CATS7[0], curQ='', shown=99, PAGE=24, filtered=[];
-function renderCats(){
-  var c=document.getElementById('catChips'); c.innerHTML='';
-  CATS7.forEach(function(cat){
-    var d=document.createElement('div'); d.className='chip'+(cat===curCat?' on':'');
-    d.textContent=cat; d.onclick=function(){ setCat(cat); };
-    c.appendChild(d);
-  });
-  renderQuickFilters();
-}
-function renderQuickFilters(){
-  var wrap=document.getElementById('quickFilter'); if(!wrap) return;
+/* Закреплённая панель категорий каталога: крупные кнопки под палец. */
+var STICKY_CATS=[
+  {lb:'Все', cat:'✨ Все образы'},
+  {lb:'🔥 Хит', cat:'🔥 Популярные'},
+  {lb:'⭐ Звезда', cat:'⭐ Звезда'},
+  {lb:'💑 Пара', cat:'💑 Любовь и пары'},
+  {lb:'❄️ Зима', cat:'❄️ Зима и праздник'},
+  {lb:'💼 Студия', cat:'💼 Бизнес и студии'},
+  {lb:'💎 Люкс', cat:'🚗 Авто и люкс'},
+  {lb:'🎞 Ретро', cat:'🎬 Кино и ретро'},
+  {lb:'🚗 Авто', cat:'🚗 Авто и люкс'}
+];
+function renderStickyFilters(){
+  var wrap=document.getElementById('stickyFilters'); if(!wrap) return;
   wrap.innerHTML='';
-  QUICK_FILTERS.forEach(function(q){
-    var d=document.createElement('div'); d.className='chip qf'+(q.cat===curCat?' on':'');
-    d.textContent=q.label;
+  STICKY_CATS.forEach(function(q){
+    var d=document.createElement('div'); d.className='sfBtn'+(q.cat===curCat?' on':'');
+    d.textContent=q.lb; d.dataset.cat=q.cat;
     d.onclick=function(){ setCat(q.cat); };
     wrap.appendChild(d);
   });
+  updateCatCount();
 }
+function updateCatCount(){
+  var cnt=0, el=document.getElementById('catCount');
+  if(!el) return;
+  applyFilter();
+  cnt=filtered.length;
+  var name='';
+  STICKY_CATS.forEach(function(q){ if(q.cat===curCat) name=q.lb; });
+  if(!name && curCat==='✨ Все образы') name='Все';
+  el.innerHTML='Образов в категории <b>«'+(name||curCat)+'»</b> — <b>'+cnt+'</b>';
+}
+function renderCats(){ renderStickyFilters(); }
+function renderQuickFilters(){ /* удалена лупа/быстрые фильтры — используется sticky-панель */ }
 function setCat(cat){
-  curCat=cat; shown=PAGE; renderGrid();
-  // синхронизируем обе ленты чипов
-  [].forEach.call(document.querySelectorAll('#catChips .chip'),function(x){
-    x.classList.toggle('on', x.textContent===cat);
-  });
-  [].forEach.call(document.querySelectorAll('#quickFilter .chip'),function(x){
-    var on=false;
-    QUICK_FILTERS.forEach(function(q){ if(q.label===x.textContent && q.cat===cat) on=true; });
-    if(x.textContent==='Все' && cat==='✨ Все образы') on=true;
-    if(x.textContent==='🔥 Хит' && cat==='🔥 Популярные') on=true;
-    x.classList.toggle('on', on);
-  });
+  curCat=cat; shown=PAGE; renderGrid(); renderStickyFilters();
+  [].forEach.call(document.querySelectorAll('.sfBtn'),function(x){ x.classList.toggle('on', x.dataset.cat===cat); });
 }
 function applyFilter(){
   var favs=getFavs();
@@ -1846,7 +1890,7 @@ function closeMe(){ setTimeout(function(){ try{ tg.close(); }catch(e){} },250); 
 /* ======== Вкладки ======== */
 function tab(name){
   if(name==='create'){ if(!CATALOG.length) buildCatalog(); renderStories(); renderMag(); }
-  if(name==='catalog'||name==='trends'){ if(!CATALOG.length){ buildCatalog(); renderCats(); } renderGrid(); }
+  if(name==='catalog'||name==='trends'){ if(!CATALOG.length){ buildCatalog(); } renderCats(); renderGrid(); }
   if(name==='history'){ renderHistoryView(); }
   if(name==='tariffs'){ renderTariffScroll(); }
   var map={create:'pg-create',catalog:'pg-trends',trends:'pg-trends',history:'pg-history',tariffs:'pg-tariffs',build:'pg-build',profil:'pg-profil'};
@@ -1858,6 +1902,21 @@ function tab(name){
   var navEl=navMap[name];
   if(navEl){ var el=document.getElementById(navEl); if(el) el.classList.add('on'); }
   if(name==='profil'||name==='create') loadProfile();
+}
+function scrollCatalogTop(){
+  var p=document.getElementById('pg-trends');
+  if(p && p.scrollIntoView){ p.scrollIntoView({behavior:'smooth', block:'start'}); }
+  else if(p){ p.scrollTop=0; }
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function updateToTopBtn(){
+  var btn=document.getElementById('toTopBtn'); if(!btn) return;
+  var p=document.getElementById('pg-trends');
+  var sc=window;
+  if(btn){ btn.classList.toggle('show', (window.pageYOffset||document.documentElement.scrollTop)>400); }
+}
+if(typeof window.addEventListener==='function'){
+  window.addEventListener('scroll', function(){ updateToTopBtn(); }, {passive:true});
 }
 
 /* ======== 7 лент категорий на главном экране ======== */
@@ -2181,13 +2240,37 @@ function submitPromo(){
     .then(function(r){return r.json();}).then(function(j){ alert(j.message||'Промокод активирован'); if(j.ok){ document.getElementById('promoModal').classList.remove('open'); setTimeout(loadProfile,400); } })
     .catch(function(){ alert('Не удалось активировать промокод'); });
 }
-function openSupport(){ document.getElementById('supportModal').classList.add('open'); try{ document.getElementById('supportMsg').value=''; }catch(e){} }
+function openSupport(){ document.getElementById('supportModal').classList.add('open'); }
+function openSupportFaq(){
+  var self = (window.SELF_EMPLOYED_FIO||'Плательщик НПД').replace(/<[^>]*>/g,'');
+  var inn = (window.SELF_EMPLOYED_INN||'');
+  var body = document.getElementById('supportFaqBody');
+  body.innerHTML =
+    '<h4 style="margin-top:0;">✨ Бесплатный старт (1 ✦)</h4>'+
+    '<p>При первом старте вы получаете <b>1 бесплатную генерацию (1 ✦)</b> без оплаты — этого хватает, чтобы примерить один образ. За каждого приглашённого друга начисляем +2 ✦.</p>'+
+    '<h4>🧾 Чеки НПД (422-ФЗ)</h4>'+
+    '<p>Оплата проходит через платёжную платформу <b>ЮKassa</b>. На каждую оплату формируется официальный чек самозанятого (НПД, 422-ФЗ).</p>'+
+    '<h4>↩️ Автовозврат ✦ при сбое</h4>'+
+    '<p>При техническом сбое нейросети, из-за которого невозможно выдать результат, списанные ✦ автоматически возвращаются на баланс. Оплаченные денежные средства не возвращаются после оказания услуг.</p>'+
+    '<h4>Исполнитель</h4><p>Исполнитель: '+self+'. ИНН: '+(inn||'указывается в чеке')+'. Режим: НПД (422-ФЗ). Место: г. Миасс, Челябинская область, РФ.</p>';
+  document.getElementById('supportFaqModal').classList.add('open');
+}
+function openSupportTicket(){
+  var el=document.getElementById('supportMsg'); if(el) el.value='';
+  document.getElementById('supportTicketModal').classList.add('open');
+}
+function openSupportDirect(){
+  try{ if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink){ window.Telegram.WebApp.openTelegramLink('https://t.me/iyitwe'); return; } }catch(e){}
+  try{ window.open('https://t.me/iyitwe','_blank'); }catch(e){}
+}
 function submitSupport(){
   var text=document.getElementById('supportMsg').value.trim();
   if(!text){ showToast('Опишите вашу проблему'); return; }
   fetch('/api/webapp_support',{method:'POST',headers:tgJsonHeaders(),body:JSON.stringify({user_id:T_USER.id||0,text:text})})
     .then(function(r){ return r.json(); }).then(function(j){
-      if(j.ok){ document.getElementById('supportModal').classList.remove('open'); showToast('Обращение отправлено! Ответим в чате бота.'); }
+      document.getElementById('supportTicketModal').classList.remove('open');
+      document.getElementById('supportModal').classList.remove('open');
+      if(j.ok){ showToast('🎫 Обращение отправлено! Ответим в чате бота.'); }
       else{ showToast(j.error||'Не удалось отправить'); }
     })
     .catch(function(){ showToast('Не удалось отправить обращение'); });

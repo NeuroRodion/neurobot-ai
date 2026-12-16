@@ -104,7 +104,63 @@ def _register_owner_by_username(user_id, username) -> bool:
         except Exception:
             pass
     logger.info("Владелец по username @%s зарегистрирован: user_id=%s", uname, user_id)
+    _save_owner_chat_id(user_id)
     return True
+
+
+def _owner_chat_fp() -> str:
+    """Путь к файлу owner_chat_id.json (рядом с ботом)."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "owner_chat_id.json")
+
+
+def _save_owner_chat_id(user_id) -> None:
+    """Сохраняет числовой user_id владельца (@iyitwe) в owner_chat_id.json."""
+    try:
+        uid = int(user_id or 0)
+        if uid:
+            with open(_owner_chat_fp(), "w", encoding="utf-8") as f:
+                json.dump({"chat_id": uid}, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _load_owner_chat_id() -> int:
+    """Читает сохранённый user_id владельца из owner_chat_id.json (0, если нет)."""
+    try:
+        with open(_owner_chat_fp(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+            v = int(d.get("chat_id") or 0)
+            return v if v else 0
+    except Exception:
+        return 0
+
+
+def _owner_target() -> int:
+    """Приоритетный user_id владельца для служебных отправок.
+
+    Используется ВМЕСТЕ с ADMIN_ID: сначала явный ADMIN_ID, затем OWNER_ID и,
+    наконец, user_id владельца из owner_chat_id.json (записанный @iyitwe).
+    """
+    for cand in (ADMIN_ID, OWNER_ID, _load_owner_chat_id()):
+        try:
+            if cand and int(cand) != 0:
+                return int(cand)
+        except Exception:
+            continue
+    # Резерв: первый зарегистрированный админ из ADMIN_IDS / runtime-владельцев.
+    for uid in ADMIN_IDS:
+        try:
+            if str(uid).strip().lstrip("-").isdigit() and int(uid) != 0:
+                return int(uid)
+        except Exception:
+            continue
+    for uid in list(_OWNER_IDS_RUNTIME):
+        try:
+            if str(uid).strip().lstrip("-").isdigit() and int(uid) != 0:
+                return int(uid)
+        except Exception:
+            continue
+    return 0
 
 
 def _load_owner_by_username() -> None:
@@ -156,7 +212,7 @@ GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
 # ЮKassa
 YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
-# Чеки (54-ФЗ) владелец оформляет самозанятым через «Мой налог» — receipt в платёж НЕ передаётся.
+# Чеки (НПД, 422-ФЗ) владелец оформляет самозанятым через «Мой налог» — receipt в платёж НЕ передаётся.
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip()
 
 # Реквизиты исполнителя (самозанятый, НПД по 422-ФЗ) для оферты и политики ПДн.
@@ -1329,7 +1385,7 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
     Возвращает dict: {"confirmation_url": str, "payment_id": str} при успехе,
     либо {"error": "Текст ошибки"} при неудаче.
 
-    Владелец — самозанятый: чеки (54-ФЗ) формируются через интеграцию «Мой налог»,
+    Владелец — самозанятый: чеки (НПД, 422-ФЗ) формируются через «Мой налог»,
     поэтому блок receipt в платёж НЕ передаётся (ЮKassa отклоняет запрос с этим полем).
     Отправляется чистый валидный payload. Точный текст ошибки (description/code)
     возвращается клиенту в поле "error".
@@ -1507,6 +1563,51 @@ def tariffs_inline() -> InlineKeyboardMarkup:
     ])
 
 
+# ============================== ПОДДЕРЖКА (меню помощи) ==============================
+# Кнопки меню поддержки бота (Reply-клавиатура) и inline-меню помощи.
+SUPPORT_TEXT_BUTTONS = ("❓ Частые вопросы", "✍️ Написать обращение (Тикет)",
+                        "✈️ Написать оператору в личку")
+
+
+def support_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="❓ Частые вопросы")],
+        [KeyboardButton(text="✍️ Написать обращение (Тикет)")],
+        [KeyboardButton(text="✈️ Написать оператору в личку")],
+        [KeyboardButton(text="⬅️ Назад в меню")],
+    ], resize_keyboard=True)
+
+
+def support_menu_text() -> str:
+    return ("💬 <b>Поддержка {bot}</b>\n\n"
+            "Выберите, чем можем помочь:\n"
+            "1️⃣ ❓ <b>Частые вопросы</b> — про бесплатный старт (1 ✦), "
+            "чеки НПД по 422-ФЗ и автовозврат ✦ при сбое.\n"
+            "2️⃣ ✍️ <b>Написать обращение (Тикет)</b> — следующий текст станет тикетом, "
+            "его прочитает владелец.\n"
+            "3️⃣ ✈️ <b>Написать оператору в личку</b> — прямой диалог в Telegram.\n\n"
+            "Мы на связи — отвечаем как можно быстрее!").format(bot=BOT_NAME)
+
+
+def support_faq_text() -> str:
+    return ("❓ <b>Частые вопросы</b>\n\n"
+            "✨ <b>Бесплатный старт</b>\n"
+            "Для пробы вы получаете <b>1 бесплатную генерацию (1 ✦)</b> без оплаты. "
+            "Этого хватит, чтобы примерить один образ.\n\n"
+            "🧾 <b>Чеки НПД (422-ФЗ)</b>\n"
+            "Оплата проходит через платёжную платформу <b>ЮKassa</b>. "
+            "Официальный чек самозанятого (НПД, 422-ФЗ) формируется на каждую оплату.\n\n"
+            "↩️ <b>Автовозврат ✦</b>\n"
+            "При техническом сбое нейросети, из-за которого невозможно выдать результат, "
+            "списанные ✦ автоматически возвращаются на баланс.")
+
+
+def support_ticket_prompt_text() -> str:
+    return ("✍️ <b>Написать обращение (Тикет)</b>\n\n"
+            "Опишите вашу проблему одним сообщением — мы оформим его как тикет и "
+            "передадим владельцу. Как только получим ответ, вы сможете написать ещё раз.")
+
+
 # ============================== ПРИВЕТСТВИЕ ==============================
 def build_start_message(user) -> str:
     total_users = count_total_users()
@@ -1567,22 +1668,33 @@ async def cmd_start(message: Message):
     first_name = message.from_user.first_name or ""
     user = get_or_create_user(user_id, username, first_name)
     is_new = user.get("_is_new_user", False)
+    # Владелец по username @iyitwe (только его сообщение/открытие WebApp
+    # сохраняет его числовой user_id в owner_chat_id.json вместе с ADMIN_ID).
+    _register_owner_by_username(user_id, username)
+    _load_owner_by_username()
 
     # Рефералка /start ref_<ID>
     args = (message.text or "").split()
+    arg1 = args[1] if len(args) > 1 else ""
     ref_id = None
-    if len(args) > 1:
-        m = re.search(r"ref[_-]?(\d+)", args[1])
+    if arg1:
+        m = re.search(r"ref[_-]?(\d+)", arg1)
         if m:
             ref_id = int(m.group(1))
     if ref_id and is_new and ref_id != user_id:
         if register_referral(user_id, ref_id):
             await message.answer("🎁 Твой подарок за переход по ссылке друга: **+3 дня к пробному периоду**!")
 
+    # Deep-link /start support (из «Профиля» мини-приложения и главной ссылки).
+    if "support" in arg1:
+        await message.answer(support_menu_text(), reply_markup=support_keyboard(), parse_mode="HTML")
+        return
+
     # Чистое приветствие + главная кнопка запуска приложения (только она на панели).
     a11y = build_start_message(user) + (
         "\n\n<i>Продолжая работу с ботом, вы принимаете условия Публичной оферты (/rules) "
-        "и Политики обработки ПДн.</i>")
+        "и Политики обработки ПДн.</i>"
+        "\n\n<b>Приходите и пользуйтесь с радостью!</b> 🙂")
     await message.answer(a11y, reply_markup=app_launch_keyboard(user_id), parse_mode="HTML")
 
 
@@ -1756,6 +1868,26 @@ async def on_text(message: Message):
     low = text.lower()
     username = message.from_user.username or ""
     first_name = message.from_user.first_name or ""
+    # Владелец по username @iyitwe: любое его сообщение/открытие сохраняет user_id в owner_chat_id.json.
+    _register_owner_by_username(uid, username)
+    _load_owner_by_username()
+
+    # Кнопки меню поддержки — обрабатываем раньше остального.
+    if text in ("💬 Поддержка",) or text in SUPPORT_TEXT_BUTTONS:
+        if text == "❓ Частые вопросы":
+            await message.answer(support_faq_text(), reply_markup=support_keyboard(), parse_mode="HTML")
+            return
+        if text == "✍️ Написать обращение (Тикет)":
+            _set_ui_state(uid, {"wait": "support_ticket"})
+            await message.answer(support_ticket_prompt_text(), reply_markup=support_keyboard(), parse_mode="HTML")
+            return
+        if text == "✈️ Написать оператору в личку":
+            await message.answer("✈️ Пишите напрямую нашему оператору: @iyitwe",
+                                 reply_markup=support_keyboard(), parse_mode="HTML")
+            return
+        if text == "💬 Поддержка" or text in SUPPORT_TEXT_BUTTONS:
+            await message.answer(support_menu_text(), reply_markup=support_keyboard(), parse_mode="HTML")
+            return
 
     # Ответ владельца через Reply на сообщение «[Онлайн-чат #id]» маршрутизируется в окно чата на сайте.
     try:
@@ -1860,6 +1992,61 @@ async def on_text(message: Message):
                                      reply_markup=admin_keyboard())
         else:
             _set_ui_state(uid, None)
+        return
+
+    # Ответ владельца клиенту бота по тикету (кнопка «✍️ Ответить клиенту» тикета из бота).
+    if wait == "ticket_reply_user":
+        target_id = st.get("target_user_id")
+        if not (is_admin(uid) or (ADMIN_ID and uid == ADMIN_ID)
+                or (OWNER_ID and uid == OWNER_ID) or (uid == _load_owner_chat_id())):
+            _set_ui_state(uid, None)
+            await message.answer("Команда доступна только владельцу.", reply_markup=admin_keyboard())
+            return
+        if target_id:
+            _set_ui_state(uid, None)
+            tno = _USER_TICKET_NO.get(target_id) or _next_ticket_no() - 1
+            try:
+                await message.bot.send_message(
+                    target_id, f"💬 <b>Ответ поддержки по тикету #{tno}</b>:\n\n"
+                               f"{text[:2000]}",
+                    reply_markup=app_launch_keyboard(target_id), parse_mode="HTML")
+                await message.answer(f"✅ Ответ по тикету #{tno} доставлен клиенту (ID {target_id}).",
+                                     reply_markup=admin_keyboard())
+            except Exception as exc:
+                logger.error("Ответ по тикету клиенту %s не доставлен: %s", target_id, exc)
+                await message.answer(f"❌ Не удалось доставить ответ клиенту ID {target_id}. "
+                                     f"Убедитесь, что человек начал диалог с ботом.",
+                                     reply_markup=admin_keyboard())
+        else:
+            _set_ui_state(uid, None)
+        return
+
+    # Ожидание текста тикета поддержки: создаём тикет, шлём владельцу со звуком.
+    if wait == "support_ticket":
+        _set_ui_state(uid, None)
+        ticket_no = _next_ticket_no()
+        _USER_TICKET_NO[uid] = ticket_no
+        msg = (f"🎫 <b>Тикет #{ticket_no}</b> от бота\n"
+               f"👤 {_display_name(get_user_by_id(uid) or {})} (ID {uid})\n"
+               f"💬 {text[:2000]}")
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✍️ Ответить клиенту", callback_data=f"ticket_reply:{uid}")]
+        ])
+        target = _owner_target()
+        b = admin_user()
+        delivered = False
+        if b and target:
+            try:
+                await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb,
+                                     disable_notification=False)
+                delivered = True
+            except Exception as exc:
+                logger.error("Тикет #%s владельцу не отправлен: %s", ticket_no, exc)
+        await message.answer(
+            f"🎫 <b>Тикет #{ticket_no}</b> создан. Ваше обращение передано владельцу — "
+            f"ответим как можно скорее.", reply_markup=support_keyboard(), parse_mode="HTML")
+        if delivered:
+            await message.answer("💬 Ожидайте: ответ придёт в этот чат (подтверждение — от владельца).")
         return
 
     # Ожидание текста документа.
@@ -2058,6 +2245,8 @@ async def on_web_app_data(message: Message):
     uid = message.from_user.id
     username = message.from_user.username or ""
     first_name = message.from_user.first_name or ""
+    _register_owner_by_username(uid, username)
+    _load_owner_by_username()
     get_or_create_user(uid, username, first_name)
     raw = ""
     try:
@@ -2262,6 +2451,35 @@ async def cb_reply_user(call: CallbackQuery):
     await call.answer()
 
 
+@_router.callback_query(F.data.startswith("ticket_reply:"))
+async def cb_ticket_reply(call: CallbackQuery):
+    """Владелец отвечает на сообщение «🎫 Тикет #N» из бота или обращение с сайта.
+
+    Кнопка содержит user_id (для бота) или contact-строку (для тикета с сайта).
+    Если это числовой user_id — переводим владельца в режим ответа, и его следующее
+    сообщение вернётся клиенту в чат бота как „💬 Ответ поддержки по тикету #N".
+    """
+    payload = call.data.split(":", 1)[1]
+    owner_id = _owner_target()
+    if not (is_admin(call.from_user.id)
+            or (ADMIN_ID and call.from_user.id == ADMIN_ID)
+            or (OWNER_ID and call.from_user.id == OWNER_ID)
+            or (owner_id and call.from_user.id == owner_id)):
+        await call.answer("Только владелец может отвечать клиентам", show_alert=True)
+        return
+    # Числовой user_id клиента бота.
+    if payload.strip().lstrip("-").isdigit():
+        target_id = int(payload)
+        _set_ui_state(call.from_user.id, {"wait": "ticket_reply_user",
+                                          "target_user_id": target_id,
+                                          "ticket_ctx": "bot"})
+        await call.answer("Напишите ответ клиенту — он уйдёт в чат бота (по тикету)", show_alert=True)
+        return
+    # Иначе это тикет с сайта (contact-строка): просто подсказка.
+    await call.answer("Тикет с сайта: ответьте на исходное сообщение владельцу "
+                      "либо свяжитесь с клиентом напрямую по указанному контакту.", show_alert=True)
+
+
 @_router.callback_query(F.data.startswith("buy:"))
 async def cb_buy(callback: CallbackQuery):
     item = callback.data.split(":")[1]
@@ -2298,12 +2516,6 @@ async def cb_buy(callback: CallbackQuery):
         f"После оплаты подписка активируется автоматически.\n\n"
         f"[Перейти к оплате]({url})")
     await callback.answer()
-
-
-@_router.message(F.text)
-async def on_payment_success_hint(message: Message):
-    # Заглушка для текста (на случай POST-запросов - не обрабатываем)
-    pass
 
 
 # ============================== АДМИН-ПАНЕЛЬ (кнопки) ==============================
@@ -2594,8 +2806,8 @@ def _webapp_days(user_id: int) -> str:
 
 
 def _webapp_version_qs() -> str:
-    """Свежий анти-кэш: версия Mini App в query (Website / бот ведут на /webapp?v=8)."""
-    return "v=8"
+    """Свежий анти-кэш: версия Mini App в query (Website / бот ведут на /webapp?v=16)."""
+    return "v=16"
 
 
 async def _webapp_handler(request):
@@ -3422,18 +3634,20 @@ async def _api_webapp_support(request):
         [InlineKeyboardButton(text="✍️ Ответить клиенту",
                               callback_data=f"reply_user:{user_id}")]
     ])
-    target = ADMIN_ID or OWNER_ID
+    target = _owner_target()
     b = admin_user()
     sent = False
-    if b and target and target != 0:
+    if b and target:
         try:
-            await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb)
+            await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb,
+                                 disable_notification=False)
             sent = True
         except Exception as exc:
             logger.error("Владельцу не отправить обращение в поддержку: %s", exc)
     if not sent and b and ADMIN_ID and ADMIN_ID != 0 and OWNER_ID and OWNER_ID != ADMIN_ID:
         try:
-            await b.send_message(OWNER_ID, msg, parse_mode="HTML", reply_markup=kb)
+            await b.send_message(OWNER_ID, msg, parse_mode="HTML", reply_markup=kb,
+                                 disable_notification=False)
             sent = True
         except Exception as exc:
             logger.error("Обращение владельцу (OWNER_ID) не отправлено: %s", exc)
@@ -3483,6 +3697,23 @@ async def _api_webapp_promo(request):
 _ONLINE_SESSIONS = {}  # session_id -> {"messages": [..], "seq": int}
 _ONLINE_READY = {}     # session_id -> asyncio.Event (сигнал о новом сообщении)
 _ONLINE_LOCKS = {}     # session_id -> asyncio.Lock
+
+# Сквозной счётчик номеров тикетов (бот + сайт). Стартуем с разумного числа.
+_next_ticket_counter = [101]
+_TICKET_LOCK = asyncio.Lock()
+# Последний номер тикета, созданный пользователем из бота (для подстановки в ответ поддержки).
+_USER_TICKET_NO: dict = {}
+
+
+def _next_ticket_no() -> int:
+    """Возвращает следующий номер тикета (#101, #102, ...)."""
+    global _next_ticket_counter
+    try:
+        n = _next_ticket_counter[0]
+        _next_ticket_counter[0] += 1
+        return n
+    except Exception:
+        return 101
 
 _CHAT_KB = [
     (["тариф", "цен", "стоим", "сколько стоит", "пакет", "оплат", "юкасса", "чек", "нпд", "₽", "купить", "прайс"],
@@ -3581,8 +3812,8 @@ async def _api_support_chat_send(request):
 async def _notify_owner_online(session_id: str, text: str):
     """Сообщение живого посетителя приходит владельцу со звуком и пометкой [Онлайн-чат #id]."""
     b = admin_user()
-    target = ADMIN_ID or OWNER_ID
-    if not (b and target and target != 0):
+    target = _owner_target()
+    if not (b and target):
         return
     msg = (f"🟢 <b>[Онлайн-чат #{session_id}]</b>\n"
            f"Новое сообщение посетителя:\n\n{text}")
@@ -3621,7 +3852,7 @@ async def _deliver_owner_reply_text(message: Message):
     rep = message.reply_to_message
     if not rep or not rep.from_user:
         return False
-    admin_id = ADMIN_ID or OWNER_ID
+    admin_id = _owner_target()
     if not admin_id or message.from_user.id != admin_id:
         return False
     route = _REPLY_ROUTES.get((message.chat.id, rep.message_id))
@@ -3695,10 +3926,11 @@ async def _api_support_ticket(request):
         return web.json_response({"ok": False, "error": "empty"}, status=400)
 
     b = admin_user()
-    target = ADMIN_ID or OWNER_ID
+    target = _owner_target()
     sent = False
-    if b and target and target != 0:
-        msg = (f"🎫 <b>НОВЫЙ ТИКЕТ С САЙТА</b>\n"
+    ticket_no = _next_ticket_no()
+    if b and target:
+        msg = (f"🎫 <b>НОВЫЙ ТИКЕТ #{ticket_no} С САЙТА</b>\n"
                f"👤 Контакт: {contact[:120]}\n"
                f"💬 Вопрос:\n{question[:2000]}")
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -3712,7 +3944,7 @@ async def _api_support_ticket(request):
             logger.error("Тикет владельцу не отправлен: %s", exc)
     if not sent:
         _spawn(_send_ticket_tg_unreachable(contact))
-    return web.json_response({"ok": sent, "ticket": 101})
+    return web.json_response({"ok": sent, "ticket": ticket_no})
 
 
 async def _send_ticket_tg_unreachable(contact: str):
