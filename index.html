@@ -306,13 +306,15 @@
   .chat-btn{
     position:fixed;right:22px;bottom:22px;z-index:980;
     width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;
-    background:linear-gradient(135deg,#34d399,#0ba360);color:#04120d;
-    box-shadow:0 16px 40px rgba(16,185,129,.45), inset 0 1px 0 rgba(255,255,255,.5);
-    display:flex;align-items:center;justify-content:center;font-size:26px;
+    background:linear-gradient(180deg,#18181f,#0b0b0d);
+    box-shadow:0 0 0 2px rgba(230,194,122,.7), 0 16px 40px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.12);
+    display:flex;align-items:center;justify-content:center;
+    padding:0;
     transition:transform .3s cubic-bezier(.22,1,.36,1),box-shadow .3s;
   }
-  .chat-btn:hover{transform:translateY(-3px);}
-  .chat-btn .pulse{position:absolute;inset:-6px;border-radius:50%;border:2px solid rgba(16,185,129,.6);animation:pulse 2.4s infinite;}
+  .chat-btn:hover{transform:translateY(-3px);box-shadow:0 0 0 2px rgba(230,194,122,.95), 0 22px 46px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.16);}
+  .chat-btn .ava-svg{width:44px;height:44px;}
+  .chat-btn .pulse{position:absolute;inset:-6px;border-radius:50%;border:2px solid rgba(230,194,122,.55);animation:pulse 2.4s infinite;}
   @keyframes pulse{0%{transform:scale(.88);opacity:1}70%{transform:scale(1.18);opacity:0}100%{opacity:0}}
 
   /* Компьютер: аккуратное окно справа снизу */
@@ -339,6 +341,7 @@
   }
   .chat-head{display:flex;align-items:center;gap:13px;padding:14px 16px;border-bottom:1px solid var(--line);background:rgba(10,12,14,.6);flex-shrink:0;}
   .chat-ava{position:relative;width:44px;height:44px;border-radius:50%;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.4);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;}
+  .ava-svg{width:40px;height:40px;border-radius:50%;display:block;flex-shrink:0;}
   .chat-ava .onp{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#22c55e;border:2px solid #14181c;}
   .chat-ava .onp::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid rgba(34,197,94,.55);animation:onpulse 1.8s infinite;}
   @keyframes onpulse{0%{transform:scale(.7);opacity:1}70%{transform:scale(1.4);opacity:0}100%{opacity:0}}
@@ -525,7 +528,7 @@
         <div class="ba-stand" id="baWrap">
           <img class="ba-img" src="webapp_assets/custom_covers/cover_19.jpg" alt="До — ваш обычный кадр"/>
           <div class="ba-after" id="baAfter" style="clip-path:inset(0 50% 0 0)">
-            <img src="webapp_assets/custom_covers/cover_23.jpg" alt="После — журнальный образ"/>
+            <img src="webapp_assets/custom_covers/cover_9.jpg" alt="После — журнальный образ"/>
           </div>
           <span class="ba-label ba-before">До</span>
           <span class="ba-label ba-after-lb">После</span>
@@ -761,16 +764,46 @@
 </div>
 
 <!-- ===== Онлайн-ассистент «Поддержка NeuroBot AI • ● Онлайн» ===== -->
-<button class="chat-btn" id="chatBtn" onclick="openChat()" aria-label="Открыть чат поддержки"><span class="pulse"></span>💬</button>
+<button class="chat-btn" id="chatBtn" onclick="openChat()" aria-label="Открыть чат поддержки"><span class="pulse"></span>
+  <svg class="ava-svg" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="avaGradBtn" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#18181f"/><stop offset="1" stop-color="#0b0b0d"/>
+      </linearGradient>
+      <filter id="starGlowBtn" x="-60%" y="-60%" width="220%" height="220%">
+        <feGaussianBlur stdDeviation="1.7" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+    <circle cx="20" cy="20" r="20" fill="url(#avaGradBtn)"/>
+    <circle cx="20" cy="20" r="19" fill="none" stroke="#E6C27A" stroke-width="1.5" opacity="0.92"/>
+    <path d="M20 9 L24 20 L30 20 L24 20 L20 31 L16 20 L10 20 L16 20 Z" fill="#E6C27A" filter="url(#starGlowBtn)"/>
+  </svg>
+</button>
 
 <div class="chat-wrap" id="chatWrap" style="display:none;">
   <div class="chat-panel">
     <div class="chat-head">
-      <div class="chat-ava">🤖<span class="onp" id="chatOnp"></span></div>
+      <div class="chat-ava">
+        <svg class="ava-svg" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="avaGradHead" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#18181f"/><stop offset="1" stop-color="#0b0b0d"/>
+            </linearGradient>
+            <filter id="starGlowHead" x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur stdDeviation="1.7" result="blur"/>
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <circle cx="20" cy="20" r="20" fill="url(#avaGradHead)"/>
+          <circle cx="20" cy="20" r="19" fill="none" stroke="#E6C27A" stroke-width="1.5" opacity="0.92"/>
+          <path d="M20 9 L24 20 L30 20 L24 20 L20 31 L16 20 L10 20 L16 20 Z" fill="#E6C27A" filter="url(#starGlowHead)"/>
+        </svg>
+        <span class="onp" id="chatOnp"></span>
+      </div>
       <div class="chat-id">
         <b>Поддержка NeuroBot AI</b>
-        <span class="ol" id="chatOl"><span class="dot" id="chatDot"></span><span id="chatOlTxt">● Онлайн • Отвечаем за 2 мин</span></span>
-        <div class="night-timer" id="nightTimer" style="display:none;">🌙 Операторы сейчас отдыхают • Вернёмся в онлайн через <b id="nightTimerVal"></b>. Вы можете задать вопрос ассистенту или оставить тикет — утром ответим первыми!</div>
+        <span class="ol"><span class="dot on"></span><span>● Онлайн</span></span>
       </div>
       <button class="h-btn" onclick="toggleChips()" title="Свернуть подсказки">💡</button>
       <button class="h-btn h-close" onclick="closeChat()" title="Закрыть">&times;</button>
@@ -779,10 +812,10 @@
     <div class="chat-body" id="chatBody"></div>
 
     <div class="chat-chips" id="chatChips">
-      <button class="chip" onclick="chipSend('💰 Тарифы')">💰 Тарифы</button>
-      <button class="chip" onclick="chipSend('📸 Какое селфи выбрать')">📸 Какое селфи выбрать</button>
-      <button class="chip" onclick="chipSend('🤖 Кто создал')">🤖 Кто создал</button>
-      <button class="chip" onclick="openTicket()">🎫 Оставить тикет</button>
+      <button class="chip" data-chip="✨ Бесплатный старт">✨ Бесплатный старт</button>
+      <button class="chip" data-chip="📸 Какое селфи выбрать">📸 Какое селфи выбрать</button>
+      <button class="chip" data-chip="🤖 Кто создал">🤖 Кто создал</button>
+      <button class="chip" data-ticket="1">🎫 Оставить тикет</button>
     </div>
 
     <div class="chat-input">
@@ -958,66 +991,6 @@
   var chatInput = document.getElementById('chatInput');
   var chatBody = document.getElementById('chatBody');
 
-  /* ===== Единый статус «Онлайн / Ночной режим» по времени Миасса (Asia/Yekaterinburg, UTC+5) ===== */
-  function miassNow(){
-    return new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Yekaterinburg'}));
-  }
-  function pad2(n){ return (n<10?'0':'')+n; }
-  function fmtCountdown(ms){
-    var s=Math.max(0,Math.floor(ms/1000));
-    var h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
-    return pad2(h)+':'+pad2(m)+':'+pad2(sec);
-  }
-
-  /* Центральный индикатор ночного режима: при 23:00–09:00 (МСК+2) переключается на янтарный. */
-  var NIGHT_START_H=23, NIGHT_END_H=9;
-  function isNightNow(d){
-    var h=d.getHours();
-    return (h>=NIGHT_START_H || h<NIGHT_END_H);
-  }
-  function driveStanding(){
-    try{
-      var now=miassNow();
-      var night=isNightNow(now);
-      var timer=document.getElementById('nightTimer');
-      var timerVal=document.getElementById('nightTimerVal');
-      // Считаем до 09:00 (следующего дня, если сейчас ночь).
-      var target=new Date(now);
-      target.setHours(NIGHT_END_H,0,0,0);
-      if(now.getHours()>=NIGHT_END_H && (now.getHours()<NIGHT_START_H)){ /* утро, не ночь */ night=false; }
-      if(night && now.getHours()>=NIGHT_START_H){
-        target.setDate(target.getDate()+1);
-      }
-      var ms=target-now;
-      var cnt=fmtCountdown(ms);
-      var txt;
-      if(night){
-        txt='🌙 Ночной режим • онлайн через '+cnt;
-        if(timer){ timer.style.display='block'; timerVal.textContent=cnt; }
-      } else {
-        txt='● Онлайн • Отвечаем за 2 мин';
-        if(timer){ timer.style.display='none'; }
-      }
-      // Шапка сайта
-      var nav=document.getElementById('navOnline');
-      if(nav) nav.classList.toggle('night', night);
-      var nt=document.getElementById('navOnlineTxt'); if(nt) nt.textContent=txt;
-      // Мобильная панель и меню
-      var mt=document.getElementById('mOnlineTxt'); if(mt) mt.textContent=(night?'🌙 Ночной режим':'● Онлайн • Отвечаем за 2 мин');
-      var dt=document.getElementById('dockChatTxt'); if(dt) dt.textContent=(night?'🌙 Ночной режим':'Чат ● Онлайн');
-      // Чат-виджет
-      var ol=document.getElementById('chatOl'); if(ol) ol.classList.toggle('night', night);
-      var dot=document.getElementById('chatDot'); if(dot) dot.classList.toggle('on', !night);
-      var olTxt=document.getElementById('chatOlTxt'); if(olTxt) olTxt.textContent=(night?'🌙 Ночной режим':'● Онлайн • Отвечаем за 2 мин');
-      var onp=document.getElementById('chatOnp'); if(onp) onp.style.background=night?'#f0a63c':'#22c55e';
-    }catch(e){}
-  }
-  function standingTick(){
-    driveStanding();
-    setTimeout(standingTick, 1000);
-  }
-  standingTick();
-
   function esc(s){ return (s||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function nl(t){ return (t||'').toLowerCase(); }
 
@@ -1110,6 +1083,14 @@
     sendMsg();
   }
 
+  /* Надёжное делегирование кликов по чипсам (не зависит от inline-обработчиков и перекрывающих слоёв). */
+  document.addEventListener('click', function(ev){
+    var chip = ev.target && ev.target.closest ? ev.target.closest('.chip') : null;
+    if(!chip) return;
+    if(chip.dataset && chip.dataset.ticket){ openTicket(); return; }
+    if(chip.dataset && chip.dataset.chip){ chipSend(chip.dataset.chip); return; }
+  });
+
   function startPolling(){
     if(!chatOpen || chatPolling) return;
     chatPolling = true;
@@ -1173,8 +1154,9 @@
   });
 
   loadHistory();
-  addMsg('bot', 'Здравствуйте! Быстрые ответы — чипсы ниже, или напишите вопрос. Для оператора нажмите «🎫 Оставить тикет».', null);
-  saveMsg('bot', 'Здравствуйте! Быстрые ответы — чипсы ниже, или напишите вопрос. Для оператора нажмите «🎫 Оставить тикет».');
+  if(!document.querySelector('#chatBody .msg')){
+    addMsg('bot', 'Здравствуйте! Быстрые ответы — чипсы ниже, или напишите вопрос. Для оператора нажмите «🎫 Оставить тикет».', null);
+  }
 
   /* ===== Интерактивный слайдер «До / После» ===== */
   var wrap = document.getElementById('baWrap');
