@@ -1404,7 +1404,8 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
             "return_url": os.getenv("PUBLIC_URL", "https://t.me").strip(),
         },
         "description": f"NeuroBot AI: пакет {gens} генераций (user {user_id})",
-        "metadata": {"user_id": str(user_id), "pack": str(pack_id), "gens": str(gens)},
+        "metadata": {"user_id": str(user_id), "item_type": str(item_type),
+                     "pack": str(pack_id), "gens": str(gens)},
     }
 
     try:
@@ -4334,6 +4335,37 @@ async def _style_user_photo(data: bytes, style_prompt: str = "") -> bytes | None
 
 
 # ============================== ЮKASSA WEBHOOK (aiohttp) ==============================
+def _apply_succeeded_payment(payment_id: str, user_id: int, item_type: str, amount: int) -> bool:
+    """Идемпотентно начисляет оплату (пакет ✦ или подписку) за успешный платёж ЮKassa.
+
+    Гарантирует ровно одно начисление по payment_id: если платёж уже числится
+    в БД со статусом 'succeeded', повторное начисление НЕ происходит. Это защита
+    от двойного зачисления при повторном вызове webhook ЮKassa или фоновой проверке.
+    Возвращает True, если начисление выполненO впервые, иначе False.
+    """
+    try:
+        item_type = str(item_type or "").strip()
+        coins = 0
+        if item_type.startswith("pack_"):
+            coins = {"pack_10": 6, "pack_30": 30, "pack_75": 21, "pack_200": 20}.get(item_type, 0)
+        with db() as conn:
+            # Идемпотентность: обновляем только платёж, ещё не отмеченный успешным.
+            cur = conn.execute(
+                "UPDATE payments SET status='succeeded' WHERE payment_id=? AND status != 'succeeded'",
+                (payment_id,))
+            if cur.rowcount == 0:
+                return False
+            if coins > 0:
+                conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + ? WHERE user_id=?",
+                             (coins, user_id))
+            elif item_type in ITEM_DAYS:
+                grant_subscription(user_id, ITEM_DAYS[item_type])
+        return True
+    except Exception as exc:
+        logger.error("Применить оплату %s: %s", payment_id, exc)
+        return False
+
+
 async def _yookassa_webhook(request):
     try:
         body = await request.json()
@@ -4344,25 +4376,16 @@ async def _yookassa_webhook(request):
             user_id = int(meta.get("user_id", "0") or 0)
             item_type = meta.get("item_type", "")
             amount = int(float(obj.get("amount", {}).get("value", "0") or "0"))
-            if item_type.startswith("pack_"):
-                # Пакет генераций: начисляем коины (gens_left).
-                coins = {"pack_10": 6, "pack_30": 30, "pack_75": 21, "pack_200": 20}.get(item_type, 0)
-                with db() as conn:
-                    conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + ? WHERE user_id=?",
-                                 (coins, user_id))
-            elif item_type in ITEM_DAYS:
-                grant_subscription(user_id, ITEM_DAYS[item_type])
-            with db() as conn:
-                conn.execute("UPDATE payments SET status='succeeded' WHERE payment_id=?",
-                             (obj.get("id"),))
-            u = get_user_by_id(user_id)
-            if u:
-                _spawn(notify_admin_purchase(u))
-                try:
-                    await bot.send_message(user_id, "🎉 **Оплата прошла успешно!** Подписка активирована.",
-                                           reply_markup=ReplyKeyboardRemove())
-                except Exception:
-                    pass
+            applied = _apply_succeeded_payment(obj.get("id"), user_id, item_type, amount)
+            if applied:
+                u = get_user_by_id(user_id) if user_id else None
+                if u:
+                    _spawn(notify_admin_purchase(u))
+                    try:
+                        await bot.send_message(user_id, "🎉 **Оплата прошла успешно!** Подписка активирована.",
+                                               reply_markup=ReplyKeyboardRemove())
+                    except Exception:
+                        pass
         return __import__("aiohttp.web", fromlist=["web"]).Response(text="OK")
     except Exception as exc:
         logger.error("ЮKassa webhook: %s", exc)
@@ -5710,6 +5733,44 @@ async def horoscope_cycle():
         await asyncio.sleep(900)
 
 
+async def _yookassa_sync_cycle():
+    """Раз в 2 минуты сверяет pending-платежи ЮKassa с реальным статусом.
+
+    Если вебhook по какой-то причине не пришёл (таймаут, потеря запроса), а платёж
+    фактически оплачен (payment.status == "succeeded"), начисляем купленные ✦ или
+    подписку. Идемпотентность обеспечивает _apply_succeeded_payment (одно начисление).
+    """
+    while True:
+        try:
+            if YOOKASSA_SHOP_ID and YOOKASSA_SECRET_KEY:
+                with db() as conn:
+                    pending = [dict(r) for r in conn.execute(
+                        "SELECT payment_id, user_id, item_type FROM payments "
+                        "WHERE status = 'pending'").fetchall()]
+                for p in pending:
+                    try:
+                        auth = (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY)
+                        async with httpx.AsyncClient(timeout=20.0) as client:
+                            resp = await client.get(
+                                f"https://api.yookassa.ru/v3/payments/{p['payment_id']}",
+                                auth=auth)
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            status = (data.get("status") or "")
+                            amount_val = data.get("amount", {}).get("value", "0") or "0"
+                            if status == "succeeded" and _apply_succeeded_payment(
+                                    p["payment_id"], int(p["user_id"] or 0), p["item_type"],
+                                    int(float(amount_val))):
+                                u = get_user_by_id(int(p["user_id"] or 0))
+                                if u:
+                                    _spawn(notify_admin_purchase(u))
+                    except Exception as exc:
+                        logger.warning("yookassa sync %s: %s", p.get("payment_id"), exc)
+        except Exception as exc:
+            logger.warning("yookassa sync cycle: %s", exc)
+        await asyncio.sleep(120)
+
+
 # ============================== ФИШКИ И ИГРЫ ==============================
 def games_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -6179,6 +6240,7 @@ BotCommand(command="rules", description="📜 Правила сервиса и �
     # Запускаем ЮKassa-сервер и цикл гороскопов в фоне.
     _spawn(_start_yookassa_server())
     _spawn(horoscope_cycle())
+    _spawn(_yookassa_sync_cycle())
 
     logger.info("NeuroBot AI (TG) запущен! polling...")
     try:
