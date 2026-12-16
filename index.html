@@ -311,6 +311,17 @@
   .a-ans .aq-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px;}
   .assist-cta{display:grid;gap:9px;margin-top:6px;}
   .assist-cta .btn{font-size:12.5px;padding:13px 16px;border-radius:999px;}
+  .assist-search{margin-bottom:12px;}
+  .assist-search input{
+    width:100%;padding:13px 15px;border-radius:13px;background:var(--card);
+    border:1px solid var(--line);color:var(--txt);font-family:'Inter';font-size:13.5px;font-weight:300;outline:none;
+    transition:border-color .25s, box-shadow .25s;
+  }
+  .assist-search input::placeholder{color:var(--mut2);}
+  .assist-search input:focus{border-color:rgba(217,185,138,.5);box-shadow:0 0 0 3px rgba(217,185,138,.12);}
+  .assist-ans{margin-bottom:10px;}
+  .assist-ans .ans-box{margin-bottom:2px;}
+  .assist-ans .assist-cta{margin-top:10px;}
   .assist-toggle{
     width:62px;height:62px;border-radius:50%;border:none;cursor:pointer;position:relative;
     background:linear-gradient(135deg,#E6C69A,#C9A56D);color:#0B0B0D;
@@ -371,7 +382,7 @@
 <!-- ===== ШАПКА ===== -->
 <header class="nav">
   <div class="wrap">
-    <a href="#top" class="nav-logo"><span class="mark"></span> NeuroBot AI<small>PHOTO STUDIO</small></a>
+    <a href="#top" class="nav-logo"><span class="mark"></span> NeuroBot AI<small>NEUROFRAME STUDIO</small></a>
     <nav class="nav-links">
       <a href="#gallery">Лукбук</a>
       <a href="#how">Съёмка</a>
@@ -402,7 +413,7 @@
   <div class="wrap">
     <div class="hero-grid">
       <div class="hero-text">
-        <span class="eyebrow reveal">DIGITAL PHOTO STUDIO <span class="sep">·</span> 4K EDITORIAL</span>
+        <span class="eyebrow reveal">NEUROFRAME STUDIO <span class="sep">·</span> DIGITAL PHOTO STUDIO <span class="sep">·</span> 4K EDITORIAL</span>
         <h1 class="reveal reveal-d1">Журнальная фотосессия из одного вашего селфи <em>за 15 секунд</em></h1>
         <p class="lead reveal reveal-d2">Один обычный кадр превращается в глянцевую съёмку уровня Vogue: проработанный свет, благородная ретушь и образы, которые остаются с вами. Просто отправьте селфи — остальное сделает студия.</p>
         <div class="hero-actions reveal reveal-d3" style="display:flex;gap:14px;flex-wrap:wrap;">
@@ -595,8 +606,8 @@
   <div class="wrap">
     <div class="foot-top">
       <div class="foot-brand">
-        <div class="logo">NeuroBot AI</div>
-        <p>Цифровая фотостудия журнального уровня: глянцевые фотосессии и живые видео 9:16 из одного вашего селфи за 15 секунд.</p>
+        <div class="logo">NeuroFrame Studio</div>
+        <p>Цифровая студия NeuroFrame Studio разработала ИИ-фотостудию NeuroBot AI: глянцевые фотосессии и живые видео 9:16 из одного вашего селфи за 15 секунд.</p>
         <a class="btn gold sm" style="margin-top:20px;" href="https://t.me/iyitwe">💬 Поддержка в Telegram</a>
       </div>
       <div class="foot-links">
@@ -623,7 +634,7 @@
       </div>
     </div>
     <div class="foot-bottom">
-      <span>© 2026 NeuroBot AI. Все права защищены.</span>
+      <span>© 2026 NeuroFrame Studio · Проект NeuroBot AI.</span>
       <span>Сделано с ✦ в России</span>
     </div>
   </div>
@@ -658,30 +669,44 @@
 <div class="assist" id="assist">
   <div class="assist-panel">
     <div class="assist-head">
-      <div class="assist-ava">✦</div>
-      <div><b>Помощник студии</b><span>Чем помочь?</span></div>
+      <div class="assist-ava">✨</div>
+      <div><b>Ассистент NeuroFrame</b><span>Чем помочь?</span></div>
     </div>
     <div class="assist-body">
-      <button class="a-q" onclick="toggleAns(this,'a1')"><span class="aq-ic">🎁</span> Что такое бесплатный старт?</button>
-      <div class="a-ans" id="a1"><div class="ans-box">При первом запуске бота вам начисляется 1 бесплатная ✦ — это ваш первый журнальный образ без оплаты. За каждого приглашённого друга — ещё +2 ✦.</div><a class="btn gold aq-btn" href="https://t.me/neurorodion_ai_bot?start=site">Открыть студию бесплатно</a></div>
+      <div class="assist-search">
+        <input id="asstInput" type="text" placeholder="Напишите вопрос…" autocomplete="off"/>
+      </div>
+      <div class="assist-qs">
+        <button class="a-q" onclick="toggleAns(this,'ai1')"><span class="aq-ic">🤖</span> Кто тебя создал?</button>
+        <div class="a-ans" id="ai1"><div class="ans-box">Меня и ИИ-фотостудию NeuroBot AI разработала команда цифровой студии NeuroFrame Studio. Если у вас есть вопросы, предложения или идеи по сотрудничеству — напишите нам в Telegram!</div><a class="btn gold aq-btn" href="https://t.me/iyitwe">💬 Написать в NeuroFrame Studio</a></div>
 
-      <button class="a-q" onclick="toggleAns(this,'a2')"><span class="aq-ic">💰</span> Сколько стоят тарифы?</button>
-      <div class="a-ans" id="a2"><div class="ans-box">10 ✦ — 199 ₽, 30 ✦ — 449 ₽ (выбор клиентов), 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, официальные чеки НПД.</div><a class="btn aq-btn" href="#pricing">Смотреть тарифы</a></div>
+        <button class="a-q" onclick="toggleAns(this,'ai2')"><span class="aq-ic">📸</span> Какое селфи загрузить для лучшего результата?</button>
+        <div class="a-ans" id="ai2"><div class="ans-box">Для результата «как с обложки» выбирайте фото с хорошим дневным светом, лицо должно быть крупно и без тёмных очков. Смотрите прямо или вполоборота, избегайте размытия — тогда образ получится максимально чётким и глянцевым.</div></div>
 
-      <button class="a-q" onclick="toggleAns(this,'a3')"><span class="aq-ic">💑</span> Есть ли парные фото?</button>
-      <div class="a-ans" id="a3"><div class="ans-box">Да! Доступны парные образы для двоих (пары, свидания, праздники). 1 парное фото стоит 2 ✦.</div></div>
+        <button class="a-q" onclick="toggleAns(this,'ai3')"><span class="aq-ic">🎁</span> Как попробовать бесплатно?</button>
+        <div class="a-ans" id="ai3"><div class="ans-box">При первом старте вам начисляется 1 бесплатная ✦ — это ровно одна бесплатная генерация. А за каждого приглашённого друга мы начисляем ещё +2 ✦. Попробуйте прямо сейчас!</div><a class="btn gold aq-btn" href="https://t.me/neurorodion_ai_bot?start=site">✨ Попробовать бесплатно</a></div>
 
-      <button class="a-q" onclick="toggleAns(this,'a4')"><span class="aq-ic">🎬</span> Есть ли живые видео 9:16?</button>
-      <div class="a-ans" id="a4"><div class="ans-box">Да. Живые видео в вертикальном формате 9:16 — готовый контент для сторис и коротких роликов. Создаются по одному селфи за 15 секунд.</div></div>
+        <button class="a-q" onclick="toggleAns(this,'ai4')"><span class="aq-ic">💰</span> Тарифы и оплата</button>
+        <div class="a-ans" id="ai4"><div class="ans-box">Точные пакеты: 10 ✦ — 199 ₽, 30 ✦ — 449 ₽, 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, на каждую оплату формируется официальный чек по НПД.</div><a class="btn aq-btn" href="#pricing">Смотреть тарифы</a></div>
 
+        <button class="a-q" onclick="toggleAns(this,'ai5')"><span class="aq-ic">🛟</span> Что делать, если фото не сгенерировалось / нужна помощь?</button>
+        <div class="a-ans" id="ai5"><div class="ans-box">Не переживайте! При техническом сбое, из-за которого результат не получен, списанные ✦ возвращаются на баланс автоматически. Если нужна помощь — напишите напрямую нашим специалистам.</div><a class="btn gold aq-btn" href="https://t.me/iyitwe">💬 Связаться с поддержкой</a></div>
+      </div>
+      <div class="assist-ans" id="asstFallback" style="display:none;">
+        <div class="ans-box" id="asstFallbackText"></div>
+        <div class="assist-cta">
+          <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ Попробовать бесплатно</a>
+          <a class="btn ghost" href="https://t.me/iyitwe">💬 Связаться со специалистом NeuroFrame Studio</a>
+        </div>
+      </div>
       <div class="assist-cta">
         <a class="btn gold" href="https://t.me/neurorodion_ai_bot?start=site">✨ @neurorodion_ai_bot</a>
-        <a class="btn ghost" href="https://t.me/iyitwe">💬 Поддержка @iyitwe</a>
+        <a class="btn ghost" href="https://t.me/iyitwe">💬 Написать в NeuroFrame Studio</a>
       </div>
     </div>
   </div>
   <button class="assist-toggle" onclick="this.closest('#assist').classList.toggle('open')">
-    <span class="pulse"></span>✦
+    <span class="pulse"></span>✨
   </button>
 </div>
 
@@ -833,8 +858,87 @@
     var ans = document.getElementById(id);
     var was = ans.classList.contains('show');
     document.querySelectorAll('.a-ans.show').forEach(function(x){ x.classList.remove('show'); });
+    document.getElementById('asstFallback').style.display='none';
     if(!was) ans.classList.add('show');
   };
+
+  var ASST_KB = [
+    {
+      keys:['кто тебя создал','кто создал','создал','нейрофрейм','neuroframe','студия','кто ты','кто вы','студия создала','команда','о вас','about','разработ','создател'],
+      html:'Меня и ИИ-фотостудию NeuroBot AI разработала команда цифровой студии NeuroFrame Studio. Если у вас есть вопросы, предложения или идеи по сотрудничеству — напишите нам в Telegram!',
+      btn:{text:'💬 Написать в NeuroFrame Studio', href:'https://t.me/iyitwe'}
+    },
+    {
+      keys:['селфи','фото загрузить','какое фото','лучший результат','какой свет','свет','загрузить','какой результат','качес','очки','размыт','фот'],
+      html:'Для результата «как с обложки» выбирайте фото с хорошим дневным светом, лицо должно быть крупно и без тёмных очков. Смотрите прямо или вполоборота, избегайте размытия — тогда образ получится максимально чётким и глянцевым.'
+    },
+    {
+      keys:['бесплатно','бесплат','попробовать','бесплатный','старт','первый','один раз','бесплатная','пригласи','друга','друг','бонус','промо','пробн','запусти','начать'],
+      html:'При первом старте вам начисляется 1 бесплатная ✦ — это ровно одна бесплатная генерация. А за каждого приглашённого друга мы начисляем ещё +2 ✦. Попробуйте прямо сейчас!',
+      btn:{text:'✨ Попробовать бесплатно', href:'https://t.me/neurorodion_ai_bot?start=site'}
+    },
+    {
+      keys:['тариф','цена','стоим','сколько стоит','оплат','пакет','юкасса','юкас','чек','нпд','деньг','стоит','рубл','₽','купить','прайс','package'],
+      html:'Точные пакеты: 10 ✦ — 199 ₽, 30 ✦ — 449 ₽, 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, на каждую оплату формируется официальный чек по НПД.',
+      btn:{text:'Смотреть тарифы', href:'#pricing'}
+    },
+    {
+      keys:['не сгенерировалось','не получил','ошибка','не работает','сбой','возврат','вернуть','помощь','помочь','поддержк','проблема','не вышло','не пришло','вернутся','балланс','баланс','сгорел','потерял'],
+      html:'Не переживайте! При техническом сбое, из-за которого результат не получен, списанные ✦ возвращаются на баланс автоматически. Если нужна помощь — напишите напрямую нашим специалистам.',
+      btn:{text:'💬 Связаться с поддержкой', href:'https://t.me/iyitwe'}
+    },
+    {
+      keys:['видео','9:16','сторис','рилс','reels','клип','парный','пары','парн','вдвоём','двоих','1-video','живое видео'],
+      html:'Да! Доступны парные образы для двоих (1 парное фото — 2 ✦) и живые видео в вертикальном формате 9:16 — готовый контент для сторис и коротких роликов, создаётся по одному селфи за 15 секунд.'
+    }
+  ];
+
+  var asstInput = document.getElementById('asstInput');
+  var asstFallback = document.getElementById('asstFallback');
+  function nl(text){ return text.toLowerCase(); }
+  var asstLastMatchId = null;
+  if(asstInput){
+    asstInput.addEventListener('input', function(){
+      var q = asstInput.value.trim();
+      var found = null, best = -1;
+      if(q){
+        nl(q).split(/\s+/).forEach(function(w){
+          if(!w) return;
+          ASST_KB.forEach(function(k,i){
+            k.keys.forEach(function(key){
+              if(nl(key).indexOf(w) !== -1 && w.length > best){ best = w.length; found = i; }
+            });
+          });
+        });
+      }
+      document.querySelectorAll('.a-ans.show').forEach(function(x){ x.classList.remove('show'); });
+      if(found !== null){
+        asstLastMatchId = found;
+        asstFallback.style.display='none';
+        var box = document.getElementById('ai'+(found+1));
+        if(box) box.classList.add('show');
+      } else {
+        asstLastMatchId = null;
+        if(q){
+          asstFallback.style.display='block';
+          document.getElementById('asstFallbackText').innerHTML = 'Спасибо за вопрос! Я помогу вам лучше всего: попробуйте бесплатную генерацию в боте прямо сейчас — или напишите живому специалисту студии NeuroFrame Studio, и он быстро решит ваш вопрос.';
+        } else {
+          asstFallback.style.display='none';
+        }
+      }
+    });
+    asstInput.addEventListener('keydown', function(e){
+      if(e.key==='Enter' && asstInput.value.trim()){
+        if(asstLastMatchId !== null){
+          var box = document.getElementById('ai'+(asstLastMatchId+1));
+          if(box) box.classList.add('show');
+        } else {
+          asstFallback.style.display='block';
+          document.getElementById('asstFallbackText').innerHTML = 'Спасибо за вопрос! Я помогу вам лучше всего: попробуйте бесплатную генерацию в боте прямо сейчас — или напишите живому специалисту студии NeuroFrame Studio, и он быстро решит ваш вопрос.';
+        }
+      }
+    });
+  }
 
   /* ===== Интерактивный слайдер «До / После» ===== */
   var wrap = document.getElementById('baWrap');
