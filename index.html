@@ -525,7 +525,7 @@
         <div class="ba-stand" id="baWrap">
           <img class="ba-img" src="webapp_assets/custom_covers/cover_19.jpg" alt="До — ваш обычный кадр"/>
           <div class="ba-after" id="baAfter" style="clip-path:inset(0 50% 0 0)">
-            <img src="webapp_assets/custom_covers/cover_26.jpg" alt="После — журнальный образ"/>
+            <img src="webapp_assets/custom_covers/cover_23.jpg" alt="После — журнальный образ"/>
           </div>
           <span class="ba-label ba-before">До</span>
           <span class="ba-label ba-after-lb">После</span>
@@ -843,12 +843,17 @@
   ];
 
   var grid = document.getElementById('grid');
+  /* Принудительно скрытые обложки из перепутанных/дублирующихся слотов на сайте
+     (cover_20..cover_26): даже если файл лежит в webapp_assets/custom_covers/, они
+     не попадают в лукбук, пока владелец не загрузит новую обложку в админ-панели. */
+  var HIDDEN = ['cover_20','cover_21','cover_22','cover_24','cover_25','cover_26'];
+  function isHiddenCover(p){ p=String(p||''); return HIDDEN.some(function(h){ return -1!==p.indexOf(h); }); }
   function render(){
     grid.innerHTML = '';
     var used = new Set();
     var k = 0;
     ITEMS.forEach(function(it){
-      if(!it.img || used.has(it.img)) return;
+      if(!it.img || isHiddenCover(it.img) || used.has(it.img)) return;
       used.add(it.img);
       var num = N[k] || ('0'+(k+1));
       k++;

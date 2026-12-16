@@ -2806,8 +2806,10 @@ def _webapp_days(user_id: int) -> str:
 
 
 def _webapp_version_qs() -> str:
-    """Свежий анти-кэш: версия Mini App в query (Website / бот ведут на /webapp?v=16)."""
-    return "v=16"
+    """Свежий анти-кэш: версия Mini App в query (Website / бот ведут на /webapp?v=...).
+    Используем динамический timestamp запуска, чтобы Telegram на телефоне всегда
+    открывал свежий webapp.html без залипания старой версии в кэше."""
+    return f"v={int(time.time())}"
 
 
 async def _webapp_handler(request):

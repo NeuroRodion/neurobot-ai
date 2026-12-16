@@ -1190,13 +1190,36 @@ function applyCoversFromServer(covers){
     var has = covers[String(idx)] || covers[cIdx] || (__knownCovers.indexOf(cIdx)>=0 && !s.noCover);
     var cur=CATALOG[idx];
     if(!cur) return;
+    /* Принудительное скрытие: если слот числится в списке скрытых перепутанных слотов,
+       обложка НЕ выводится в публичные ленты, даже если файл есть на диске и даже если
+       сервер прислал covers[idx]. Разблокировка происходит только через новую загрузку
+       обложки в uploadAdminCover(). */
+    var hidden = isSlotHidden('s'+idx);
     var newCover = covers[String(idx)] ? covers[String(idx)] : ((!s.noCover && __knownCovers.indexOf(cIdx)>=0) ? coverUrl(cIdx) : '');
-    if(!!has !== cur.hasCover || newCover!==cur.cover){ cur.hasCover=!!has; cur.cover=newCover; cur.coverFb=newCover; changed=true; }
+    if(hidden){ newCover=''; has=false; }
+    if(!!has !== cur.hasCover || newCover!==cur.cover || (cur.hidden!==hidden)){ cur.hasCover=!!has; cur.cover=newCover; cur.coverFb=newCover; cur.hidden=hidden; changed=true; }
   });
   if(changed){
     var g=document.getElementById('trendGrid'); if(g && g.childNodes.length) renderGrid();
     var mg=document.getElementById('magGrid'); if(mg && mg.childNodes.length) renderMag();
   }
+}
+/* ===== Принудительное скрытие перепутанных/дублирующихся слотов из публичной витрины =====
+   Эти 6 слотов отображали ошибочные/повторяющиеся обложки. Они скрыты из лент
+   покупателей (renderGrid/renderMag/лукбук), даже если на диске в custom_covers/ лежит
+   старый файл. Слот снова появляется на витрине только после того, как владелец загрузит
+   НОВУЮ обложку через админ-панель. В самой админ-панели все 50 слотов остаются видимыми.
+   Ключ скрытия — id слота ('s'+idx); хранится в localStorage и снимается при загрузке. */
+var HIDDEN_DEFAULT_SLOTS = ['s20','s21','s22','s24','s25','s26'];
+function getHiddenSlots(){
+  try{ var a=JSON.parse(localStorage.getItem('nb_hidden_slots')||'null'); if(Array.isArray(a)) return a; }catch(e){}
+  return saveHiddenSlots(HIDDEN_DEFAULT_SLOTS.slice());
+}
+function saveHiddenSlots(a){ try{ localStorage.setItem('nb_hidden_slots', JSON.stringify(a)); }catch(e){} return a||[]; }
+function isSlotHidden(id){ return getHiddenSlots().indexOf(String(id))>=0; }
+function unblockSlot(id){
+  var a=getHiddenSlots(); var k=a.indexOf(String(id));
+  if(k>=0){ a.splice(k,1); saveHiddenSlots(a); }
 }
 function buildCatalog(){
   if(CATALOG.length) return;
@@ -1214,8 +1237,14 @@ function buildCatalog(){
     }
     var cats = (s.cats && s.cats.length) ? s.cats.slice() : [];
     var primary = cats[0] || '🎨 Арт и 3D';
+    var _id='s'+idx;
+    /* Скрытие из публичной витрины: пока слот числится в списке скрытых, карточка
+       не попадает в ленты даже при наличии файла обложки на диске. hasCover становится
+       false, что отфильтровывает её в renderGrid/renderMag/лукбуке. */
+    var hidden = isSlotHidden(_id);
     var cur = {icon:s.i||'', cover:cover, coverFb:coverFb, cvr:cIdx, g:catGrad(primary), sub:s.s, name:s.n, cat:catTag(primary),
-               cats:cats, catF:primary, prompt:s.pr, fav:false, id:'s'+idx, pop:popFor(idx), hasCover:cover?true:false, noCover:!!s.noCover};
+               cats:cats, catF:primary, prompt:s.pr, fav:false, id:_id, pop:popFor(idx),
+               hasCover:(cover && !hidden)?true:false, hidden:!!hidden, noCover:!!s.noCover};
     return cur;
   });
 }
@@ -1275,6 +1304,9 @@ function applyFilter(){
   filtered = CATALOG.filter(function(t){
     /* Публичный каталог строго скрывает пустые слоты без загруженной обложки
        (владелец добавляет фото в админ-панели «Загрузить свои обложки»). */
+    /* Скрытые перепутанные слоты не показываются в публичном каталоге, даже если у
+       них есть файл обложки (владелец перезагрузит новую через админ-панель). */
+    if(t.hidden) return false;
     if(!t.hasCover) return false;
     if(curCat==='Избранное'){ if(favs.indexOf(t.id)<0) return false; }
     else if(curCat.indexOf('Все')!==-1){ /* показать всё */ }
@@ -1293,6 +1325,7 @@ function renderGrid(){
      пустую картинку или карточку с уже показанным файлом пропускаем. */
   var usedImages=new Set();
   slice.forEach(function(t){
+    if(t.hidden) return;
     if(!t.cover) return;
     if(usedImages.has(t.cover)) return;
     usedImages.add(t.cover);
@@ -1980,7 +2013,7 @@ function storyCat(i){
 }
 function renderStories(){
   var wrap=document.getElementById('storiesRail'); if(!wrap) return;
-  var baseCvr=[0,8,10,4,6,5,22,9,2]; // мини-превью для сторис
+  var baseCvr=[0,8,10,4,6,5,3,9,2]; // мини-превью для сторис
   wrap.innerHTML = STORIES.map(function(s,i){
     var cidx=baseCvr[i%baseCvr.length];
     var url=coverUrl(cidx);
@@ -2009,6 +2042,7 @@ function renderMag(){
   var usedImages=new Set();
   var out=[];
   items.forEach(function(t){
+    if(t.hidden) return;
     if(!t.cover || usedImages.has(t.cover)){ return; }
     usedImages.add(t.cover);
     var cIdx=(typeof t.cvr==='number')?t.cvr:null;
@@ -2364,7 +2398,13 @@ function uploadAdminCover(){
   fd.append('photo', __adminFile);
   fetch('/api/webapp_admin_cover',{method:'POST',headers:tgAuthHeaders(),body:fd})
     .then(function(r){return r.json();}).then(function(j){
-      if(j.ok){ alert('Обложка #'+__adminSlot+' загружена!'); refreshProfileAdmin(); }
+      if(j.ok){
+        /* Владелец заново загрузил обложку — снимаем принудительное скрытие слота,
+           и карточка снова появляется в публичной витрине. */
+        unblockSlot('s'+__adminSlot);
+        alert('Обложка #'+__adminSlot+' загружена!'); refreshProfileAdmin();
+        setTimeout(function(){ renderGrid(); renderMag(); },0);
+      }
       else alert(j.error||'Ошибка загрузки');
     })
     .catch(function(){ alert('Ошибка сети'); });
