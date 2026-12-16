@@ -570,10 +570,10 @@ FREE_USED_MSG = ("✨ Бесплатная генерация использов
 def tariff_packs_inline() -> InlineKeyboardMarkup:
     """Кнопки пакетов генераций для сообщения «тариф закончился»."""
     rows = [
-        [InlineKeyboardButton(text="10 ✦ — 199 ₽", callback_data="buy:pack_10")],
-        [InlineKeyboardButton(text="30 ✦ — 449 ₽", callback_data="buy:pack_30"),
-         InlineKeyboardButton(text="75 ✦ — 890 ₽", callback_data="buy:pack_75")],
-        [InlineKeyboardButton(text="200 ✦ — 1 790 ₽", callback_data="buy:pack_200")],
+        [InlineKeyboardButton(text="🎬 Живые видео 9:16 (21 ✦ — 690 ₽)", callback_data="buy:pack_75")],
+        [InlineKeyboardButton(text="💑 Пара + старт (6 ✦ — 590 ₽)", callback_data="buy:pack_10"),
+         InlineKeyboardButton(text="🔥 Хит / 30 образов (30 ✦ — 1 290 ₽)", callback_data="buy:pack_30")],
+        [InlineKeyboardButton(text="✨ Стандарт (20 ✦ — 990 ₽)", callback_data="buy:pack_200")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -1434,7 +1434,7 @@ async def create_yookassa_payment(user_id: int, item_type: str, amount: int, des
 
 
 ITEM_DAYS = {"3d": 3, "7d": 7, "30d": 30, "90d": 90,
-             "pack_10": 10, "pack_30": 30, "pack_75": 75, "pack_200": 200}
+             "pack_10": 6, "pack_30": 30, "pack_75": 21, "pack_200": 20}
 
 
 # ============================== УВЕДОМЛЕНИЯ АДМИНУ ==============================
@@ -2959,10 +2959,10 @@ async def _api_webapp_pay(request):
 
 
 PACK_PLAN = {
-    "pack_10": {"price": 199, "coins": 10, "label": "✨ Старт (10 ✦)"},
-    "pack_30": {"price": 449, "coins": 30, "label": "🔥 Хит (30 ✦)"},
-    "pack_75": {"price": 890, "coins": 75, "label": "🚀 Премиум (75 ✦)"},
-    "pack_200": {"price": 1790, "coins": 200, "label": "👑 Максимум (200 ✦)"},
+    "pack_10": {"price": 590, "coins": 6, "label": "💑 Пара + старт (6 ✦)"},
+    "pack_30": {"price": 1290, "coins": 30, "label": "🔥 Хит / 30 образов (30 ✦)"},
+    "pack_75": {"price": 690, "coins": 21, "label": "🎬 Живые видео 9:16 (21 ✦)"},
+    "pack_200": {"price": 990, "coins": 20, "label": "✨ Стандарт (20 ✦)"},
 }
 # Синонимы «короткого» ID пакета: 10 / 30 / 75 / 200 -> pack_*
 _PACK_ID_ALIAS = {str(v["coins"]): k for k, v in PACK_PLAN.items()}
@@ -3152,13 +3152,13 @@ async def _api_webapp_profile(request):
         "p30": get_price_30d(),
         "p90": get_price_90d(),
         "packages": [
-            {"item": "pack_10", "stars": 10, "price": 199, "name": "Старт"},
-            {"item": "pack_30", "stars": 30, "price": 449, "name": "Хит"},
-            {"item": "pack_75", "stars": 75, "price": 890, "name": "Премиум"},
-            {"item": "pack_200", "stars": 200, "price": 1790, "name": "Максимум"},
+            {"item": "pack_10", "stars": 6, "price": 590, "name": "Пара + старт"},
+            {"item": "pack_75", "stars": 21, "price": 690, "name": "Живые видео 9:16"},
+            {"item": "pack_200", "stars": 20, "price": 990, "name": "Стандарт"},
+            {"item": "pack_30", "stars": 30, "price": 1290, "name": "Хит / 30 образов"},
         ],
         "tier_prices": {
-            "pack_10": 199, "pack_30": 449, "pack_75": 890, "pack_200": 1790,
+            "pack_10": 590, "pack_75": 690, "pack_200": 990, "pack_30": 1290,
         },
         "tariffs": [
             {"item": "3d", "days": 3, "price": get_price_3d(), "name": "Экспресс 3 дня"},
@@ -3268,14 +3268,22 @@ async def _api_webapp_run(request):
     # Железное списание коина ДО старта фоновой задачи (кроме админа).
     # Блокируем параллельные запросы от одного user_id (защита от двойного нажатия).
     animate_charge = (action in ("animate", "animate_photo", "ephoto_live", "trend_video", "tvt"))
-    cost = 3 if animate_charge else (2 if (action in ("pair", "pair_photo")) else 1)
+    pair_charge = (action in ("pair", "pair_photo"))
+    video_cost = 3 if animate_charge else 0
+    pair_cost = 5 if pair_charge else 0
+    cost = video_cost or pair_cost or 1
     new_gens = None
     if action != "horo":
         if not _gen_lock(user_id):
             return web.json_response({"ok": False, "error": "busy",
                                       "message": "⏳ Вы уже генерируете. Подождите завершения."})
         try:
-            new_gens = spend_cnt(user_id, cost) if animate_charge else spend_gen(user_id)
+            if animate_charge:
+                new_gens = spend_cnt(user_id, 3)
+            elif pair_charge:
+                new_gens = spend_cnt(user_id, 5)
+            else:
+                new_gens = spend_gen(user_id)
         finally:
             _gen_unlock(user_id)
         if new_gens <= 0 and not is_admin(user_id):
@@ -3719,7 +3727,8 @@ def _next_ticket_no() -> int:
 
 _CHAT_KB = [
     (["тариф", "цен", "стоим", "сколько стоит", "пакет", "оплат", "юкасса", "чек", "нпд", "₽", "купить", "прайс"],
-     "Точные пакеты: 10 ✦ — 199 ₽, 30 ✦ — 449 ₽, 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, "
+     "Популярные пакеты: 💑 Пара + старт 6 ✦ — 590 ₽, 🎬 Живые видео 9:16 21 ✦ — 690 ₽, "
+     "✨ Стандарт 20 ✦ — 990 ₽ и 🔥 Хит / 30 образов 30 ✦ — 1 290 ₽ (самый выгодный). Оплата через ЮKassa, "
      "на каждую оплату формируется официальный чек по НПД. Выбрать можно прямо в боте →"),
     (["селфи", "какое фото", "какой свет", "лучший результат", "загрузить", "очки", "размыт", "качес"],
      "Для результата «как с обложки» выбирайте фото с хорошим дневным светом, лицо крупно и без "
@@ -3735,8 +3744,8 @@ _CHAT_KB = [
      "возвращаются на баланс автоматически. Если нужна помощь — по кнопке «🎫 Оставить тикет» "
      "или напишите, и живой специалист ответит прямо здесь."),
     (["видео", "9:16", "сторис", "рилс", "reels", "клип", "парный", "пары", "вдвоём", "двоих"],
-     "Да! Доступны парные образы для двоих (1 парное фото — 2 ✦) и живые видео в вертикальном "
-     "формате 9:16 — готовый контент для сторис и коротких роликов, создаётся по одному селфи за 15 секунд."),
+     "Да! Доступны парные образы для двоих (1 парное фото — 5 ✦) и живые видео в вертикальном "
+     "формате 9:16 (3 ✦ за видео) — готовый контент для сторис и коротких роликов, создаётся по одному селфи за 15 секунд."),
 ]
 
 
@@ -4337,7 +4346,7 @@ async def _yookassa_webhook(request):
             amount = int(float(obj.get("amount", {}).get("value", "0") or "0"))
             if item_type.startswith("pack_"):
                 # Пакет генераций: начисляем коины (gens_left).
-                coins = {"pack_10": 10, "pack_30": 30, "pack_75": 75, "pack_200": 200}.get(item_type, 0)
+                coins = {"pack_10": 6, "pack_30": 30, "pack_75": 21, "pack_200": 20}.get(item_type, 0)
                 with db() as conn:
                     conn.execute("UPDATE users SET gens_left = COALESCE(gens_left,0) + ? WHERE user_id=?",
                                  (coins, user_id))
@@ -5862,12 +5871,12 @@ RULES_TEXT = f"""📜 <b>Правила сервиса, Публичная оф�
 <b>3. Тарифы и порядок оплаты</b>
 3.1. Оплата производится в рублях РФ удалённо, в том числе через платёжную платформу ЮKassa (ООО «НКО ЮМани»).
 3.2. Стоимость пакетов генераций («✦» — условная единица — звезда):
-• <b>10 ✦ — 199 ₽</b> (пакет «⚡ Старт»);
-• <b>30 ✦ — 449 ₽</b> (пакет «🔥 Хит»);
-• <b>75 ✦ — 890 ₽</b> (пакет «💎 Расширенный»);
-• <b>200 ✦ — 1 790 ₽</b> (пакет «👑 Максимум»).
+• <b>6 ✦ — 590 ₽</b> (пакет «💑 Пара + старт» — 1 парное фото + 1 одиночное фото или 6 фото);
+• <b>21 ✦ — 690 ₽</b> (пакет «🎬 Живые видео 9:16» — 7 живых видео по 3 ✦ или 21 фото);
+• <b>20 ✦ — 990 ₽</b> (пакет «✨ Стандарт» — 20 журнальных образов);
+• <b>30 ✦ — 1 290 ₽</b> (пакет «🔥 Хит / 30 образов» — самый выгодный, выбор клиентов).
 3.3. Стоимость услуг может изменяться Исполнителем в одностороннем порядке. Оплата списывается по тарифу, действовавшему на момент оплаты.
-3.4. Списание условных единиц: <b>1 ✦</b> — за одиночное фото (одну генерацию), <b>2 ✦</b> — за парное фото (обработку/генерацию по двум персонам). Фактический тариф списания доводится до Пользователя в интерфейсе перед генерацией.
+3.4. Списание условных единиц: <b>1 ✦</b> — за одиночное фото (включая «⭐ Фото со звездой»), <b>3 ✦</b> — за живое видео 9:16, <b>5 ✦</b> — за парное фото (для двоих). Фактический тариф списания доводится до Пользователя в интерфейсе перед генерацией.
 3.5. Оплаченные условные единицы не имеют денежного эквивалента и используются исключительно для получения Услуг в рамках сервиса.
 
 <b>4. Права и обязанности Пользователя. Ограничения</b>
