@@ -1186,7 +1186,7 @@ async def keep_typing(bot: Any, chat_id: int, action: str = "typing"):
 def referral_link(user_id: int, bot_username: str = "") -> str:
     if bot_username:
         return f"https://t.me/{bot_username}?start=ref_{user_id}"
-    return f"https://t.me/neurobot_ai?start=ref_{user_id}"
+    return f"https://t.me/neurorodion_ai_bot?start=ref_{user_id}"
 
 
 def register_referral(invitee_id: int, inviter_id: int) -> bool:
@@ -1756,6 +1756,13 @@ async def on_text(message: Message):
     low = text.lower()
     username = message.from_user.username or ""
     first_name = message.from_user.first_name or ""
+
+    # Ответ владельца через Reply на сообщение «[Онлайн-чат #id]» маршрутизируется в окно чата на сайте.
+    try:
+        if await _deliver_owner_reply_text(message):
+            return
+    except Exception as exc:
+        logger.debug("Reply-маршрутизация не удалась: %s", exc)
     user = get_or_create_user(uid, username, first_name)
 
     # Произвольный обычный текст в личном чате игнорируется: бот отвечает только на /start,
@@ -3468,6 +3475,251 @@ async def _api_webapp_promo(request):
     return web.json_response({"ok": ok, "message": msg})
 
 
+# ============================== ОНЛАЙН-ЧАТ ПОДДЕРЖКИ (сайт) ==============================
+#
+# Часть 1 — In-memory сессии онлайн-чата. Каждый сеанс хранится по session_id, сообщения
+# нумеруются последовательно (seq), чтобы сайт мог запрашивать только новые. Лонг-поллинг
+# реализуется через asyncio.Event, поэтому ответ владельца появляется в окне почти мгновенно.
+_ONLINE_SESSIONS = {}  # session_id -> {"messages": [..], "seq": int}
+_ONLINE_READY = {}     # session_id -> asyncio.Event (сигнал о новом сообщении)
+_ONLINE_LOCKS = {}     # session_id -> asyncio.Lock
+
+_CHAT_KB = [
+    (["тариф", "цен", "стоим", "сколько стоит", "пакет", "оплат", "юкасса", "чек", "нпд", "₽", "купить", "прайс"],
+     "Точные пакеты: 10 ✦ — 199 ₽, 30 ✦ — 449 ₽, 75 ✦ — 890 ₽, 200 ✦ — 1 790 ₽. Оплата через ЮKassa, "
+     "на каждую оплату формируется официальный чек по НПД. Выбрать можно прямо в боте →"),
+    (["селфи", "какое фото", "какой свет", "лучший результат", "загрузить", "очки", "размыт", "качес"],
+     "Для результата «как с обложки» выбирайте фото с хорошим дневным светом, лицо крупно и без "
+     "тёмных очков. Смотрите прямо или вполоборота, избегайте размытия — тогда образ выйдет максимально чётким."),
+    (["кто создал", "кто тебя создал", "нейрофрейм", "студия", "кто ты", "команда", "о вас", "about", "разработ"],
+     "Меня и ИИ-фотостудию NeuroBot AI создала команда проекта NeuroBot AI. Мы онлайн — задайте "
+     "любой вопрос прямо здесь!"),
+    (["бесплат", "попробовать", "старт", "первый", "бонус", "промо", "пробн", "друга", "друг"],
+     "При первом старте вам начисляется 1 бесплатная ✦ — это ровно одна бесплатная генерация. "
+     "А за каждого приглашённого друга мы начисляем ещё +2 ✦. Попробуйте прямо сейчас в боте!"),
+    (["не сгенерировалось", "ошибка", "не работает", "сбой", "вернуть", "не получил", "поддержк", "проблема", "тикет", "не вышло"],
+     "Не переживайте! При техническом сбое, из-за которого результат не получен, списанные ✦ "
+     "возвращаются на баланс автоматически. Если нужна помощь — по кнопке «🎫 Оставить тикет» "
+     "или напишите, и живой специалист ответит прямо здесь."),
+    (["видео", "9:16", "сторис", "рилс", "reels", "клип", "парный", "пары", "вдвоём", "двоих"],
+     "Да! Доступны парные образы для двоих (1 парное фото — 2 ✦) и живые видео в вертикальном "
+     "формате 9:16 — готовый контент для сторис и коротких роликов, создаётся по одному селфи за 15 секунд."),
+]
+
+
+def _chat_auto_answer(text: str):
+    """Возвращает автоответ на базовые вопросы либо None (тогда сообщение уходит владельцу)."""
+    t = (text or "").lower()
+    for keys, html in _CHAT_KB:
+        for k in keys:
+            if k in t:
+                return html
+    return None
+
+
+def _online_lock(session_id: str) -> asyncio.Lock:
+    lock = _ONLINE_LOCKS.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ONLINE_LOCKS[session_id] = lock
+    return lock
+
+
+def _online_session(session_id: str) -> dict:
+    s = _ONLINE_SESSIONS.get(session_id)
+    if s is None:
+        s = {"messages": [], "seq": 0}
+        _ONLINE_SESSIONS[session_id] = s
+    return s
+
+
+def _online_notify(session_id: str):
+    """Будит всех ожидающих в лонг-поллинге по конкретной сессии."""
+    ev = _ONLINE_READY.get(session_id)
+    if ev is not None:
+        ev.set()
+
+
+async def _api_support_chat_send(request):
+    """POST /api/support_chat/send — посетитель отправляет сообщение в онлайн-чат.
+
+    Если вопрос подпадает под базу знаний — ассистент отвечает мгновенно. Иначе сообщение
+    с пометкой [Онлайн-чат #id] уходит владельцу (ADMIN_ID) в Telegram со звуком, и владелец
+    может ответить через Reply (Ответить) — ответ появится в окне чата на сайте.
+    """
+    from aiohttp import web
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    session_id = (body.get("session_id") or "").strip()[:64]
+    text = (body.get("message") or body.get("text") or "").strip()
+    if not session_id or not text:
+        return web.json_response({"ok": False, "error": "empty"}, status=400)
+    if len(text) > 2000:
+        text = text[:2000]
+
+    async with _online_lock(session_id):
+        s = _online_session(session_id)
+        s["seq"] += 1
+        s["messages"].append({"from": "user", "seq": s["seq"], "text": text, "ts": time.time()})
+
+        auto = _chat_auto_answer(text)
+        if auto:
+            s["seq"] += 1
+            s["messages"].append({"from": "bot", "seq": s["seq"], "text": auto, "ts": time.time()})
+            kind = "auto"
+            reply = auto
+        else:
+            _spawn(_notify_owner_online(session_id, text))
+            kind = "live"
+            reply = None
+    _online_notify(session_id)
+    return web.json_response({"ok": True, "kind": kind, "reply": reply})
+
+
+async def _notify_owner_online(session_id: str, text: str):
+    """Сообщение живого посетителя приходит владельцу со звуком и пометкой [Онлайн-чат #id]."""
+    b = admin_user()
+    target = ADMIN_ID or OWNER_ID
+    if not (b and target and target != 0):
+        return
+    msg = (f"🟢 <b>[Онлайн-чат #{session_id}]</b>\n"
+           f"Новое сообщение посетителя:\n\n{text}")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💬 Ответить (Reply)", callback_data="chat_hint:%s" % session_id)]
+    ])
+    try:
+        sent = await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb,
+                                    disable_notification=False)
+        # Запоминаем связь сообщения владельцу с сессией, чтобы ответ через Reply маршрутизировался.
+        _REPLY_ROUTES[(target, sent.message_id)] = session_id
+    except Exception as exc:
+        logger.error("Владельцу не отправлено онлайн-сообщение #%s: %s", session_id, exc)
+
+
+# Запоминаем callback-подсказку «Как ответить» (не маршрутизирует, просто уведомляет).
+@_router.callback_query(F.data.startswith("chat_hint:"))
+async def cb_chat_hint(call: CallbackQuery):
+    sid = call.data.split(":", 1)[1]
+    await call.answer("Ответьте на это сообщение (Reply), и ответ появится в чате на сайте #%s" % sid,
+                      show_alert=True)
+
+
+# Глобальная таблица маршрутов Reply: (chat_id, message_id) -> session_id
+_REPLY_ROUTES = {}
+
+_OWNER_ONLINE_CACHE = set()
+
+
+async def _deliver_owner_reply_text(message: Message):
+    """Обрабатывает ответ владельца, отправленный через Reply на сообщение [Онлайн-чат #id].
+
+    Если владелец ответил на сообщение, связанное с онлайн-сессией, ответ вставляется в окно
+    чата на сайте, и через 2 секунды появляется у посетителя.
+    """
+    rep = message.reply_to_message
+    if not rep or not rep.from_user:
+        return False
+    admin_id = ADMIN_ID or OWNER_ID
+    if not admin_id or message.from_user.id != admin_id:
+        return False
+    route = _REPLY_ROUTES.get((message.chat.id, rep.message_id))
+    if route is None:
+        return False
+    text = (message.text or "").strip()
+    if not text:
+        return False
+    async with _online_lock(route):
+        s = _online_session(route)
+        s["seq"] += 1
+        s["messages"].append({"from": "admin", "seq": s["seq"], "text": text, "ts": time.time()})
+    await asyncio.sleep(2)  # 2-секундная задержка по ТЗ: ответ появляется в чате чуть позже
+    _online_notify(route)
+    await message.answer("✅ Ответ отправлен в онлайн-чат #%s" % route)
+    return True
+
+
+async def _api_support_chat_poll(request):
+    """GET /api/support_chat/poll?session_id=..&since=.. — лонг-поллинг новых сообщений.
+
+    Возвращает список сообщений с seq > since. Ждёт до ~25 секунд появления новых.
+    """
+    from aiohttp import web
+    session_id = (request.query.get("session_id") or "").strip()[:64]
+    try:
+        since = int(request.query.get("since", "0") or 0)
+    except (ValueError, TypeError):
+        since = 0
+    if not session_id:
+        return web.json_response({"ok": False, "error": "no_session"}, status=400)
+
+    s = _online_session(session_id)
+    deadline = time.time() + 25
+    while True:
+        async with _online_lock(session_id):
+            msgs = [m for m in s["messages"] if m["seq"] > since]
+            seq_now = s["seq"]
+        if msgs:
+            return web.json_response({"ok": True, "seq": seq_now, "messages": msgs})
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return web.json_response({"ok": True, "seq": seq_now, "messages": []})
+        # Ожидаем сигнал либо таймаут, не нагружая CPU.
+        ev = _ONLINE_READY.get(session_id)
+        if ev is None:
+            ev = asyncio.Event()
+            _ONLINE_READY[session_id] = ev
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=min(remaining, 2.0))
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            ev.clear()
+
+
+# ============================== ФОРМА ТИКЕТА (сайт) ==============================
+async def _api_support_ticket(request):
+    """POST /api/support_ticket — форма «🎫 Оставить тикет».
+
+    Контакт + вопрос отправляются владельцу в Telegram со звуком как 🎫 НОВЫЙ ТИКЕТ С САЙТА.
+    """
+    from aiohttp import web
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad_req"}, status=400)
+    contact = (body.get("contact") or body.get("name") or "").strip()
+    question = (body.get("question") or body.get("message") or "").strip()
+    if not contact or not question:
+        return web.json_response({"ok": False, "error": "empty"}, status=400)
+
+    b = admin_user()
+    target = ADMIN_ID or OWNER_ID
+    sent = False
+    if b and target and target != 0:
+        msg = (f"🎫 <b>НОВЫЙ ТИКЕТ С САЙТА</b>\n"
+               f"👤 Контакт: {contact[:120]}\n"
+               f"💬 Вопрос:\n{question[:2000]}")
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✍️ Ответить клиенту", callback_data="ticket_reply:%s" % contact)]
+        ])
+        try:
+            await b.send_message(target, msg, parse_mode="HTML", reply_markup=kb,
+                                 disable_notification=False)
+            sent = True
+        except Exception as exc:
+            logger.error("Тикет владельцу не отправлен: %s", exc)
+    if not sent:
+        _spawn(_send_ticket_tg_unreachable(contact))
+    return web.json_response({"ok": sent, "ticket": 101})
+
+
+async def _send_ticket_tg_unreachable(contact: str):
+    """Фиктивный резерв: если admin не настроен — просто логируем, не блокируя посетителя."""
+    logger.warning("Тикет от «%s» не доставлен владельцу (admin не настроен)", contact)
+
+
 def _admin_allowed(user_id: int) -> bool:
     """Только владелец бота видит админ-панель обложек."""
     try:
@@ -3949,6 +4201,9 @@ async def _start_yookassa_server():
         app.router.add_post("/api/webapp_promo", _api_webapp_promo)
         app.router.add_post("/api/webapp_admin_cover", _api_webapp_admin_cover)
         app.router.add_post("/api/webapp_admin_cover_delete", _api_webapp_admin_cover_delete)
+        app.router.add_post("/api/support_chat/send", _api_support_chat_send)
+        app.router.add_get("/api/support_chat/poll", _api_support_chat_poll)
+        app.router.add_post("/api/support_ticket", _api_support_ticket)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", port)
