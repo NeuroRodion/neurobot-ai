@@ -162,7 +162,36 @@ MESSAGE_RATE_DELAY = 0.6
 # MAX: лимит текста сообщения — 4000 символов. Держим запас.
 MESSAGE_TEXT_LIMIT = 3800
 # MAX: лимит payload кнопки — 1024 символа.
-MAX_HISTORY_MESSAGES = 10
+# История диалога — последние 12 сообщений (по ТЗ).
+MAX_HISTORY_MESSAGES = 12
+
+# === 100% БЕСПЛАТНЫЕ МОДЕЛИ (расходы 0 ₽) ===
+# Основной генератор ответов — Сбер ГигаЧат (Freemium-тариф, бесплатный).
+# Чтобы не упираться в лимит 1 параллельного запроса на бесплатном пакете,
+# все обращения к модели проходят через очередь Semaphore(1).
+GIGACHAT_SEMAPHORE = asyncio.Semaphore(1)
+
+# Дневной бесплатный лимит по умолчанию (сбрасывается каждый день).
+DEFAULT_DAILY_FREE = 15
+
+# Резервные бесплатные модели с пометкой :free (используются, если ГигаЧат
+# временно недоступен). Формат: URL ChatGPT-совместимого API + имя модели :free.
+# Примеры OpenRouter-моделей с бесплатным тарифом:
+FREE_MODELS = [
+    {"api_base": os.getenv("FREE_MODEL_API_BASE", "https://openrouter.ai/api/v1").rstrip("/"),
+     "model": "deepseek/deepseek-chat:free",
+     "api_key": os.getenv("FREE_MODEL_API_KEY", "")},
+]
+# Отдельные ключи OR можно переопределить через env FREE_MODEL_API_KEY (один ключ
+# для всех резервных моделей). Если ключей нет — резерв просто молча пропускается.
+
+# Цены пакетов платных запросов (ЮKassa). Можно переопределить через env.
+PACK_1_PRICE = int(os.getenv("PACK_1_PRICE", "49") or 49)   # 50 запросов
+PACK_1_COUNT = int(os.getenv("PACK_1_COUNT", "50") or 50)
+PACK_2_PRICE = int(os.getenv("PACK_2_PRICE", "129") or 129)  # 150 запросов
+PACK_2_COUNT = int(os.getenv("PACK_2_COUNT", "150") or 150)
+PACK_3_PRICE = int(os.getenv("PACK_3_PRICE", "299") or 299)  # 400 запросов
+PACK_3_COUNT = int(os.getenv("PACK_3_COUNT", "400") or 400)
 
 # Генерация изображений (Pollinations Classic API).
 # Проверено на живом сервисе: без ключа лимит «1 картинка на 45 секунд на IP»,
@@ -732,6 +761,17 @@ def init_db():
             "nurture_sent INTEGER DEFAULT 0",
             # Пол пользователя ('male' / 'female' / ''):
             "gender TEXT DEFAULT ''",
+            # === Прозрачный лимит сообщений (таблица users) ===
+            # Сколько бесплатных запросов осталось на сегодня (по умолчанию 15).
+            "daily_free_left INTEGER DEFAULT 15",
+            # Дата последнего сброса дневного лимита (YYYY-MM-DD).
+            "last_reset_date TEXT",
+            # Купленные запросы (не сгорают).
+            "paid_requests INTEGER DEFAULT 0",
+            # Все сообщения от пользователя за всё время (счётчик).
+            "total_requests INTEGER DEFAULT 0",
+            # Дата окончания безлимита (подписка). Пусто — нет безлимита.
+            "is_vip_until TEXT",
         ):
             try:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
@@ -1204,6 +1244,12 @@ def get_or_create_user(user_id: int, chat_id: int = 0, username: str = "", first
             updates["daily_reset_date"] = today_str
             # Вчерашний бонус сгорает вместе с дневным лимитом.
             updates["bonus_extra"] = 0
+
+        # Прозрачный счётчик лимитов: при смене дня восстанавливаем бесплатные
+        # запросы. Купленные (paid_requests) и безлимит (is_vip_until) не сгорают.
+        if user.get("last_reset_date") != today_str:
+            updates["daily_free_left"] = DEFAULT_DAILY_FREE
+            updates["last_reset_date"] = today_str
         if user["monthly_reset_month"] != month_str:
             updates["monthly_used"] = 0
             updates["monthly_reset_month"] = month_str
@@ -1599,6 +1645,51 @@ def get_new_features_analytics() -> str:
         lines.append(f"\n🔥 Самая популярная фича: **{names[top]}**")
     else:
         lines.append("\nПока данных нет — первые запуски появятся здесь.")
+    return "\n".join(lines)
+
+
+def get_limits_stats_report() -> str:
+    """/stats — общая статистика пользователей и сообщений по прозрачному счётчику.
+
+    Только для владельца (ADMIN_ID). Показывает пользователей и сообщения:
+    сегодня и за всё время.
+    """
+    now = datetime.now()
+    today_prefix = now.strftime("%Y-%m-%d")
+
+    with db() as conn:
+        total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        users_today = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE last_active_at LIKE ?", (f"{today_prefix}%",)
+        ).fetchone()[0]
+
+        # Всего сообщений за всё время (total_requests — кумулятивный).
+        total_msg = conn.execute("SELECT COALESCE(SUM(total_requests),0) FROM users").fetchone()[0]
+
+        # Сообщений за сегодня считаем по истории сообщений за сегодня (history.created_at).
+        try:
+            today_history = conn.execute(
+                "SELECT COUNT(*) FROM history WHERE created_at LIKE ?", (f"{today_prefix}%",)
+            ).fetchone()[0]
+        except Exception:  # noqa: BLE001
+            today_history = 0
+
+        # Активность использования лимитов.
+        users_with_paid = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE paid_requests > 0"
+        ).fetchone()[0]
+        paid_pool = conn.execute("SELECT COALESCE(SUM(paid_requests),0) FROM users").fetchone()[0]
+
+    lines = [
+        "📊 **Статистика /stats**",
+        "",
+        f"👥 Пользователей всего: **{total_users}**, активных сегодня: **{users_today}**",
+        f"💬 Сообщений за всё время: **{total_msg}**",
+        f"🗓 Сообщений сегодня: **{today_history}**",
+        f"🎟 Запросов из пакетов на счетах: **{paid_pool}** (у {users_with_paid} чел.)",
+        "",
+        f"🆓 Бесплатный лимит: **{DEFAULT_DAILY_FREE}**/день на пользователя",
+    ]
     return "\n".join(lines)
 
 
@@ -2548,6 +2639,89 @@ def quota_rule(plan: str) -> tuple[str, int] | None:
     return None
 
 
+# === ПРОЗРАЧНЫЙ СЧЁТЧИК ЛИМИТОВ ===
+def is_vip(user: dict) -> bool:
+    """Безлимит для запроса: владелец или активная платная подписка.
+
+    Владелец (is_admin) неограничен всегда и НИКОГДА не списывает средства.
+    Активные премиум/экспресс-подписки и купленный безлимит (is_vip_until)
+    тоже дают безлимит.
+    """
+    if is_admin(user.get("user_id")):
+        return True
+    if user.get("plan") in ("premium", "express"):
+        return True
+    vip_until = user.get("is_vip_until")
+    if vip_until:
+        try:
+            if datetime.fromisoformat(vip_until) >= datetime.now():
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+def reserve_free_message(user: dict) -> str:
+    """Атомарно списывает 1 запрос у обычного пользователя.
+
+    Порядок списания (в одной транзакции с защитой от гонок):
+      1) daily_free_left  (+1 суммарный счётчик)  → "free"
+      2) paid_requests                            → "paid"
+      3) чек безлимита                            → "vip"
+    Если ничего не осталось — возвращает "" (отказ/блокировка).
+
+    При смене дня автоматически восстанавливает daily_free_left = 15.
+    """
+    user_id = user["user_id"]
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    if is_vip(user):
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET total_requests = total_requests + 1 WHERE user_id = ?",
+                (user_id,),
+            )
+        return "vip"
+
+    with db() as conn:
+        # Атомарный сброс дня (только если день сменился).
+        conn.execute(
+            "UPDATE users SET daily_free_left = ?, last_reset_date = ? "
+            "WHERE user_id = ? AND (last_reset_date IS NULL OR last_reset_date != ?)",
+            (DEFAULT_DAILY_FREE, today, user_id, today),
+        )
+        # 1) Бесплатные на сегодня.
+        cur = conn.execute(
+            "UPDATE users SET daily_free_left = daily_free_left - 1, "
+            "total_requests = total_requests + 1 "
+            "WHERE user_id = ? AND daily_free_left > 0",
+            (user_id,),
+        )
+        if cur.rowcount == 1:
+            return "free"
+        # 2) Купленные запросы (не сгорают).
+        cur = conn.execute(
+            "UPDATE users SET paid_requests = paid_requests - 1, "
+            "total_requests = total_requests + 1 "
+            "WHERE user_id = ? AND paid_requests > 0",
+            (user_id,),
+        )
+        if cur.rowcount == 1:
+            return "paid"
+    return ""
+
+
+def refund_free_message(user_id: int, source: str):
+    """Возвращает списанный запрос, если ответ не был дан (сбой модели)."""
+    field = {"free": "daily_free_left", "paid": "paid_requests"}.get(source)
+    if not field:
+        return
+    with db() as conn:
+        conn.execute(
+            f"UPDATE users SET {field} = {field} + 1 WHERE user_id = ?", (user_id,)
+        )
+
+
 def reserve_message(user: dict) -> str:
     """Атомарно списывает сообщение ДО запроса к модели.
 
@@ -3008,6 +3182,42 @@ def _sanitize_bot_name(text: str) -> str:
     return text
 
 
+async def ask_free_backup(messages: list[dict]) -> str:
+    """Запрос к бесплатным резервным моделям с пометкой :free (OpenRouter-совместимым).
+
+    Используется, когда ГигаЧат временно недоступен или превышена его квота.
+    Пробует списки FREE_MODELS по очереди; первый успешный ответ возвращается.
+    Если ни одна не сработала — поднимает последнюю ошибку.
+    """
+    if not FREE_MODELS:
+        raise RuntimeError("Список бесплатных резервных моделей (FREE_MODELS) пуст.")
+    last_exc: Exception | None = None
+    for m in FREE_MODELS:
+        api_key = m.get("api_key") or os.getenv("FREE_MODEL_API_KEY", "")
+        if not api_key:
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f"{m['api_base']}/chat/completions",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {api_key}",
+                    },
+                    json={"model": m["model"], "messages": messages, "temperature": 0.75},
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+                if content and content.strip():
+                    return content.strip()
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            logger.warning("Резервная бесплатная модель %s не сработала: %s", m.get("model"), exc)
+            continue
+    raise last_exc or RuntimeError("Все резервные бесплатные модели недоступны")
+
+
 async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
     token = await get_gigachat_token()
     history = get_history(user_id)
@@ -3056,8 +3266,17 @@ async def ask_gigachat(user_id: int, system_prompt: str, user_text: str) -> str:
             resp.raise_for_status()
             return resp.json()["choices"][0]["message"]["content"].strip()
 
-    # Умный повтор: сетевые/таймаут/5xx/429 ретраятся 1–2 раза с паузой ~1.3 с.
-    reply = await run_with_retry(_call)
+    # 100% бесплатно: все запросы к модели идут через очередь Semaphore(1),
+    # чтобы не превышать 1 параллельного запроса бесплатного тарифа Freemium.
+    try:
+        async with GIGACHAT_SEMAPHORE:
+            # Умный повтор: сетевые/таймаут/5xx/429 ретраятся 1–2 раза с паузой ~1.3 с.
+            reply = await run_with_retry(_call)
+    except Exception as gigachat_err:  # noqa: BLE001
+        logger.warning("GigaChat не ответил (%s) — пробую бесплатный резерв :free", gigachat_err)
+        # ГигаЧат недоступен/квота исчерпана — резервные бесплатные модели.
+        async with GIGACHAT_SEMAPHORE:
+            reply = await ask_free_backup(messages)
 
     # 100%-защита имени: если модель всё же написала «Нейро»/«NeuroBot» — заменяем
     # на «AI Companion» уже в готовом тексте (слово «нейросеть» не трогаем).
@@ -3209,7 +3428,16 @@ async def gigachat_chat(messages: list[dict], *, function_call: str | None = Non
                 resp.raise_for_status()
             return (resp.json()["choices"][0]["message"]["content"] or "").strip()
 
-    return await run_with_retry(_call)
+    try:
+        async with GIGACHAT_SEMAPHORE:
+            return await run_with_retry(_call)
+    except Exception as gigachat_err:  # noqa: BLE001
+        if function_call:
+            # Для вызовов с function_call (text2image и т.п.) резерв неприменим.
+            raise
+        logger.warning("gigachat_chat не ответил (%s) — пробую бесплатный резерв :free", gigachat_err)
+        async with GIGACHAT_SEMAPHORE:
+            return await ask_free_backup(messages)
 
 
 async def gigachat_upload_file(data: bytes, filename: str, mime: str) -> str:
@@ -4341,7 +4569,7 @@ def build_main_menu_attachment(user_id: int = 0):
             CallbackButton(text="💎 Тарифы и подписка", payload="open_tariffs"),
         ],
         [
-            CallbackButton(text="⭐ Отзывы", payload="open_reviews"),
+            CallbackButton(text="📊 Мой баланс", payload="my_balance"),
             (CallbackButton(text="⚙️ Админ-панель", payload="admin_panel") if is_admin(user_id) else None),
         ],
     ]
@@ -5247,14 +5475,26 @@ def get_profile_text(user: dict) -> str:
     else:
         access_line = "• ⏳ Доступ завершён — нужна подписка"
 
+    # Прозрачный счётчик лимитов (таблица users): бесплатные себедневные,
+    # запросы из пакета и всего сообщений.
+    _bal = get_balance_state(user["user_id"])
+    if _bal["is_admin"]:
+        transaction_balance_line = "📊 Баланс: 👑 Владелец · Безлимит ∞"
+    elif _bal["is_vip"]:
+        transaction_balance_line = "📊 Баланс: 👑 VIP · Безлимит ∞"
+    else:
+        transaction_balance_line = (
+            f"📊 Баланс: 🆓 {_bal['daily_free_left']}/{DEFAULT_DAILY_FREE} сегодня · "
+            f"🎟 пакет {_bal['paid_requests']} · 🧮 всего {_bal['total_requests']}"
+        )
+
     return (
         f"👤 **Ваш профиль в {BOT_NAME}**\n"
         f"• Ваш цифровой ID: `{user['user_id']}`\n"
         f"• Статус подписки: {status_line}\n"
         f"{access_line}\n"
         f"• Текущая роль: **{CHARACTERS[user['active_mode']]['name']}**\n"
-        f"• Использовано сегодня: **{user['daily_used']}** сообщ.\n"
-        f"• Использовано за месяц: **{user['monthly_used']}** сообщ.\n"
+        f"{transaction_balance_line}\n"
         f"{gender_line}\n"
         f"{bonus_line}\n"
         f"{ref_line}\n"
@@ -5950,6 +6190,78 @@ def build_profile_attachment():
             CallbackButton(text="🍀 Главное меню", payload="main_menu"),
         ],
     ]).pack()
+
+
+# === ПРОЗРАЧНЫЙ БАЛАНС ПОЛЬЗОВАТЕЛЯ ===
+def get_balance_state(user_id: int) -> dict:
+    """Актуальное состояние счётчика лимитов пользователя из таблицы users."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT daily_free_left, paid_requests, total_requests, is_vip_until, "
+            "plan, plan_until, last_reset_date FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    user = dict(row) if row else {}
+    today = datetime.now().strftime("%Y-%m-%d")
+    daily = int(user.get("daily_free_left") or 0)
+    # Если день сменился (счётчик ещё не сброшен этой сессией) — подсвечиваем реальный.
+    if user.get("last_reset_date") != today:
+        daily = DEFAULT_DAILY_FREE
+    return {
+        "daily_free_left": daily,
+        "paid_requests": int(user.get("paid_requests") or 0),
+        "total_requests": int(user.get("total_requests") or 0),
+        "is_vip": bool(user.get("is_vip_until")),
+        "is_admin": is_admin(user_id),
+        "plan": user.get("plan", ""),
+    }
+
+
+def build_balance_line(state: dict) -> str:
+    """Компактная строка остатка для подписи под ответами."""
+    if state["is_admin"]:
+        return "👑 Владелец · Безлимит ∞"
+    if state["is_vip"]:
+        return "👑 VIP · Безлимит ∞"
+    return f"📊 Осталось на сегодня: {state['daily_free_left']}/{DEFAULT_DAILY_FREE} · Пакет: {state['paid_requests']}"
+
+
+def build_balance_footer(user_id: int) -> str:
+    return build_balance_line(get_balance_state(user_id))
+
+
+def build_free_balance_attachment(user_id: int = 0):
+    """Меню «📊 Мой баланс»: кнопки остатка и покупки пакетов запросов через ЮKassa."""
+    buttons = [
+        [
+            CallbackButton(text=f"🎟 Пакет 50 — {PACK_1_PRICE} ₽", payload="buy_pack_1", intent=Intent.POSITIVE),
+        ],
+        [
+            CallbackButton(text=f"🎟 Пакет 150 — {PACK_2_PRICE} ₽", payload="buy_pack_2"),
+        ],
+        [
+            CallbackButton(text=f"🎟 Пакет 400 — {PACK_3_PRICE} ₽", payload="buy_pack_3"),
+        ],
+        [
+            CallbackButton(text="⬅️ Главное меню", payload="main_menu"),
+        ],
+    ]
+    if is_admin(user_id):
+        buttons.insert(0, [CallbackButton(text="📊 Статистика (/stats)", payload="admin_stats")])
+    return ButtonsPayload(buttons=buttons).pack()
+
+
+def get_balance_text(user_id: int) -> str:
+    state = get_balance_state(user_id)
+    if state["is_admin"]:
+        return "👑 Владелец · Безлимит ∞"
+    if state["is_vip"]:
+        return "👑 VIP · Безлимит ∞"
+    return (f"📊 **Мой баланс**\n\n"
+            f"📊 Осталось на сегодня: **{state['daily_free_left']}** из **{DEFAULT_DAILY_FREE}**\n"
+            f"🎟 Запросы из пакета: **{state['paid_requests']}**\n"
+            f"🧮 Всего сообщений за всё время: **{state['total_requests']}**\n\n"
+            f"Бесплатные запросы восстанавливаются каждый день. Когда они "
+            f"закончатся, можно купить пакет — запросы из пакета не сгорают! 💎")
 
 
 def build_gender_attachment():
@@ -7665,6 +7977,8 @@ async def notify_admin_purchase(user_id: int, item_type: str, amount: int) -> No
             "express": "🔥 Оптимальный (30 дней)",
             "mode": "PRO-роль",
         }.get(item_type, item_type)
+        if item_type.startswith("pack:"):
+            label = f"🎟 Пакет {item_type.split(':', 1)[1]} запросов"
         await bot.send_message(
             user_id=ADMIN_ID,
             text=f"💰 **Новая оплата!**\nПользователь: **{name}**{uname}\nТариф: {label}\nСумма: **{amount} ₽**",
@@ -9208,6 +9522,33 @@ async def _on_callback_inner(event):
                 f"🌸 Главное меню **{BOT_NAME}** (разработчик **{DEVELOPER_NAME}**). Чем могу помочь?",
                 build_main_menu_attachment(user_id),
             )
+        elif payload == "my_balance":
+            await edit_or_send(event, target, get_balance_text(user_id), build_free_balance_attachment(user_id))
+        elif payload in ("buy_pack_1", "buy_pack_2", "buy_pack_3"):
+            if payload == "buy_pack_1":
+                pack_price, pack_count = PACK_1_PRICE, PACK_1_COUNT
+            elif payload == "buy_pack_2":
+                pack_price, pack_count = PACK_2_PRICE, PACK_2_COUNT
+            else:
+                pack_price, pack_count = PACK_3_PRICE, PACK_3_COUNT
+            pay_url = await create_yookassa_payment(
+                user_id, f"pack:{pack_count}", pack_price,
+                f"{BOT_NAME}: Пакет {pack_count} запросов",
+            )
+            if pay_url:
+                attachment = ButtonsPayload(buttons=[
+                    [LinkButton(text=f"💳 Оплатить {pack_price} ₽", url=pay_url)],
+                    [CallbackButton(text="⬅️ Мой баланс", payload="my_balance")],
+                ]).pack()
+                text = (
+                    f"🎟 Пакет **{pack_count} запросов** — {pack_price} ₽.\n\n"
+                    "Запросы из пакета **не сгорают**: потратите, когда захотите, "
+                    "в любой день. Нажмите кнопку, чтобы оплатить через ЮKassa. 💎"
+                )
+            else:
+                attachment = build_free_balance_attachment(user_id)
+                text = "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
+            await edit_or_send(event, target, text, attachment)
         elif payload == "trial_status":
             await edit_or_send(event, target, get_trial_status(user_id), build_trial_attachment())
         elif payload == "open_tariffs":
@@ -9440,7 +9781,7 @@ CLEAR_TRIGGERS = ("очистить диалог", "очистить памят�
 ADMIN_STATS_TRIGGERS = (
     "статистика", "стата", "админка", "админ панель", "админ-панель", "панель",
     "сколько людей", "сколько пользователей", "пробный период статистика",
-    "/stats", "/admin",
+    "/admin",
 )
 # Отдельные отчёты админ-панели: посетители и продажи.
 ADMIN_VISITS_TRIGGERS = (
@@ -10800,6 +11141,38 @@ async def on_message(event: MessageCreated):
         await send_text(target, report, [build_admin_panel_attachment(user_id)])
         return
 
+    # /stats — общая статистика пользователей и сообщений (только владелец).
+    if is_admin(user_id) and re.match(r"^\s*/stats\b", lower_text):
+        report = await asyncio.to_thread(get_limits_stats_report)
+        await send_text(target, report, [build_admin_panel_attachment(user_id)])
+        return
+
+    # /grant <user_id> <кол-во> — начислить платные запросы пользователю (только владелец).
+    grant_match = re.match(r"^\s*/grant\s+(\d+)\s+(\d+)\s*$", lower_text)
+    if is_admin(user_id) and grant_match:
+        g_uid = int(grant_match.group(1))
+        g_count = max(int(grant_match.group(2)), 0)
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET paid_requests = paid_requests + ? WHERE user_id = ?",
+                (g_count, g_uid),
+            )
+            exists = conn.execute(
+                "SELECT user_id FROM users WHERE user_id = ?", (g_uid,)
+            ).fetchone()
+        if g_count <= 0:
+            await send_text(target, "⚠️ Кол-во запросов должно быть больше 0.", [build_admin_panel_attachment(user_id)])
+            return
+        if not exists:
+            await send_text(target, f"❌ Пользователь `{g_uid}` не найден в БД.", [build_admin_panel_attachment(user_id)])
+            return
+        await send_text(
+            target,
+            f"✅ Пользователю `{g_uid}` начислено **+{g_count}** платных запросов.",
+            [build_admin_panel_attachment(user_id)],
+        )
+        return
+
     if is_admin(user_id) and _match(lower_text, ADMIN_VISITS_TRIGGERS):
         report = await asyncio.to_thread(get_admin_visits_report)
         await send_text(target, report, [build_admin_panel_attachment(user_id)])
@@ -10989,21 +11362,23 @@ async def on_message(event: MessageCreated):
             await _start_video_for_user(target, chat_id, desc, user_id, user)
         return
 
-    allowed, deny_reason = check_user_access(user)
-    if not allowed:
-        await send_text(target, deny_reason, [build_tariffs_attachment(user_id)])
-        return
-
     # Атомарный арбитр лимита: списываем до запроса к модели.
-    source = reserve_message(user)
+    # Прозрачный счётчик (таблица users): сначала daily_free_left, затем paid_requests.
+    # Владелец и активные VIP (premium/express/поле is_vip_until) не ограничены.
+
+    # Проверка доступа по прозрачному счётчику (кроме владельца — у него безлимит).
+    if is_admin(user_id):
+        source = "vip"
+    else:
+        source = reserve_free_message(user)
     if not source:
-        # Берём причину из свежего снимка: в старом лимит мог быть ещё не исчерпан.
-        fresh = get_user_by_id(user_id) or user
-        _, fresh_reason = check_user_access(fresh)
+        # Оба пула пусты — блокируем и показываем меню покупки пакетов через ЮKassa.
         await send_text(
             target,
-            fresh_reason or "⏳ Лимит сообщений на сегодня исчерпан. Выберите тариф на витрине ниже:",
-            [build_tariffs_attachment(user_id)],
+            "⛔ **Ежедневный бесплатный лимит исчерпан**\n"
+            "На сегодня бесплатные ответы закончились. Купите пакет запросов, "
+            "чтобы продолжить общение — запросы из пакета не сгорают! 💎",
+            [build_free_balance_attachment(user_id)],
         )
         return
 
@@ -11066,9 +11441,14 @@ async def on_message(event: MessageCreated):
                     ).fetchone()
                 asked = bool(total) and int(total[0] or 0) % FEEDBACK_EVERY == 0
             reply_attach = build_feedback_attachment() if asked else None
+            # Компактная строка остатка внизу ответа (кроме владельца — у него ∞).
+            if is_admin(user_id):
+                balance_footer = "👑 Владелец · Безлимит ∞"
+            else:
+                balance_footer = build_balance_footer(user_id)
             await send_text(
                 target,
-                balance_markdown(reply),
+                balance_markdown(reply) + "\n\n" + balance_footer,
                 [reply_attach] if reply_attach else None,
             )
             # Сохраняем текст ответа для кнопок «Короче»/«Проще» — быстрая
@@ -11082,7 +11462,8 @@ async def on_message(event: MessageCreated):
                 await send_text(target, nudge, [build_tariffs_attachment(user_id)])
     except Exception as e:  # noqa: BLE001
         logger.error("Ошибка при ответе пользователю %s: %s", user_id, e)
-        refund_message(user_id, source)
+        if not is_admin(user_id):
+            refund_free_message(user_id, source)
         await send_text(
             target,
             "⚠️ Сервер нейросети сейчас немного перегружен. Пожалуйста, повторите ваш запрос через 5–10 секунд — я на связи!"
@@ -11121,6 +11502,14 @@ def _expected_amount(item_type: str) -> int | None:
         return get_price_express()
     if item_type.startswith("mode:"):
         return get_price_mode()
+    if item_type.startswith("pack:"):
+        count = item_type.split(":", 1)[1]
+        if count == str(PACK_1_COUNT):
+            return PACK_1_PRICE
+        if count == str(PACK_2_COUNT):
+            return PACK_2_PRICE
+        if count == str(PACK_3_COUNT):
+            return PACK_3_PRICE
     return None
 
 
@@ -11207,6 +11596,14 @@ async def yookassa_webhook(request: web.Request):
                     "UPDATE users SET unlocked_modes = ?, active_mode = ? WHERE user_id = ?",
                     (json.dumps(modes), m_key, user_id),
                 )
+            elif item_type.startswith("pack:"):
+                # Куплен пакет запросов (не сгорают): начисляем пользователю.
+                count = int(item_type.split(":", 1)[1] or 0)
+                if count > 0:
+                    conn.execute(
+                        "UPDATE users SET paid_requests = paid_requests + ? WHERE user_id = ?",
+                        (count, user_id),
+                    )
 
         # Заявка об оплате уходит и в Google-таблицу (если она настроена).
         log_payment_sheet(payment_id, user_id, item_type, paid_amount, "succeeded")
