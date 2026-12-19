@@ -193,6 +193,14 @@ PACK_2_COUNT = int(os.getenv("PACK_2_COUNT", "150") or 150)
 PACK_3_PRICE = int(os.getenv("PACK_3_PRICE", "299") or 299)  # 400 запросов
 PACK_3_COUNT = int(os.getenv("PACK_3_COUNT", "400") or 400)
 
+# Тарифы «💎 Тарифы / Купить запросы» (ЮKassa). Цены/кол-ва переопределяются через env.
+TARIFF_START_PRICE = int(os.getenv("TARIFF_START_PRICE", "190") or 190)   # 100 запросов
+TARIFF_START_COUNT = int(os.getenv("TARIFF_START_COUNT", "100") or 100)
+TARIFF_PRO_PRICE = int(os.getenv("TARIFF_PRO_PRICE", "490") or 490)       # 300 запросов
+TARIFF_PRO_COUNT = int(os.getenv("TARIFF_PRO_COUNT", "300") or 300)
+TARIFF_UNLIM_PRICE = int(os.getenv("TARIFF_UNLIM_PRICE", "890") or 890)   # Безлимит 30 дней
+TARIFF_UNLIM_DAYS = int(os.getenv("TARIFF_UNLIM_DAYS", "30") or 30)
+
 # Генерация изображений (Pollinations Classic API).
 # Проверено на живом сервисе: без ключа лимит «1 картинка на 45 секунд на IP»,
 # при превышении — HTTP 402, изредка встречается 503. Модель flux на 832x832
@@ -4575,10 +4583,15 @@ def build_main_menu_attachment(user_id: int = 0):
         ],
         [
             CallbackButton(text="📊 Мой баланс", payload="my_balance"),
-            (CallbackButton(text="⚙️ Админ-панель", payload="admin_panel") if is_admin(user_id) else None),
+            CallbackButton(text="💎 Тарифы / Купить запросы", payload="open_tariffs_shop"),
         ],
     ]
-    # Убираем пустые ячейки (для обычного пользователя в 3-м ряду одна кнопка).
+    # Убираем пустые ячейки (для обычного пользователя последний ряд без админ-кнопки).
+    if is_admin(user_id):
+        admin_row = [[CallbackButton(text="⚙️ Админ-панель", payload="admin_panel")]]
+        buttons.extend(admin_row)
+    buttons = [row for row in buttons if any(b is not None for b in row)]
+    buttons = [[b for b in row if b is not None] for row in buttons]
     buttons = [row for row in buttons if any(b is not None for b in row)]
     buttons = [[b for b in row if b is not None] for row in buttons]
 
@@ -6235,16 +6248,10 @@ def build_balance_footer(user_id: int) -> str:
 
 
 def build_free_balance_attachment(user_id: int = 0):
-    """Меню «📊 Мой баланс»: кнопки остатка и покупки пакетов запросов через ЮKassa."""
+    """Меню «📊 Мой баланс»: кнопка покупки тарифов запросов через ЮKassa."""
     buttons = [
         [
-            CallbackButton(text=f"🎟 Пакет 50 — {PACK_1_PRICE} ₽", payload="buy_pack_1", intent=Intent.POSITIVE),
-        ],
-        [
-            CallbackButton(text=f"🎟 Пакет 150 — {PACK_2_PRICE} ₽", payload="buy_pack_2"),
-        ],
-        [
-            CallbackButton(text=f"🎟 Пакет 400 — {PACK_3_PRICE} ₽", payload="buy_pack_3"),
+            CallbackButton(text="💎 Тарифы / Купить запросы", payload="open_tariffs_shop", intent=Intent.POSITIVE),
         ],
         [
             CallbackButton(text="⬅️ Главное меню", payload="main_menu"),
@@ -6266,7 +6273,54 @@ def get_balance_text(user_id: int) -> str:
             f"🎟 Запросы из пакета: **{state['paid_requests']}**\n"
             f"🧮 Всего сообщений за всё время: **{state['total_requests']}**\n\n"
             f"Бесплатные запросы восстанавливаются каждый день. Когда они "
-            f"закончатся, можно купить пакет — запросы из пакета не сгорают! 💎")
+            f"закончатся, можно купить тариф — запросы из тарифа не сгорают! 💎")
+
+
+def get_requests_shop_text(user: dict) -> str:
+    """Витрина «💎 Тарифы / Купить запросы»: 3 понятных тарифа через ЮKassa."""
+    state = get_balance_state(user["user_id"])
+    if state["is_admin"]:
+        status_line = "👑 Ты владелец — безлимит ∞"
+    elif state["is_vip"]:
+        status_line = "👑 VIP · Безлимит ∞"
+    else:
+        status_line = (f"📊 Осталось сегодня: **{state['daily_free_left']}** из **{DEFAULT_DAILY_FREE}** · "
+                       f"запросы в запасе: **{state['paid_requests']}**")
+    return (
+        f"💎 **Тарифы и запросы {BOT_NAME}**\n\n"
+        f"{status_line}\n\n"
+        f"Выбери, что подходит — счёт придёт в этот чат, оплата картой, СБП "
+        f"или кошельком через ЮKassa.\n\n"
+        f"⚡ **Старт** — **{TARIFF_START_COUNT} запросов** за **{TARIFF_START_PRICE} ₽**\n"
+        f"• для переписок и коротких вопросов\n"
+        f"• запросы из тарифа не сгорают\n\n"
+        f"🚀 **Профи** — **{TARIFF_PRO_COUNT} запросов** за **{TARIFF_PRO_PRICE} ₽**\n"
+        f"• выгоднее: чем больше, тем дешевле\n"
+        f"• запросы не сгорают ни в какой день\n\n"
+        f"👑 **Безлимит** — **{TARIFF_UNLIM_DAYS} дней без лимитов** за **{TARIFF_UNLIM_PRICE} ₽**\n"
+        f"• безлимитные ответы и все PRO-роли\n"
+        f"• картинки и голосовые без дневных пауз\n\n"
+        f"👇 Жми кнопку тарифа — оплата через ЮKassa:"
+    )
+
+
+def build_requests_shop_attachment():
+    """Кнопки 3 тарифов для витрины покупки запросов через ЮKassa."""
+    return ButtonsPayload(buttons=[
+        [
+            CallbackButton(text=f"⚡ Старт — {TARIFF_START_COUNT} запросов ({TARIFF_START_PRICE} ₽)", payload="buy_tariff_start"),
+        ],
+        [
+            CallbackButton(text=f"🚀 Профи — {TARIFF_PRO_COUNT} запросов ({TARIFF_PRO_PRICE} ₽)", payload="buy_tariff_pro"),
+        ],
+        [
+            CallbackButton(text=f"👑 Безлимит на {TARIFF_UNLIM_DAYS} дней ({TARIFF_UNLIM_PRICE} ₽)", payload="buy_tariff_unlim"),
+        ],
+        [
+            CallbackButton(text="📊 Мой баланс", payload="my_balance"),
+            CallbackButton(text="⬅️ Главное меню", payload="main_menu"),
+        ],
+    ]).pack()
 
 
 def build_gender_attachment():
@@ -9558,6 +9612,36 @@ async def _on_callback_inner(event):
             await edit_or_send(event, target, get_trial_status(user_id), build_trial_attachment())
         elif payload == "open_tariffs":
             await edit_or_send(event, target, get_tariffs_showcase(user), build_tariffs_attachment(user_id))
+        elif payload == "open_tariffs_shop":
+            await edit_or_send(event, target, get_requests_shop_text(user), build_requests_shop_attachment())
+        elif payload in ("buy_tariff_start", "buy_tariff_pro", "buy_tariff_unlim"):
+            if payload == "buy_tariff_start":
+                t_price, t_desc = TARIFF_START_PRICE, f"pack:{TARIFF_START_COUNT}"
+                t_title = f"⚡ Старт — {TARIFF_START_COUNT} запросов"
+            elif payload == "buy_tariff_pro":
+                t_price, t_desc = TARIFF_PRO_PRICE, f"pack:{TARIFF_PRO_COUNT}"
+                t_title = f"🚀 Профи — {TARIFF_PRO_COUNT} запросов"
+            else:
+                t_price, t_desc = TARIFF_UNLIM_PRICE, f"vip:{TARIFF_UNLIM_DAYS}"
+                t_title = f"👑 Безлимит на {TARIFF_UNLIM_DAYS} дней"
+            pay_url = await create_yookassa_payment(
+                user_id, t_desc, t_price, f"{BOT_NAME}: {t_title}",
+            )
+            if pay_url:
+                attachment = ButtonsPayload(buttons=[
+                    [LinkButton(text=f"💳 Оплатить {t_price} ₽", url=pay_url)],
+                    [CallbackButton(text="💎 Все тарифы", payload="open_tariffs_shop")],
+                    [CallbackButton(text="⬅️ Мой баланс", payload="my_balance")],
+                ]).pack()
+                text = (
+                    f"{t_title} — **{t_price} ₽**.\n\n"
+                    "Нажмите кнопку ниже, чтобы перейти к оплате через ЮKassa. "
+                    "После успешной оплаты запросы / безлимит зачислятся автоматически. 🌸"
+                )
+            else:
+                attachment = build_requests_shop_attachment()
+                text = "⚠️ Онлайн-оплата временно не настроена (проверьте ключи ЮKassa в .env)."
+            await edit_or_send(event, target, text, attachment)
         elif payload == "open_reviews":
             await edit_or_send(event, target, get_reviews_text(user), build_reviews_attachment(user_id))
         elif payload == "daily_bonus":
@@ -9758,6 +9842,10 @@ TARIFF_TRIGGERS = (
     "оплатить", "премиум", "базовый", "сколько стоит", "прайс", "пробный период",
     "тарифы и цены", "оформить подписку", "купить премиум", "купить базовый",
     "сколько стоит бот", "тарифы бота",
+)
+TARIFFS_SHOP_TRIGGERS = (
+    "тарифы", "купить", "купить тариф", "купить запрос", "купить запросы",
+    "тарифы и цены", "цены запросов", "сколько стоят запросы",
 )
 MODES_TRIGGERS = (
     "выбрать роль", "сменить роль", "роли", "персонажи", "режимы", "собеседник",
@@ -11206,7 +11294,11 @@ async def on_message(event: MessageCreated):
         await send_text(target, get_trial_status_view(user), [build_trial_attachment()])
         return
 
-    if _match(lower_text, TARIFF_TRIGGERS, max_len=30) or lower_text in ("/tariffs", "/buy"):
+    if _match(lower_text, TARIFFS_SHOP_TRIGGERS, max_len=30) or lower_text in ("/tariffs", "/buy"):
+        await send_text(target, get_requests_shop_text(user), [build_requests_shop_attachment()])
+        return
+
+    if _match(lower_text, TARIFF_TRIGGERS, max_len=30):
         await send_tariffs_view(target, user)
         return
 
@@ -11515,6 +11607,12 @@ def _expected_amount(item_type: str) -> int | None:
             return PACK_2_PRICE
         if count == str(PACK_3_COUNT):
             return PACK_3_PRICE
+        if count == str(TARIFF_START_COUNT):
+            return TARIFF_START_PRICE
+        if count == str(TARIFF_PRO_COUNT):
+            return TARIFF_PRO_PRICE
+    if item_type.startswith("vip:"):
+        return TARIFF_UNLIM_PRICE
     return None
 
 
@@ -11609,6 +11707,27 @@ async def yookassa_webhook(request: web.Request):
                         "UPDATE users SET paid_requests = paid_requests + ? WHERE user_id = ?",
                         (count, user_id),
                     )
+            elif item_type.startswith("vip:"):
+                # Куплен безлимит: продлеваем is_vip_until (30 дней по умолчанию).
+                try:
+                    days = int(item_type.split(":", 1)[1] or 0)
+                except ValueError:
+                    days = 0
+                if days <= 0:
+                    days = TARIFF_UNLIM_DAYS
+                row = conn.execute(
+                    "SELECT is_vip_until FROM users WHERE user_id = ?", (user_id,)
+                ).fetchone()
+                base = datetime.now()
+                if row and row["is_vip_until"]:
+                    try:
+                        base = max(base, datetime.fromisoformat(row["is_vip_until"]))
+                    except ValueError:
+                        pass
+                until = (base + timedelta(days=days)).isoformat()
+                conn.execute(
+                    "UPDATE users SET is_vip_until = ? WHERE user_id = ?", (until, user_id),
+                )
 
         # Заявка об оплате уходит и в Google-таблицу (если она настроена).
         log_payment_sheet(payment_id, user_id, item_type, paid_amount, "succeeded")
