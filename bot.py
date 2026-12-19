@@ -4757,7 +4757,7 @@ def get_tariffs_showcase(user: dict) -> str:
         "• мини-тариф «на выходные» или под срочную задачу",
         "• полный доступ: текст без лимита, память диалога, картинки Kandinsky",
         "• никаких ограничений и пауз — всё как в Максимуме",
-        f"• это {_rub(get_price_express() / EXPRESS_DAYS)} ₽ в день",
+        f"• это {_rub(get_price_express() / TARIFF_UNLIM_DAYS)} ₽ в день",
         "",
         "🧩 **Любая PRO-роль отдельно — {mode} ₽ навсегда**".format(mode=get_price_mode()),
         "• платишь один раз — доступ остаётся навсегда",
@@ -9754,7 +9754,7 @@ async def _on_callback_inner(event):
                 item_type = "express"
                 amount = get_price_express()
                 title = "🔥 Экспресс"
-                days_label = f"{EXPRESS_DAYS} дня"
+                days_label = f"{TARIFF_UNLIM_DAYS} дней"
             else:
                 is_basic = payload == "buy_basic"
                 item_type = "basic" if is_basic else "premium"
@@ -11676,7 +11676,7 @@ async def yookassa_webhook(request: web.Request):
                 return web.Response(text="OK")
 
             if item_type in ("basic", "premium", "express"):
-                plan_days = EXPRESS_DAYS if item_type == "express" else _plan_days()
+                plan_days = TARIFF_UNLIM_DAYS if item_type == "express" else _plan_days()
                 row = conn.execute("SELECT plan_until FROM users WHERE user_id = ?", (user_id,)).fetchone()
                 base = datetime.now()
                 if row and row["plan_until"]:
