@@ -10,3 +10,5 @@ maxapi
 python-dotenv
 # Официальный SDK GigaChat (Сбер)
 gigachat
+# Работа с изображениями (Image, ImageDraw, ImageFont)
+Pillow
