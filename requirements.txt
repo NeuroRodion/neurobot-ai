@@ -4,3 +4,9 @@ aiogram>=3.13.0
 aiohttp
 # HTTP-клиент для GigaChat
 httpx
+# Высокоуровневый клиент для GigaChat/GigaAPI
+maxapi
+# Загрузка переменных окружения из .env
+python-dotenv
+# Официальный SDK GigaChat (Сбер)
+gigachat
