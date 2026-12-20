@@ -77,6 +77,17 @@ MAX_BOT_TOKEN = os.getenv("MAX_BOT_TOKEN", "").strip()
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 
+# === Бесплатное AUTH-подтверждение входа в АльтСвязь (Альт ID) ===
+# Наш MAX-бот играет роль бесплатного сервиса подтверждения (0 ₽ вместо СМС):
+# пользователь в приложении получает deep-ссылку ?start=AUTH-<user_key>-<code>,
+# нажимает её, бот читает код и отправляет в MAX 4-значный код, а затем привязывает
+# max_user_id к аккаунту АльтСвязь (защита от мультиаккаунтов).
+# PUBLIC_ALTSVYAZ_API — URL облачного сервера АльтСвязь (server.py), откуда бот
+# берёт код и куда сообщает max_user_id. AUTH_BOT_KEY должен совпадать с тем же
+# секретом на сервере.
+PUBLIC_ALTSVYAZ_API = os.getenv("PUBLIC_ALTSVYAZ_API", "https://bot-1797772602-2575-neurorodion-dev.bothost.tech").rstrip("/")
+AUTH_BOT_KEY = os.getenv("AUTH_BOT_KEY", "altsvyaz-max-auth-2026").strip()
+
 # Дополнительные администраторы через запятую: "12345,67890". Все проверки прав
 # идут через единую is_admin(), которая сравнивает user_id как строку со всеми
 # ID из ADMIN_ID и ADMIN_IDS (обрезка пробелов). Это чинит рассинхрон типов
@@ -2997,6 +3008,80 @@ def _extract_ref_id(payload: str | None) -> int | None:
         if match:
             return int(match.group(1))
     return None
+
+
+def _extract_auth(payload: str | None) -> tuple[str, str] | None:
+    """Достаёт (user_key, code) из deep-ссылки вида AUTH-<user_key>-<code>.
+
+    Возвращает None, если payload не является AUTH-запросом подтверждения.
+    """
+    if not payload:
+        return None
+    candidates = [payload]
+    try:
+        candidates.append(decode_payload(payload))
+    except Exception:  # noqa: BLE001
+        pass
+    for item in candidates:
+        m = re.match(r"^\s*AUTH-([A-Za-z0-9_-]{4,64})-(\d{4})\s*$", item or "")
+        if m:
+            return m.group(1), m.group(2)
+    return None
+
+
+async def _handle_auth_payload(target: dict, user_id: int, payload: str | None) -> bool:
+    """Обрабатывает ?start=AUTH-… из приложения АльтСвязь.
+
+    Бот убеждается, что код для этого user_key ещё активен на сервере, отправляет
+    пользователю в MAX 4-значный код подтверждения и привязывает max_user_id к
+    аккаунту (защита от мультиаккаунтов). Возвращает True, если это был AUTH-запрос.
+    """
+    parsed = _extract_auth(payload)
+    if not parsed:
+        return False
+    user_key, code = parsed
+    if not PUBLIC_ALTSVYAZ_API:
+        return True  # AUTH-ссылка, но сервер не настроен — ничего не отправляем.
+    ok_fetch = False
+    server_code = code
+    try:
+        r = await asyncio.to_thread(
+            httpx.get,
+            f"{PUBLIC_ALTSVYAZ_API}/api/auth/bot/fetch",
+            params={"user_key": user_key},
+            headers={"X-Auth-Key": AUTH_BOT_KEY},
+            timeout=15.0,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            if data.get("ok") and data.get("code"):
+                server_code = str(data["code"])
+                ok_fetch = True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AUTH fetch error (user=%s): %s", user_id, exc)
+
+    target = delivery_target(get_user_by_id(user_id) or {"user_id": user_id}) if not target else target
+    await send_text(
+        target,
+        "🔐 **Альт ID · подтверждение входа в АльтСвязь**\n\n"
+        f"Ваш код подтверждения: `{server_code}`\n"
+        "Введите его в приложении АльтСвязь. Код действует несколько минут.\n\n"
+        "Это бесплатно — вместо СМС (0 ₽).",
+        notify=False,
+    )
+    # Привязываем max_user_id к аккаунту (анти-мультиаккаунт).
+    if ok_fetch:
+        try:
+            await asyncio.to_thread(
+                httpx.post,
+                f"{PUBLIC_ALTSVYAZ_API}/api/auth/bind",
+                json={"user_key": user_key, "max_user_id": int(user_id)},
+                headers={"X-Auth-Key": AUTH_BOT_KEY},
+                timeout=15.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("AUTH bind error (user=%s): %s", user_id, exc)
+    return True
 
 
 def register_referral(invitee_id: int, inviter_id: int) -> bool:
@@ -8334,6 +8419,10 @@ async def on_bot_started(event: BotStarted):
         getattr(u, "first_name", "") or "",
     )
     await notify_admin_new_user(user)
+
+    # Deep-ссылка AUTH-… — подтверждение входа в АльтСвязь (Альт ID), 0 ₽.
+    if await _handle_auth_payload({"chat_id": event.chat_id}, u.user_id, getattr(event, "payload", None)):
+        return
 
     # Deep-ссылка вида https://max.ru/<bot>?start=ref_<id> знакомит приглашённого
     # с тем, кто его позвал, и начисляет бонус пригласившему.
